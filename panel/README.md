@@ -108,3 +108,11 @@ public/
   components/          header och knappsats
   styles.ts            designsystemets tokens
 ```
+
+## Publicerad på Netlify
+
+Panelen ligger på https://claude-home-panel.netlify.app (byggs från `panel/` med `netlify.toml`).
+Netlifys gratisplan saknar lösenordsskydd, så `netlify/edge-functions/gate.ts` visar en
+inloggningssida tills man skrivit lösenordet. Lösenordet ligger i miljövariabeln
+`PANEL_PASSWORD` hos Netlify, aldrig i koden. Byt lösenord genom att ändra variabeln och
+publicera om; alla inloggade enheter måste då logga in igen. Saknas variabeln släpps ingen in.
