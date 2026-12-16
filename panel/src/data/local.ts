@@ -39,9 +39,25 @@ import { checkCode, hashCode, loadSettings, onSettings, saveSettings, type Local
 import { chime, notify, siren } from './sound';
 import { fetchSpotPrices, fetchWeather, pruneCache, staleWeather, weatherWord, ymd, type Weather } from './sources';
 import { Backend, emptyConversation } from './store';
+import {
+  CLAUDE_GOR_INTE, DEFAULT_REGLER, describeRutin, FASTA_REGLER, forslag as findForslag, mallar as findMallar, rutinDelar, rutinFromInput,
+  tidsNyckel, villkorOk, type Atgard, type EnhetLage, type Forslag, type Regler, type Rutin, type RutinUtkast,
+} from './rutiner';
 
 const STORE = 'claude-home-local';
 const UNDO_HOURS = 3;
+
+/** Knappen som tar tillbaka en annan, för Ångra på det rutiner gör. */
+const OPPOSITE: Record<string, string> = {
+  'defa:start': 'defa:stop',
+  'defa:stop': 'defa:start',
+  'defa:eco:on': 'defa:eco:off',
+  'defa:eco:off': 'defa:eco:on',
+  'switch.on': 'switch.off',
+  'switch.off': 'switch.on',
+  'mediaPlayback.play': 'mediaPlayback.pause',
+  'mediaPlayback.pause': 'mediaPlayback.play',
+};
 
 type Undo =
   | { kind: 'heatMode'; prev: string }
@@ -52,7 +68,9 @@ type Undo =
   | { kind: 'shop'; ids: string[] }
   | { kind: 'timer'; id: string }
   | { kind: 'event'; id: string }
-  | { kind: 'device'; id: string };
+  | { kind: 'device'; id: string }
+  | { kind: 'rutin'; id: string }
+  | { kind: 'knapp'; deviceId: string; key: string };
 
 interface StoredEntry {
   id: string;
@@ -108,6 +126,16 @@ interface Persisted {
   stIgnored?: string[];
   /** DEFA-uttag som tagits bort ur Hemmet. */
   defaIgnored?: string[];
+  // Claude-hubben
+  rutiner?: Rutin[];
+  regler?: Regler;
+  /** Förslag-id → visa inte igen före (ms). */
+  forslagSvar?: Record<string, number>;
+  /** Rutin-id → senaste tillfälle som körts (se tidsNyckel). */
+  rutinFired?: Record<string, string>;
+  /** Väntande körningar ("30 min efter att tvätten blev klar"). */
+  rutinQueue?: { id: string; at: number; reason: string }[];
+  notice?: { text: string; at: number; who: string } | null;
 }
 
 const ROOMS: { key: string; name: string; lamps: string; rule?: string }[] = [
@@ -326,6 +354,7 @@ export class LocalBackend extends Backend {
 
     if (now.getMinutes() !== this.lastMinute) {
       this.lastMinute = now.getMinutes();
+      void this.rutinTick(now);
       if (now.getHours() !== this.lastHour) {
         this.lastHour = now.getHours();
         void this.fetchAll();
@@ -588,6 +617,7 @@ export class LocalBackend extends Backend {
       },
       categories: sources.map((x) => ({ name: x.name, state: x.state })),
       conversation: this.state?.conversation ?? emptyConversation('Panelen'),
+      claude: this.claudeHub(now),
     };
   }
 
@@ -874,7 +904,9 @@ export class LocalBackend extends Backend {
     for (const d of linked) {
       const r = d.via === 'defa' ? readDefa(this.defaStatus[d.defaId!] ?? null) : readSmartThings(d.kind, this.stStatus[d.stId!] ?? null, now);
       const was = running[d.id];
+      if (was === false && r.running) void this.rutinEvent('startar', d.name);
       if (was && !r.running && r.state !== 'Pausad') {
+        void this.rutinEvent('klar', d.name);
         const text = d.kind === 'laddare' ? `${d.name}: laddningen är klar.` : `${d.name} är klar.`;
         this.log(text, d.via === 'defa' ? 'DEFA' : 'SmartThings');
         if (this.cfg.sound) chime();
@@ -1026,6 +1058,9 @@ export class LocalBackend extends Backend {
       `Timers: ${s.timers.map((t) => `${t.name} ${Math.ceil(t.remaining / 60)} min`).join(', ') || 'inga'}.`,
       `Lampor: ${this.lamps().map((d) => `${d.name} (${d.room}) ${d.state}`).join(', ') || 'inga anslutna (hemlägen finns inte än)'}.`,
       `Larm: ${this.p.alarm}.`,
+      `Husets önskemål (från familjen): ${this.regler().onskemal.join(' ') || 'inga'}`,
+      `Rutiner som finns: ${(this.p.rutiner ?? []).map((r) => `${r.namn}${r.pa ? '' : ' (avstängd)'}: ${describeRutin(r)}`).join(' ') || 'inga'}`,
+      `Husets regler: rutiner får ${this.regler().maskiner ? '' : 'inte '}trycka på knappar för maskiner.`,
       `Hemmets enheter (styr med styr_enhet; knapparna som finns står inom hakparentes): ${this.deviceViews(now).map((d) => `${d.name} (${d.kindLabel}, ${d.room || 'okänt rum'}, ${d.viaLabel}): ${d.state}${d.note ? ', ' + d.note : ''}${d.service ? ', underhåll: ' + d.service : ''} [${d.controls.map((c) => c.label).join(', ')}]`).join('; ') || 'inga'}.`,
     ].join('\n');
   }
@@ -1129,6 +1164,13 @@ export class LocalBackend extends Backend {
         const entry = this.log(`${dev.name} lades till i Hemmet.`, who, { kind: 'device', id: dev.id });
         return { ok: true, result: `Tillagd. Koppla den till SmartThings eller kortkommandon i Hemmet → Ändra.`, entry };
       }
+      case 'skapa_rutin': {
+        const u = this.rutinUtkast(i);
+        if (typeof u === 'string') return { ok: false, result: u };
+        const r = this.addRutin(u);
+        const entry = this.log(`Rutinen ”${r.namn}” sparades: ${describeRutin(r)}`, who, { kind: 'rutin', id: r.id });
+        return { ok: true, result: `Sparad och påslagen: ${describeRutin(r)}`, entry };
+      }
       default:
         return { ok: false, result: 'Okänt verktyg.' };
     }
@@ -1185,6 +1227,12 @@ export class LocalBackend extends Backend {
       case 'device':
         this.p.devices = (this.p.devices ?? []).filter((x) => x.id !== u.id);
         break;
+      case 'rutin':
+        this.p.rutiner = (this.p.rutiner ?? []).filter((x) => x.id !== u.id);
+        break;
+      case 'knapp':
+        void this.control(u.deviceId, u.key, 'Ångra i Dagboken');
+        break;
     }
     e.undone = true;
     return true;
@@ -1222,6 +1270,192 @@ export class LocalBackend extends Backend {
       void this.converse();
     }
 
+
+  // ---- Claude-hubben: rutiner, förslag, husets regler ----------------------------
+  private regler(): Regler {
+    return (this.p.regler ??= { ...DEFAULT_REGLER, onskemal: [...DEFAULT_REGLER.onskemal] });
+  }
+
+  private enhetLage(now: Date): EnhetLage[] {
+    return this.deviceViews(now).map((d) => ({
+      id: d.id,
+      name: d.name,
+      kind: d.kind,
+      running: d.kind === 'tv' || d.kind === 'hogtalare' ? d.active : d.running,
+      knappar: d.controls.filter((c) => !c.href).map((c) => c.label),
+      kw: d.via === 'defa' && d.defaId ? (this.defaStatus[d.defaId]?.power ?? null) : null,
+    }));
+  }
+
+  private rutinUtkast(input: Record<string, unknown>): RutinUtkast | string {
+    const views = this.deviceViews(new Date());
+    return rutinFromInput(input, views, (q) => findDevice(views, q));
+  }
+
+  private describe(c: ToolCall): string {
+    if (c.name !== 'skapa_rutin') return describeCall(c);
+    const u = this.rutinUtkast(c.input);
+    return typeof u === 'string' ? `Spara rutinen ”${String(c.input.namn)}” (${u})` : `Spara rutinen ”${u.namn}”: ${describeRutin(u)}`;
+  }
+
+  private addRutin(u: RutinUtkast): Rutin {
+    const r: Rutin = { ...u, id: id(), pa: true, skapad: Date.now(), antal: 0 };
+    (this.p.rutiner ??= []).push(r);
+    // Ett tillfälle som redan pågår ska inte köras direkt bara för att rutinen är ny.
+    const k = tidsNyckel(r.nar, new Date(), this.today, this.tomorrow, null);
+    if (k && r.nar.typ !== 'klockan') (this.p.rutinFired ??= {})[r.id] = k;
+    return r;
+  }
+
+  private forslagNu(now: Date): Forslag[] {
+    const snooze = this.p.forslagSvar ?? {};
+    return findForslag({ now, today: this.today, tomorrow: this.tomorrow, enheter: this.enhetLage(now), rutiner: this.p.rutiner ?? [] }).filter(
+      (f) => !(snooze[f.id] > now.getTime()),
+    );
+  }
+
+  private claudeHub(now: Date): NonNullable<HomeState['claude']> {
+    const rutiner = this.p.rutiner ?? [];
+    const taken = new Set(rutiner.map((r) => r.namn));
+    const n = this.p.notice;
+    return {
+      hasKey: !!this.cfg.apiKey,
+      rutiner: rutiner.map((r) => ({
+        id: r.id,
+        namn: r.namn,
+        ...rutinDelar(r),
+        text: describeRutin(r),
+        egnaOrd: r.egnaOrd,
+        pa: r.pa,
+        av: r.av === 'Claude' ? 'Skriven av Claude' : r.av === 'Förslag' ? 'Från ett förslag' : 'Färdig rutin',
+        senast: r.senast ? `${new Date(r.senast).toLocaleDateString('sv-SE', { day: 'numeric', month: 'short' })} ${hhmm(new Date(r.senast))}` : null,
+        antal: r.antal,
+      })),
+      forslag: this.forslagNu(now).map((f) => ({ id: f.id, rubrik: f.rubrik, sag: f.sag, forslag: f.forslag, ja: f.ja, rutin: f.rutin ? describeRutin(f.rutin) : null })),
+      mallar: findMallar(this.enhetLage(now))
+        .filter((m) => !taken.has(m.namn))
+        .map((m) => ({ id: m.namn, namn: m.namn, text: describeRutin(m) })),
+      regler: { maskiner: this.regler().maskiner, tyst: this.regler().tyst, onskemal: [...this.regler().onskemal] },
+      fasta: FASTA_REGLER,
+      gorInte: CLAUDE_GOR_INTE,
+      notice: n && now.getTime() - n.at < 3 * 3600_000 ? { text: n.text, t: hhmm(new Date(n.at)), who: n.who } : null,
+    };
+  }
+
+  private prevPrice: number | null = null;
+
+  /** Varje minut: tidsstyrda rutiner och väntande körningar. */
+  private async rutinTick(now: Date): Promise<void> {
+    const h = now.getHours();
+    const prev = h > 0 ? (this.today?.[h - 1] ?? null) : this.prevPrice;
+    const fired = (this.p.rutinFired ??= {});
+    for (const r of this.p.rutiner ?? []) {
+      if (!r.pa) continue;
+      const k = tidsNyckel(r.nar, now, this.today, this.tomorrow, prev);
+      if (!k || fired[r.id] === k) continue;
+      fired[r.id] = k;
+      await this.runRutin(r, now, r.nar.typ === 'billigast' ? 'det är nattens billigaste timme' : r.nar.typ === 'klockan' ? `klockan är ${r.nar.tid}` : `elpriset är ${Math.round(this.today?.[h] ?? 0)} öre`);
+    }
+    const due = (this.p.rutinQueue ?? []).filter((q) => q.at <= now.getTime());
+    if (due.length) {
+      this.p.rutinQueue = (this.p.rutinQueue ?? []).filter((q) => q.at > now.getTime());
+      for (const q of due) {
+        const r = (this.p.rutiner ?? []).find((x) => x.id === q.id);
+        if (r?.pa) await this.runRutin(r, now, q.reason);
+      }
+    }
+    if (h === 23) this.prevPrice = this.today?.[23] ?? null;
+    this.save();
+  }
+
+  /** En maskin startade eller blev klar. */
+  private async rutinEvent(typ: 'klar' | 'startar', enhet: string): Promise<void> {
+    const now = new Date();
+    for (const r of this.p.rutiner ?? []) {
+      if (!r.pa || r.nar.typ !== typ || r.nar.enhet !== enhet) continue;
+      const reason = `${enhet[0].toLowerCase() + enhet.slice(1)} ${typ === 'klar' ? 'blev klar' : 'startade'}`;
+      if (r.nar.typ === 'klar' && r.nar.efterMin) {
+        (this.p.rutinQueue ??= []).push({ id: r.id, at: now.getTime() + r.nar.efterMin * 60_000, reason: `${reason} för ${r.nar.efterMin} min sedan` });
+        this.save();
+      } else await this.runRutin(r, now, reason);
+    }
+  }
+
+  /** Kör en rutin om villkoren stämmer. Returnerar vad som hände, på svenska. */
+  private async runRutin(r: Rutin, now: Date, reason: string, force = false): Promise<string> {
+    const views = this.deviceViews(now);
+    const lage = {
+      now,
+      priceNow: this.today?.[now.getHours()] ?? null,
+      running: (enhet: string) => {
+        const d = views.find((x) => x.name === enhet);
+        return d ? (d.kind === 'tv' || d.kind === 'hogtalare' ? d.active : d.running) : null;
+      },
+    };
+    const who = `Rutin · ${r.namn}`;
+    if (!force) {
+      const miss = r.om.find((v) => !villkorOk(v, lage));
+      if (miss) return 'Villkoren stämde inte, så inget gjordes.';
+    }
+    const done: string[] = [];
+    for (const a of r.gor) done.push(await this.doAtgard(a, who, reason));
+    r.senast = now.getTime();
+    r.antal += 1;
+    this.save();
+    this.refreshState();
+    return done.join(' ');
+  }
+
+  private async doAtgard(a: Atgard, who: string, reason: string): Promise<string> {
+    const why = ` (för att ${reason})`;
+    switch (a.typ) {
+      case 'saga': {
+        this.p.notice = { text: a.text, at: Date.now(), who };
+        const quiet = this.regler().tyst && (new Date().getHours() >= 22 || new Date().getHours() < 7);
+        if (this.cfg.sound && !quiet) chime();
+        notify(a.text, '');
+        this.log(`Panelen sa: ”${a.text}”${why}.`, who);
+        return `Panelen sa: ”${a.text}”.`;
+      }
+      case 'inkop': {
+        const item = { id: id(), name: a.sak[0].toUpperCase() + a.sak.slice(1), done: false };
+        this.p.shopping.push(item);
+        this.log(`${item.name} lades på inköpslistan${why}.`, who, { kind: 'shop', ids: [item.id] });
+        return `${item.name} lades på inköpslistan.`;
+      }
+      case 'timer': {
+        const t = this.newTimer(a.namn, a.minuter * 60);
+        this.log(`Timern ${t.name} startade${why}.`, who, { kind: 'timer', id: t.id });
+        return `Timern ${t.name} startade.`;
+      }
+      case 'knapp': {
+        if (!this.regler().maskiner) {
+          this.log(`${a.enhet}: ”${a.knapp}” trycktes inte – husets regler tillåter inte att rutiner styr maskiner${why}.`, who);
+          return 'Husets regler stoppade knapptrycket.';
+        }
+        const views = this.deviceViews(new Date());
+        const d = views.find((x) => x.name === a.enhet) ?? findDevice(views, a.enhet);
+        const want = a.knapp.toLowerCase();
+        const ctl = d?.controls.find((c) => c.label.toLowerCase() === want);
+        if (!d || !ctl || ctl.href) {
+          const msg = !d ? `${a.enhet} finns inte längre i Hemmet` : ctl?.href ? `${d.name} styrs med kortkommando och kan inte köras automatiskt` : `${d.name} hade ingen knapp ”${a.knapp}” just då (${d.state.toLowerCase() || 'okänt läge'})`;
+          this.log(`${msg}, så inget gjordes${why}.`, who);
+          return msg + '.';
+        }
+        const err = await this.control(d.id, ctl.key, who);
+        if (err) return `${d.name}: ${err}`;
+        // Lägg orsak och Ångra på raden som control() skrev.
+        const e = this.p.journal[this.p.journal.length - 1];
+        const back = OPPOSITE[ctl.key];
+        if (e) {
+          e.text = e.text.replace(/\.$/, '') + why + '.';
+          if (back) e.undo = { kind: 'knapp', deviceId: d.id, key: back };
+        }
+        return `${d.name}: ${ctl.label}.`;
+      }
+    }
+  }
+
   // ---- samtal ----------------------------------------------------------------
   private setConv(patch: Partial<HomeState['conversation']>): void {
     this.update((s) => ({ conversation: { ...s.conversation, ...patch } }));
@@ -1255,7 +1489,7 @@ export class LocalBackend extends Backend {
       const { text, calls } = await client.step(this.context(new Date()), this.history);
       if (calls.length) {
         this.pending = calls;
-        this.setConv({ status: 'asking', reply: text, steps: calls.map(describeCall) });
+        this.setConv({ status: 'asking', reply: text, steps: calls.map((c) => this.describe(c)) });
       } else {
         this.setConv({ status: 'done', reply: text || 'Okej.', steps: this.lastBatch.length ? this.state.conversation.steps : [] });
       }
@@ -1426,11 +1660,11 @@ export class LocalBackend extends Backend {
         if (Array.isArray(local)) {
           this.pending = local;
           this.history = [];
-          this.setConv({ status: 'asking', steps: local.map(describeCall) });
+          this.setConv({ status: 'asking', steps: local.map((c) => this.describe(c)) });
         } else {
           this.setConv({
             status: 'done',
-            reply: local ?? 'Utan API-nyckel kan jag bara enkla saker: ”timer 5 min”, ”köp mjölk och ägg”, ”vad kostar elen?”. Lägg in en nyckel under Inställningar så kan jag svara på allt.',
+            reply: local ?? (/^(när|varje|säg till|påminn|om )/i.test(text.trim()) ? 'Att göra en rutin av egna ord kräver Claude – lägg in en API-nyckel under Inställningar. Under Claude finns färdiga rutiner som du kan slå på direkt.' : null) ?? 'Utan API-nyckel kan jag bara enkla saker: ”timer 5 min”, ”köp mjölk och ägg”, ”vad kostar elen?”. Lägg in en nyckel under Inställningar så kan jag svara på allt.',
           });
         }
         return;
@@ -1578,6 +1812,77 @@ export class LocalBackend extends Backend {
         return '!' + (err as Error).message;
       }
     },
+    answerForslag: async (fid, svar) => {
+      const now = new Date();
+      const f = this.forslagNu(now).find((x) => x.id === fid);
+      if (!f) return null;
+      const svarMap = (this.p.forslagSvar ??= {});
+      if (svar !== 'ja') {
+        svarMap[fid] = now.getTime() + (svar === 'aldrig' ? 3650 : 1) * 86_400_000;
+        this.log(svar === 'aldrig' ? `Förslaget ”${f.rubrik}” visas inte igen.` : `Förslaget ”${f.rubrik}” väntar till i morgon.`, 'I panelen');
+        this.save();
+        this.refreshState();
+        return null;
+      }
+      const who = 'Claude · efter ert ja';
+      let msg: string | null = null;
+      if (f.direkt) msg = await this.doAtgard(f.direkt, who, `ni sa ja till förslaget ”${f.rubrik}”`);
+      if (f.rutin) {
+        const r = this.addRutin(f.rutin);
+        this.log(`Rutinen ”${r.namn}” sparades: ${describeRutin(r)}`, who, { kind: 'rutin', id: r.id });
+      }
+      svarMap[fid] = now.getTime() + 86_400_000;
+      this.save();
+      this.refreshState();
+      return msg;
+    },
+    addMall: (mid) =>
+      this.mut(() => {
+        const m = findMallar(this.enhetLage(new Date())).find((x) => x.namn === mid);
+        if (!m) return;
+        const r = this.addRutin(m);
+        this.log(`Rutinen ”${r.namn}” lades till: ${describeRutin(r)}`, 'I panelen', { kind: 'rutin', id: r.id });
+      }),
+    toggleRutin: (rid) =>
+      this.mut(() => {
+        const r = (this.p.rutiner ?? []).find((x) => x.id === rid);
+        if (!r) return;
+        r.pa = !r.pa;
+        this.log(`Rutinen ”${r.namn}” ${r.pa ? 'slogs på' : 'stängdes av'}.`, 'I panelen');
+      }),
+    removeRutin: (rid) =>
+      this.mut(() => {
+        const r = (this.p.rutiner ?? []).find((x) => x.id === rid);
+        if (!r) return;
+        this.p.rutiner = (this.p.rutiner ?? []).filter((x) => x.id !== rid);
+        this.p.rutinQueue = (this.p.rutinQueue ?? []).filter((q) => q.id !== rid);
+        this.log(`Rutinen ”${r.namn}” togs bort.`, 'I panelen');
+      }),
+    runRutin: async (rid) => {
+      const r = (this.p.rutiner ?? []).find((x) => x.id === rid);
+      if (!r) return 'Rutinen finns inte.';
+      return this.runRutin(r, new Date(), 'någon tryckte Prova nu', true);
+    },
+    setRegel: (key, on) =>
+      this.mut(() => {
+        this.regler()[key] = on;
+        const label = key === 'maskiner' ? 'Rutiner får styra maskiner' : 'Tysta timmar 22–07';
+        this.log(`Husets regel ändrades: ${label} – ${on ? 'ja' : 'nej'}.`, 'I panelen');
+      }),
+    addOnskemal: (text) =>
+      this.mut(() => {
+        const t = text.trim();
+        if (!t) return;
+        this.regler().onskemal.push(/[.!?]$/.test(t) ? t : t + '.');
+        this.log(`Nytt önskemål till Claude: ”${t}”`, 'I panelen');
+      }),
+    removeOnskemal: (index) =>
+      this.mut(() => {
+        const [t] = this.regler().onskemal.splice(index, 1);
+        if (t) this.log(`Önskemålet ”${t.replace(/\.$/, '')}” togs bort.`, 'I panelen');
+      }),
+    dismissNotice: () => this.mut((p) => (p.notice = null)),
+    claudeContext: () => this.context(new Date()),
     defaLogout: async () => {
       try {
         await this.defa.logout();

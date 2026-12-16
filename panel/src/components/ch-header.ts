@@ -66,6 +66,7 @@ export class ChHeader extends LitElement {
         width: 48px; height: 48px; margin-left: 6px; border-radius: 24px; background: #d97757; /* Claudes färg, oavsett tema */
         display: flex; align-items: center; justify-content: center;
       }
+      .claude[aria-current='page'] { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px #d97757; }
     `,
   ];
 
@@ -86,7 +87,7 @@ export class ChHeader extends LitElement {
           )}
         </nav>
         <a class="icon" href="#/kopplingar" aria-label="Kopplingar och inställningar" aria-current=${this.active === 'kopplingar' ? 'page' : 'false'}>${sliders}</a>
-        <a class="claude" href="#/samtal" aria-label="Prata med Claude">${spark(20, '#1C1B19')}</a>
+        <a class="claude" href="#/claude" aria-label="Claude: förslag, rutiner och samtal" aria-current=${this.active === 'claude' ? 'page' : 'false'}>${spark(20, '#1C1B19')}</a>
       </div>
     </header>`;
   }

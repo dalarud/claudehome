@@ -41,6 +41,13 @@ DEFA läggs in i vyn Hemmet automatiskt; inloggningarna görs under Kopplingar.
 Hem ritar huset som en bild med våningar och rum, och hur Hem ser ut och är upplagt
 ändras under Anpassa (`#/anpassa`). Upplägget sparas lokalt i webbläsaren.
 
+**Claude-hubben.** Claude föreslår, familjen bestämmer, och det som körs är regler utan AI.
+Förslagen visar alltid vad panelen såg. Rutiner (när – om – gör) skrivs av Claude utifrån
+familjens egna ord eller väljs bland färdiga. De körs av panelen och loggas i Dagboken med
+orsak och Ångra. Husets regler hålls av koden och inte av prompten: rutiner har inga
+åtgärder för larm, lås eller värme. Vyn visar ordagrant vad som skickas till Claude. När
+Home Assistant tar över blir rutinerna HA-automationer med samma format.
+
 ## Beslut
 
 **Värmen bestäms utan AI.** `heatplan/` är vanlig Python utan beroenden. Samma indata ger alltid samma plan. Claude formulerar morgonbeskedet och svarar på frågor men fattar inga beslut om värmen.

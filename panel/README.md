@@ -75,6 +75,28 @@ följer det öppna Home Assistant-tillägget ha-defa-power och kan behöva uppda
 Dreame och Google har inget öppet gränssnitt som en webbsida kan nå. När Home Assistant
 finns på plats tar dess Dreame- och Cast-integrationer över.
 
+### Claude (`#/claude`) – det andra hubbar inte gör
+
+Den runda Claude-knappen uppe till höger öppnar Claude-vyn. Tanken är densamma som för
+värmen: Claude märker saker och förklarar dem, familjen bestämmer, och det som sedan körs
+är enkla regler utan AI.
+
+- **Claude har märkt:** förslag som alltid visar vad panelen såg, med siffror. Ett exempel:
+  laddaren laddar för 153 öre när natten kostar 110. Du svarar Ja, Inte nu eller Aldrig.
+  Förslagen räknas fram i koden (`panel/src/data/rutiner.ts`) och fungerar utan API-nyckel.
+- **Rutiner:** när något händer (en maskin blir klar eller startar, en viss tid, nattens
+  billigaste timme, elpriset passerar en gräns), om villkoren stämmer, gör det här. Med
+  nyckel skriver Claude rutiner av dina egna ord (verktyget `skapa_rutin`). Du ser rutinen i
+  klartext och säger ja innan den sparas. Det finns också färdiga rutiner byggda av husets
+  enheter. Rutinerna körs av panelen, och varje körning loggas i Dagboken med orsak och Ångra.
+- **Husets regler:** fasta regler som koden håller (larm och lås, värmen, ja före åtgärd,
+  Dagboken). Två brytare: om rutiner får styra maskiner och tysta timmar 22–07. Familjens
+  önskemål till Claude skickas med varje fråga.
+- **Insyn:** "Visa exakt vad Claude ser" visar texten som skickas till Claude, ordagrant.
+
+Rutiner kan inte röra larm, lås eller värmen och kan inte köra kortkommandon. Det formatet
+saknar helt enkelt sådana åtgärder.
+
 ### Huset och Anpassa (`#/anpassa`)
 
 Hem visar huset som en bild: våningar och rum med temperatur och en ikon per enhet. Det som
@@ -124,6 +146,7 @@ När HA Green är på plats: välj läget Home Assistant under Inställningar, e
 | `#/dagboken` | 9 · Dagboken | Allt som hänt i dag, med Ångra. Claudes behörigheter. |
 | `#/kopplingar` | 10 · Enheter | Husets hälsa, alla kopplingar (SmartThings, DEFA, kortkommandon, Claude), integritet |
 | `#/varme` | 11 · Värme och elpris | Dagens plan, elpris, lägen, rum och gränser, kostnad |
+| `#/claude` | – | Förslag med det Claude såg, rutiner, husets regler, insyn i vad Claude ser |
 | `#/anpassa` | – | Rutorna på Hem, rum per våning, favoriter, färgtema och bakgrund |
 | `#/installningar` | – | Läge, namn, elområde, nätavgift, Claude-nyckel och modell, larmkod, ljud, rensa data |
 

@@ -58,6 +58,11 @@ export class ChHem extends View {
       .event:first-of-type { border-top: none; }
       .event .t { color: var(--text3); width: 48px; flex-shrink: 0; font-variant-numeric: tabular-nums; }
       .empty { color: var(--text3); font-size: 16px; line-height: 1.45; }
+      .cl { display: inline-flex; align-items: center; gap: 8px; }
+      .say { font-family: var(--serif); font-size: 21px; line-height: 1.4; }
+      .say.small { font-size: 17px; }
+      .nm2 { font-size: 17px; margin-bottom: 4px; }
+      .saw { font-size: 15px; color: var(--text3); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; margin-bottom: 6px; flex-shrink: 0; }
     `,
   ];
 
@@ -102,6 +107,50 @@ export class ChHem extends View {
       ${floors.length
         ? html`<ch-house .floors=${floors} @pick=${(e: CustomEvent<string>) => (location.hash = `#/hemmet?rum=${encodeURIComponent(e.detail)}`)}></ch-house>`
         : html`<span class="empty">Inga rum än. Rummen kommer från värmen och från enheterna i Hemmet.</span>`}
+    </section>`;
+  }
+
+  private claudeBusy = '';
+
+  private claude() {
+    const c = this.state.claude;
+    const head = (right: unknown) => html`<div class="head"><a class="label cl" href="#/claude">${spark(16)} Claude märker</a>${right}</div>`;
+    if (!c)
+      return html`<a href="#/samtal" class="tile">${head(nothing)}<span class="say">Fråga mig om huset, elen eller dagen.</span></a>`;
+    const n = c.notice;
+    if (n)
+      return html`<section class="tile" aria-label="Claude märker">
+        ${head(html`<span class="muted">${n.t}</span>`)}
+        <span class="say">${n.text}</span>
+        <span class="muted">${n.who}</span>
+        <div class="grow"></div>
+        <button class="btn2" @click=${() => this.actions.dismissNotice?.()}>Okej</button>
+      </section>`;
+    const f = c.forslag[0];
+    const on = c.rutiner.filter((r) => r.pa).length;
+    if (!f)
+      return html`<a href="#/claude" class="tile" aria-label="Claude märker">
+        ${head(nothing)}
+        <span class="say">Allt ser lugnt ut.</span>
+        <span class="empty">${on ? `${on} ${on === 1 ? 'rutin är' : 'rutiner är'} på.` : 'Inga rutiner än – tryck här för färdiga förslag.'}</span>
+      </a>`;
+    const busy = this.claudeBusy === f.id;
+    const answer = async (svar: 'ja' | 'senare') => {
+      this.claudeBusy = f.id;
+      this.requestUpdate();
+      await this.actions.answerForslag?.(f.id, svar);
+      this.claudeBusy = '';
+      this.requestUpdate();
+    };
+    return html`<section class="tile" aria-label="Claude märker">
+      ${head(c.forslag.length > 1 ? html`<a class="muted" href="#/claude">${c.forslag.length} förslag</a>` : nothing)}
+      <span class="saw">${f.sag}</span>
+      <span class="say small">${f.forslag}</span>
+      <div class="grow"></div>
+      <div style="display:flex;gap:8px">
+        <button class="btn1" style="flex:1;padding:0 10px;font-size:15px" ?disabled=${busy} @click=${() => answer('ja')}>${busy ? '…' : f.ja}</button>
+        <button class="btn2" style="padding:0 12px;font-size:15px" ?disabled=${busy} @click=${() => answer('senare')}>Inte nu</button>
+      </div>
     </section>`;
   }
 
@@ -201,6 +250,7 @@ export class ChHem extends View {
   private tile(k: HomeTile | 'ljus') {
     switch (k) {
       case 'huset': return this.huset();
+      case 'claude': return this.claude();
       case 'varme': return this.varme();
       case 'elpris': return this.elpris();
       case 'pagar': return this.pagar();

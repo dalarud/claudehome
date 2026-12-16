@@ -223,7 +223,45 @@ export interface SourceStatus {
   ok: boolean;
 }
 
+export interface RutinView {
+  id: string;
+  namn: string;
+  nar: string;
+  om: string;
+  gor: string;
+  text: string;
+  egnaOrd: string;
+  pa: boolean;
+  av: string;
+  senast: string | null;
+  antal: number;
+}
+
+export interface ForslagView {
+  id: string;
+  rubrik: string;
+  sag: string;
+  forslag: string;
+  ja: string;
+  /** Rutinen som skapas vid ja, i klartext. */
+  rutin: string | null;
+}
+
+/** Claude-hubben: rutiner, förslag, husets regler. Finns i fristående läge. */
+export interface ClaudeHub {
+  hasKey: boolean;
+  rutiner: RutinView[];
+  forslag: ForslagView[];
+  mallar: { id: string; namn: string; text: string }[];
+  regler: { maskiner: boolean; tyst: boolean; onskemal: string[] };
+  fasta: string[];
+  gorInte: string[];
+  /** Det senaste en rutin sa, visas på Hem en stund. */
+  notice: { text: string; t: string; who: string } | null;
+}
+
 export interface HomeState {
+  claude?: ClaudeHub;
   demo: boolean;
   /** Varifrån datan kommer. Saknas = härlett från `demo`. */
   source?: Source;
@@ -315,4 +353,17 @@ export interface Actions {
   defaSendCode?(phone: string): Promise<string>;
   defaLogin?(code: string): Promise<string>;
   defaLogout?(): Promise<void>;
+  // Claude-hubben (fristående läge)
+  answerForslag?(id: string, svar: 'ja' | 'senare' | 'aldrig'): Promise<string | null>;
+  addMall?(id: string): void;
+  toggleRutin?(id: string): void;
+  removeRutin?(id: string): void;
+  /** Kör rutinens åtgärder nu, för att prova. Returnerar vad som hände. */
+  runRutin?(id: string): Promise<string>;
+  setRegel?(key: 'maskiner' | 'tyst', on: boolean): void;
+  addOnskemal?(text: string): void;
+  removeOnskemal?(index: number): void;
+  dismissNotice?(): void;
+  /** Exakt den text som skickas till Claude som "Läget just nu". */
+  claudeContext?(): string;
 }

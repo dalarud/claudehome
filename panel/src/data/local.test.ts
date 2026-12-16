@@ -365,4 +365,69 @@ describe('fristående läge', () => {
     defa.configured = true;
     b.stop();
   });
+  it('rutiner: Claude skriver, panelen kör när tvätten blir klar och loggar orsaken', async () => {
+    st.machine = 'run';
+    const { b } = await boot();
+    const washer = b.state.devices!.find((d) => d.kind === 'tvatt')!;
+    b.actions.saveDevice!({ ...washer, stId: 'w1' });
+    await flush();
+    await vi.advanceTimersByTimeAsync(10);
+    const run = (b as unknown as { run(c: unknown): Promise<{ ok: boolean; result: string }> }).run.bind(b);
+    const bad = await run({ id: '1', name: 'skapa_rutin', input: { namn: 'Larma', nar: { typ: 'klockan', tid: '22:00' }, gor: [{ typ: 'larm_pa' }] } });
+    expect(bad.ok).toBe(false);
+    const r1 = await run({ id: '2', name: 'skapa_rutin', input: { namn: 'Tvätten klar', nar: { typ: 'klar', enhet: 'tvättmaskinen' }, gor: [{ typ: 'saga', text: 'Tvätten är klar!' }, { typ: 'inkop', sak: 'sköljmedel' }] } });
+    expect(r1.ok).toBe(true);
+    const r2 = await run({ id: '3', name: 'skapa_rutin', input: { namn: 'Glöm inte', nar: { typ: 'klar', enhet: 'tvättmaskinen', efter_min: 30 }, om: [{ typ: 'igang', enhet: 'torktumlaren', ja: false }], gor: [{ typ: 'saga', text: 'Flytta tvätten.' }] } });
+    expect(r2.result).toContain('30 min efter att tvättmaskinen blivit klar, om torktumlaren inte går');
+    (b as unknown as { recompute(): void }).recompute();
+    expect(b.state.claude!.rutiner.map((r) => r.namn)).toEqual(['Tvätten klar', 'Glöm inte']);
+    expect(b.state.journal.at(-1)!.canUndo).toBe(true);
+
+    st.machine = 'stop';
+    await vi.advanceTimersByTimeAsync(61_000);
+    await flush();
+    expect(b.state.claude!.notice?.text).toBe('Tvätten är klar!');
+    expect(b.state.journal.some((e) => e.text === 'Panelen sa: ”Tvätten är klar!” (för att tvättmaskinen blev klar).')).toBe(true);
+    expect(b.state.shopping.some((x) => x.name === 'Sköljmedel')).toBe(true);
+    expect(b.state.claude!.rutiner[1].antal).toBe(0);
+    await vi.advanceTimersByTimeAsync(31 * 60_000);
+    await flush();
+    expect(b.state.claude!.notice?.text).toBe('Flytta tvätten.');
+    expect(b.state.claude!.rutiner[1].antal).toBe(1);
+    b.stop();
+  });
+
+  it('förslag: laddaren laddar dyrt, ja pausar och sparar en rutin som laddar i natt', async () => {
+    vi.setSystemTime(new Date(2026, 11, 16, 18, 5, 0));
+    defa.state = 'Charging';
+    defa.commands = [];
+    const { b } = await boot();
+    await vi.advanceTimersByTimeAsync(10);
+    const f = b.state.claude!.forslag.find((x) => x.id === 'ladda-billigt')!;
+    expect(f.sag).toContain('320 öre');
+    expect(f.sag).toContain('22:00 för 100 öre');
+    expect(await b.actions.answerForslag!('ladda-billigt', 'ja')).toBe('Elbilsladdaren: Stoppa.');
+    expect(defa.commands.at(-1)).toEqual({ id: 'c1', action: 'stop' });
+    expect(b.state.journal.some((e) => e.text.includes('(för att ni sa ja till förslaget') && e.canUndo)).toBe(true);
+    expect(b.state.claude!.rutiner[0]).toMatchObject({ namn: 'Ladda bilen billigt', nar: 'Vid billigaste timmen 22:00–07:00', pa: true });
+    expect(b.state.claude!.forslag.some((x) => x.id === 'ladda-billigt')).toBe(false);
+
+    defa.state = 'SuspendedEV';
+    await vi.advanceTimersByTimeAsync(21_000);
+    const tick = (b as unknown as { rutinTick(n: Date): Promise<void> }).rutinTick.bind(b);
+    await tick(new Date(2026, 11, 16, 22, 0));
+    expect(defa.commands.at(-1)).toEqual({ id: 'c1', action: 'start' });
+    expect(b.state.journal.at(-1)!.text).toBe('Elbilsladdaren: ladda nu (för att det är nattens billigaste timme).');
+    // Samma tillfälle körs inte två gånger.
+    const n = defa.commands.length;
+    await tick(new Date(2026, 11, 16, 22, 1));
+    expect(defa.commands.length).toBe(n);
+
+    // Husets regel stoppar knapptryck.
+    b.actions.setRegel!('maskiner', false);
+    expect(await b.actions.runRutin!(b.state.claude!.rutiner[0].id)).toBe('Husets regler stoppade knapptrycket.');
+    expect(defa.commands.length).toBe(n);
+    expect(b.actions.claudeContext!()).toContain('rutiner får inte trycka på knappar');
+    b.stop();
+  });
 });

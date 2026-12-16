@@ -1,7 +1,7 @@
 // Familjens eget upplägg: vilka rutor Hem visar och i vilken ordning, favoriter,
 // vilken våning rummen ligger på och panelens färger. Sparas på plattan.
 
-export type HomeTile = 'huset' | 'varme' | 'elpris' | 'pagar' | 'favoriter' | 'trygghet' | 'familjen';
+export type HomeTile = 'huset' | 'claude' | 'varme' | 'elpris' | 'pagar' | 'favoriter' | 'trygghet' | 'familjen';
 export type Floor = 'over' | 'entre' | 'kallare' | 'ute';
 export type Theme = 'lera' | 'hav' | 'salvia' | 'sand';
 export type Surface = 'varm' | 'kol' | 'skiffer';
@@ -20,6 +20,7 @@ export interface Layout {
 
 export const TILE_LABEL: Record<HomeTile, string> = {
   huset: 'Huset',
+  claude: 'Claude märker',
   varme: 'Värme',
   elpris: 'Elpriset i dag',
   pagar: 'Pågår nu',
@@ -30,6 +31,7 @@ export const TILE_LABEL: Record<HomeTile, string> = {
 
 export const TILE_HINT: Record<HomeTile, string> = {
   huset: 'Våningar och rum, med det som är igång',
+  claude: 'Förslag med det Claude såg, och vad rutinerna sagt',
   varme: 'Temperatur inne och ute',
   elpris: 'Dagens timpriser som staplar',
   pagar: 'Det som går just nu, med mätare',
@@ -66,10 +68,11 @@ export function defaultLayout(): Layout {
     v: 1,
     tiles: [
       { key: 'huset', on: true },
+      { key: 'claude', on: true },
       { key: 'pagar', on: true },
       { key: 'elpris', on: true },
       { key: 'varme', on: true },
-      { key: 'trygghet', on: true },
+      { key: 'trygghet', on: false },
       { key: 'favoriter', on: false },
       { key: 'familjen', on: false },
     ],
@@ -94,6 +97,12 @@ export function getLayout(): Layout {
       const tiles = (saved.tiles ?? []).filter((t) => base.tiles.some((b) => b.key === t.key));
       // Nya rutor som tillkommit efter att upplägget sparades läggs sist, avstängda.
       for (const b of base.tiles) if (!tiles.some((t) => t.key === b.key)) tiles.push({ key: b.key, on: false });
+      // Claude-rutan är husets kärna: kommer den nytt läggs den direkt efter huset, påslagen.
+      if (!(saved.tiles ?? []).some((t) => t.key === 'claude')) {
+        const i = tiles.findIndex((t) => t.key === 'claude');
+        const [c] = tiles.splice(i, 1);
+        tiles.splice(Math.min(1, tiles.length), 0, { ...c, on: true });
+      }
       current = { ...base, ...saved, tiles, v: 1 };
       return current;
     }
