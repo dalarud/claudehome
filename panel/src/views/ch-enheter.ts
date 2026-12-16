@@ -30,6 +30,7 @@ export class ChEnheter extends View {
   ];
 
   private issue(i: { id: string; text: string; action: string }) {
+    if (i.action === 'Maskiner') return html`<div class="row"><span>${i.text}</span><a class="btn2" href="#/maskiner">${i.action}</a></div>`;
     if (i.action === 'Inställningar') return html`<div class="row"><span>${i.text}</span><a class="btn2" href="#/installningar">${i.action}</a></div>`;
     if (i.action === 'Försök igen' && this.actions.refresh) return html`<div class="row"><span>${i.text}</span><button class="btn2" @click=${() => this.actions.refresh?.()}>${i.action}</button></div>`;
     return html`<div class="row"><span>${i.text}</span><a class="btn2" href="#/samtal" @click=${() => this.actions.ask(i.text)}>${i.action}</a></div>`;
@@ -50,7 +51,9 @@ export class ChEnheter extends View {
               ? s.sources.map((c) => html`<div class="cat"><span style="font-size:17px;display:flex;align-items:center;gap:8px"><i class="dot ${c.ok ? 'ok' : ''}"></i>${c.name}</span><span class="muted">${c.state}</span></div>`)
               : s.categories.map((c) => html`<div class="cat"><span style="font-size:17px">${c.name}</span><span class="muted">${c.state}</span></div>`)}
           </div>
-          <a class="add" href="#/samtal" @click=${() => this.actions.ask('Jag vill lägga till en ny enhet.')}>${plus}Lägg till enhet – säg vad det är</a>
+          ${s.devices
+            ? html`<a class="add" href="#/maskiner">${plus}Maskiner och föremål · ${s.devices.length} st – lägg till, styr och koppla</a>`
+            : html`<a class="add" href="#/samtal" @click=${() => this.actions.ask('Jag vill lägga till en ny enhet.')}>${plus}Lägg till enhet – säg vad det är</a>`}
         </main>
         <aside>
           <section style="display:flex;flex-direction:column">
@@ -64,10 +67,11 @@ export class ChEnheter extends View {
           <section style="display:flex;flex-direction:column;gap:8px">
             <span class="label">Panelen</span>
             <span class="txt">${s.source === 'local'
-              ? 'Fristående läge: riktiga elpriser, väder och värmeplan. Pumpen, lampor och sensorer är inte anslutna.'
+              ? 'Fristående läge: riktiga elpriser, väder och värmeplan. Maskiner via SmartThings och kortkommandon. Pumpen, lampor och sensorer är inte anslutna.'
               : s.demo ? 'Demoläge: ingen koppling till huset.' : s.connected ? 'Ansluten till Home Assistant.' : 'Försöker nå Home Assistant…'}</span>
             <div class="tools">
               <a class="btn1" href="#/installningar">Inställningar</a>
+              ${s.devices ? html`<a class="btn2" href="#/maskiner">Maskiner</a>` : null}
               <a class="btn2" href="#/vila">Vila</a>
               ${s.demo || s.source === 'local'
                 ? html`<a class="btn2" href="#/larm" @click=${() => this.dispatchEvent(new CustomEvent('demo-alarm', { bubbles: true, composed: true }))}>${s.demo ? 'Prova larm' : 'Larmövning'}</a>`

@@ -29,7 +29,8 @@ function same(a: string, b: string): boolean {
   return diff === 0;
 }
 
-function page(fel: boolean, status: number): Response {
+function page(fel: boolean, status: number, next = '/'): Response {
+  const safeNext = next.replace(/["<>&]/g, '');
   const html = `<!doctype html>
 <html lang="sv"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -50,6 +51,7 @@ function page(fel: boolean, status: number): Response {
   <h1>Claude Home</h1>
   <p>Skriv koden för panelen.</p>
   ${fel ? '<p class="fel">Fel kod. Försök igen.</p>' : ''}
+  <input type="hidden" name="next" value="${safeNext}">
   <input type="password" name="losenord" inputmode="numeric" pattern="[0-9]*" autocomplete="current-password" autofocus required aria-label="Kod">
   <button type="submit">Öppna</button>
 </form></body></html>`;
@@ -70,7 +72,7 @@ export default async (request: Request, context: Ctx) => {
     const given = String(form.get('losenord') ?? '').replace(/\s+/g, '');
     if (!same(await sha256(`claude-home-gate:${given}`), token)) {
       await new Promise((r) => setTimeout(r, 800));
-      return page(true, 401);
+      return page(true, 401, String(form.get('next') ?? '/'));
     }
     context.cookies.set({
       name: COOKIE,
@@ -81,13 +83,15 @@ export default async (request: Request, context: Ctx) => {
       sameSite: 'Lax',
       expires: new Date(Date.now() + 365 * 24 * 3600 * 1000),
     });
-    return new Response(null, { status: 303, headers: { location: '/' } });
+    const next = String(form.get('next') ?? '/');
+    const target = /^\/(?![/\\])/.test(next) && next !== LOGIN ? next : '/';
+    return new Response(null, { status: 303, headers: { location: target } });
   }
 
   const cookie = context.cookies.get(COOKIE);
   if (cookie && same(cookie, token)) return; // släpp igenom till sidan
 
-  return page(false, 401);
+  return page(false, 401, request.method === 'GET' ? url.pathname + url.search : '/');
 };
 
 export const config = {

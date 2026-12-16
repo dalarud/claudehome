@@ -25,7 +25,8 @@ export class ChRum extends View {
       .room .n { font-size: 18px; }
       .room .s { font-size: 16px; color: var(--text2); }
       .room .s.warm { color: var(--accent-text); }
-      main { flex-grow: 1; background: var(--surface); border-radius: 24px; padding: 26px 28px; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+      main { flex-grow: 1; background: var(--surface); border-radius: 24px; padding: 26px 28px; display: flex; flex-direction: column; gap: 18px; min-width: 0; overflow: auto; }
+      .card.machine { min-height: 76px; flex-shrink: 0; padding: 10px 20px; }
       .levels { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
       .levels .choice { min-height: 60px; border-radius: 14px; }
       .card { min-height: 84px; padding: 0 20px; border-radius: 18px; background: var(--surface2); display: flex; align-items: center; gap: 16px; }
@@ -97,12 +98,20 @@ export class ChRum extends View {
   }
 
   private machines() {
-    return this.state.machines.map(
+    const a = this.actions;
+    return html`${this.state.machines.map(
       (m) => html`<div class="card machine">
-        <span class="info"><span class="label">${m.name}</span><span style="font-size:18px">${m.state}</span></span>
-        <span class="muted" style="text-align:right;max-width:260px">${m.note}</span>
+        <span class="info"><span class="label">${m.name}</span><span style="font-size:18px" class=${m.warn ? 'warm' : ''}>${m.state}</span>
+          ${m.controls?.length ? html`<span class="muted">${m.note}</span>` : null}</span>
+        ${m.controls?.length && m.deviceId
+          ? html`<span style="display:flex;gap:8px;flex-shrink:0">${m.controls.slice(0, 2).map((c) =>
+              c.href
+                ? html`<a class=${c.primary ? 'btn1' : 'btn2'} href=${c.href} @click=${() => void a.deviceControl?.(m.deviceId!, c.key)}>${c.label}</a>`
+                : html`<button class=${c.primary ? 'btn1' : 'btn2'} @click=${() => void a.deviceControl?.(m.deviceId!, c.key)}>${c.label}</button>`)}</span>`
+          : html`<span class="muted" style="text-align:right;max-width:260px">${m.note}</span>`}
       </div>`,
-    );
+    )}
+    ${this.state.devices ? html`<a class="btn2" href="#/maskiner" style="align-self:flex-start">Alla maskiner och föremål</a>` : null}`;
   }
 }
 customElements.define('ch-rum', ChRum);

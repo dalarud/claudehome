@@ -20,10 +20,34 @@ const QUARTERS = (day: string) =>
     return { SEK_per_kWh: price, EUR_per_kWh: 0, EXR: 11, time_start: `${day}T${String(h).padStart(2, '0')}:${String((q % 4) * 15).padStart(2, '0')}:00+01:00`, time_end: '' };
   });
 
+// SmartThings bakom panelens server (/st). `washer` styr vad tvättmaskinen svarar.
+const st = { machine: 'run', commands: [] as unknown[] };
+const washerStatus = () => ({
+  components: {
+    main: {
+      washerOperatingState: {
+        machineState: { value: st.machine },
+        washerJobState: { value: st.machine === 'run' ? 'rinse' : 'none' },
+        completionTime: { value: '2026-12-16T10:32:00.000Z' },
+      },
+      remoteControlStatus: { remoteControlEnabled: { value: 'true' } },
+      switch: { switch: { value: 'on' } },
+    },
+  },
+});
+
 function fakeFetch(calls: string[]): typeof fetch {
-  return (async (input: RequestInfo | URL) => {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     calls.push(url);
+    if (url === '/st/status') return new Response(JSON.stringify({ configured: true, kind: 'pat', oauth: false, expires: null }), { status: 200 });
+    if (url === '/st/api/devices')
+      return new Response(JSON.stringify({ items: [{ deviceId: 'w1', label: 'Tvätt', components: [{ id: 'main', capabilities: [{ id: 'washerOperatingState' }, { id: 'switch' }] }] }] }), { status: 200 });
+    if (url === '/st/api/devices/w1/status') return new Response(JSON.stringify(washerStatus()), { status: 200 });
+    if (url === '/st/api/devices/w1/commands') {
+      st.commands.push(JSON.parse(String(init?.body)));
+      return new Response('{}', { status: 200 });
+    }
     if (url.includes('elprisetjustnu')) {
       const m = url.match(/(\d{4})\/(\d{2})-(\d{2})_SE3/)!;
       if (m[3] === '17') return new Response('', { status: 404 });
@@ -72,6 +96,10 @@ describe('fristående läge', () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
+
+  const flush = async () => {
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  };
 
   async function boot() {
     const { LocalBackend } = await import('./local');
@@ -145,12 +173,84 @@ describe('fristående läge', () => {
     expect(b.state.conversation.status).toBe('asking');
     expect(b.state.conversation.steps[0]).toBe('Starta en timer: Pastan, 5 min.');
     b.actions.confirmConversation(true);
+    await flush();
     expect(b.state.conversation.status).toBe('done');
     expect(b.state.timers.some((t) => t.name === 'Pastan')).toBe(true);
     b.actions.undoConversation();
     expect(b.state.timers.some((t) => t.name === 'Pastan')).toBe(false);
     b.actions.ask('Vad kostar elen nu?');
     expect(b.state.conversation.reply).toMatch(/1,00 kr\/kWh/);
+    b.stop();
+  });
+
+  it('maskinerna finns från start: tvätt och tork via SmartThings, Dreame och Nest via kortkommandon', async () => {
+    const { b } = await boot();
+    const d = b.state.devices!;
+    expect(d.map((x) => x.name)).toEqual(['Tvättmaskinen', 'Torktumlaren', 'Robotdammsugaren', 'Robotgräsklipparen', 'Nest-högtalaren']);
+    const robot = d.find((x) => x.kind === 'dammsugare')!;
+    expect(robot.controls[0]).toMatchObject({ label: 'Starta', href: 'shortcuts://run-shortcut?name=Robotdammsugaren%20%E2%80%93%20Starta' });
+    expect(d.find((x) => x.kind === 'hogtalare')!.controls.map((c) => c.label)).toEqual(['Spela', 'Pausa', 'Volym upp', 'Volym ner']);
+    expect(d[0].state).toBe('Inte kopplad');
+    b.stop();
+  });
+
+  it('tvättmaskinen via SmartThings: status, paus och klar-signal', async () => {
+    st.machine = 'run';
+    st.commands = [];
+    const { b } = await boot();
+    const choices = await b.actions.smartThingsDevices!();
+    expect(choices[0]).toMatchObject({ id: 'w1', kind: 'tvatt', kindLabel: 'Tvättmaskin' });
+    const washer = b.state.devices![0];
+    b.actions.saveDevice!({ ...washer, stId: 'w1' });
+    await flush();
+    await vi.advanceTimersByTimeAsync(10);
+    const w = b.state.devices![0];
+    expect(w.state).toBe('Sköljer');
+    expect(w.note).toMatch(/^Klar \d\d:32$/);
+    expect(w.running).toBe(true);
+    expect(w.controls.map((c) => c.label)).toEqual(['Pausa', 'Avbryt']);
+    expect(b.state.nowItems[0].name).toBe('Tvättmaskinen');
+
+    expect(await b.actions.deviceControl!(w.id, 'washerOperatingState.setMachineState:pause')).toBeNull();
+    expect(st.commands[0]).toEqual({ commands: [{ component: 'main', capability: 'washerOperatingState', command: 'setMachineState', arguments: ['pause'] }] });
+    expect(b.state.journal.at(-1)!.text).toBe('Tvättmaskinen: pausa.');
+
+    st.machine = 'stop';
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(b.state.devices![0].running).toBe(false);
+    expect(b.state.journal.some((e) => e.text === 'Tvättmaskinen är klar.')).toBe(true);
+    b.stop();
+  });
+
+  it('lägg till ett föremål med servicepåminnelse, markera gjort och ta bort', async () => {
+    const { b } = await boot();
+    const id = b.actions.saveDevice!({ name: 'luftfiltret', kind: 'foremal', brand: '', room: 'Källaren', via: 'manuell', shortcuts: [], notes: 'F7', serviceDays: 90, serviceText: 'Byt filter', lastService: '' });
+    let f = b.state.devices!.find((x) => x.id === id)!;
+    expect(f.name).toBe('Luftfiltret');
+    expect(f.service).toBe('Byt filter · var 90:e dag');
+    expect(f.serviceDue).toBe(false);
+    b.actions.markServiced!(id);
+    f = b.state.devices!.find((x) => x.id === id)!;
+    expect(f.service).toBe('Byt filter · om 90 dagar');
+    b.actions.removeDevice!(id);
+    expect(b.state.devices!.some((x) => x.id === id)).toBe(false);
+    b.stop();
+  });
+
+  it('Claude kan styra en SmartThings-maskin men inte köra kortkommandon', async () => {
+    st.machine = 'stop';
+    st.commands = [];
+    const { b } = await boot();
+    b.actions.saveDevice!({ ...b.state.devices![0], stId: 'w1' });
+    await vi.advanceTimersByTimeAsync(10);
+    const run = (b as unknown as { run(c: unknown): Promise<{ ok: boolean; result: string }> }).run.bind(b);
+    expect((await run({ id: '1', name: 'styr_enhet', input: { enhet: 'tvätten', knapp: 'Starta' } })).ok).toBe(true);
+    expect(st.commands.at(-1)).toMatchObject({ commands: [{ arguments: ['run'] }] });
+    const r = await run({ id: '2', name: 'styr_enhet', input: { enhet: 'dammsugaren', knapp: 'Starta' } });
+    expect(r.ok).toBe(false);
+    expect(r.result).toMatch(/kortkommando/);
+    expect((await run({ id: '3', name: 'lagg_till_enhet', input: { namn: 'diskmaskinen', typ: 'disk', rum: 'Köket' } })).ok).toBe(true);
+    expect((b as unknown as { p: { devices: { name: string }[] } }).p.devices.at(-1)!.name).toBe('Diskmaskinen');
     b.stop();
   });
 });

@@ -13,11 +13,12 @@ import './views/ch-dagbok';
 import './views/ch-enheter';
 import './views/ch-vila';
 import './views/ch-installningar';
+import './views/ch-maskiner';
 import { getMode, setMode } from './data/settings';
 import { unlockAudio } from './data/sound';
 import { keepAwake } from './pwa';
 
-export const ROUTES = ['hem', 'rum', 'varme', 'familjen', 'trygghet', 'dagboken', 'enheter', 'samtal', 'larm', 'vila', 'installningar'] as const;
+export const ROUTES = ['hem', 'rum', 'varme', 'familjen', 'trygghet', 'dagboken', 'enheter', 'samtal', 'larm', 'vila', 'installningar', 'maskiner'] as const;
 export type Route = (typeof ROUTES)[number];
 
 export function parseRoute(hash: string): Route {
@@ -145,7 +146,7 @@ export class ChApp extends LitElement {
     window.clearTimeout(this.idleTimer);
     this.idleTimer = window.setTimeout(() => {
       const alarm = this.hs && (this.hs.alarm === 'pending' || this.hs.alarm === 'triggered');
-      if (!alarm && this.route !== 'samtal' && this.route !== 'installningar') location.hash = '#/vila';
+      if (!alarm && this.route !== 'samtal' && this.route !== 'installningar' && this.route !== 'maskiner') location.hash = '#/vila';
     }, IDLE_MS);
   };
 
@@ -164,6 +165,7 @@ export class ChApp extends LitElement {
         case 'samtal': view = html`<ch-samtal .state=${s} .actions=${a}></ch-samtal>`; break;
         case 'dagboken': view = html`<ch-dagbok .state=${s} .actions=${a}></ch-dagbok>`; break;
         case 'enheter': view = html`<ch-enheter .state=${s} .actions=${a}></ch-enheter>`; break;
+        case 'maskiner': view = html`<ch-maskiner .state=${s} .actions=${a}></ch-maskiner>`; break;
         case 'installningar': view = html`<ch-installningar .state=${s} .actions=${a}></ch-installningar>`; break;
         case 'vila': view = html`<ch-vila .state=${s} .actions=${a}></ch-vila>`; break;
         default: view = html`<ch-hem .state=${s} .actions=${a}></ch-hem>`;

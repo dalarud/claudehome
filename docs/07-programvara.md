@@ -32,6 +32,11 @@ Open-Meteo (väder) ──────┤
 
 Panelen kan köras på en iPad utan HA och utan pump. Planen räknas på riktiga priser och väder men skickas ingenstans. Python- och TypeScript-planeraren hålls identiska av ett paritetstest: `tools/gen_parity_fixtures.py` skriver Python-svaren till `panel/src/heat/parity.json` och `npm test` jämför. Se `panel/README.md`.
 
+Maskiner och föremål ligger i ett register i det fristående läget (`panel/src/data/devices.ts`).
+SmartThings nås via en Netlify Edge Function som håller inloggningen (Blobs) och ligger
+bakom panelens kodspärr. Dreame och Nest styrs tills vidare med kortkommandon i iPadens
+Genvägar-app, eftersom de saknar öppna API:er för webben.
+
 ## Beslut
 
 **Värmen bestäms utan AI.** `heatplan/` är vanlig Python utan beroenden. Samma indata ger alltid samma plan. Claude formulerar morgonbeskedet och svarar på frågor men fattar inga beslut om värmen.

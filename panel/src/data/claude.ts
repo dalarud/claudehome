@@ -23,6 +23,7 @@ Du ser husets läge i meddelandet "Läget just nu". Hitta inte på mätvärden d
 Värmen styrs av en deterministisk algoritm mot elpriset. Du ändrar den inte själv; du kan bara byta läge (komfort, balans, sparsam) med verktyget, och bara när någon ber om det.
 Larm och lås kräver kod i panelen. Du kan aldrig larma av, låsa upp eller låsa. Säg det vänligt om någon ber om det.
 Panelen kör i fristående läge: lamporna är simulerade tills Home Assistant är anslutet, och rumstemperaturerna är beräknade från en husmodell. Säg det om det spelar roll för svaret.
+Maskinerna (tvätt, tork, robotar, högtalare m.m.) står i läget med knapparna som finns just nu. Styr dem med styr_enhet och exakt knapptext. Enheter som styrs med kortkommandon på iPaden kan du inte starta själv; be dem trycka på knappen under Maskiner.
 Använd verktygen när någon ber dig göra något som de täcker. Familjen får se stegen och säga ja innan något görs.`;
 
 export const TOOLS: BetaToolUnion[] = [
@@ -80,6 +81,35 @@ export const TOOLS: BetaToolUnion[] = [
         niva: { type: 'number', description: '0 = släckt, 30, 70 eller 100 procent' },
       },
       required: ['rum', 'niva'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'styr_enhet',
+    description: 'Tryck på en knapp för en maskin i panelens enhetslista, t.ex. Starta, Pausa, Avbryt, Skicka hem, Slå på, Stäng av, Volym upp. Fungerar för enheter kopplade via SmartThings.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        enhet: { type: 'string', description: 'Enhetens namn som det står i läget, t.ex. "Tvättmaskinen"' },
+        knapp: { type: 'string', description: 'Knappens text, t.ex. "Starta"' },
+      },
+      required: ['enhet', 'knapp'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'lagg_till_enhet',
+    description: 'Lägg till en maskin eller ett föremål i panelens lista (t.ex. en ny diskmaskin, ett luftfilter eller en cykel med service).',
+    input_schema: {
+      type: 'object',
+      properties: {
+        namn: { type: 'string' },
+        typ: { type: 'string', enum: ['tvatt', 'tork', 'disk', 'dammsugare', 'grasklippare', 'hogtalare', 'tv', 'lampa', 'uttag', 'annat', 'foremal'] },
+        rum: { type: 'string' },
+        marke: { type: 'string' },
+        anteckning: { type: 'string' },
+      },
+      required: ['namn', 'typ'],
       additionalProperties: false,
     },
   },
@@ -203,6 +233,10 @@ export function describeCall(c: ToolCall): string {
       const n = Number(i.niva);
       return n <= 0 ? `Släcka i ${rum} (simulerat).` : `Tända i ${rum} på ${n} % (simulerat).`;
     }
+    case 'styr_enhet':
+      return `${String(i.enhet)}: ${String(i.knapp).toLowerCase()}.`;
+    case 'lagg_till_enhet':
+      return `Lägga till ${String(i.namn)} under Maskiner.`;
     default:
       return `${c.name}`;
   }

@@ -22,6 +22,37 @@ Läget väljs under **Enheter → Inställningar** och sparas på enheten. Utan 
 - **Claude:** klistra in en API-nyckel från console.anthropic.com under Inställningar. Den sparas bara i webbläsaren och anropen går direkt till Anthropic (SDK med `dangerouslyAllowBrowser`). Standardmodell Haiku 5.5 (billigast); Sonnet 5.5 och Opus 5.5 går att välja. Claude skriver morgonbeskedet och svarar i Samtal. Claude kan lägga till på inköpslistan, starta timers, lägga in händelser, byta värmeläge, välja hemläge och tända/släcka (simulerat) – alltid efter att ni sagt ja – men aldrig röra larm eller lås. Utan nyckel fungerar enkla kommandon ändå: "timer 5 min", "köp mjölk och ägg", "vad kostar elen?".
 - **Lägg aldrig upp en sida publikt med en nyckel inlagd i koden.** Här ligger nyckeln bara i den enskilda webbläsaren, aldrig i filerna.
 
+### Maskiner och föremål (`#/maskiner`)
+
+Ett eget register på plattan: lägg till, ändra och ta bort maskiner och föremål,
+med rum, märke, anteckningar och servicepåminnelse (t.ex. "Byt filter var 90:e dag").
+Varje enhet styrs på ett av tre sätt:
+
+| Sätt | För | Hur |
+|---|---|---|
+| SmartThings | Tvättmaskin, torktumlare, allt i SmartThings-appen | Riktig status (program, klar-tid) och knappar (starta, pausa, avbryt, på/av, robot, media). Panelen piper när tvätten är klar. |
+| Kortkommandon | Dreame-robotarna, Google Nest-högtalaren | Knappen kör ett namngivet kortkommando i appen Genvägar, som i sin tur kör Dreamehome- eller Google Home-appens åtgärd. Ingen status i panelen. |
+| Bara i listan | Föremål, saker utan styrning | Anteckningar och påminnelser. |
+
+Tvättmaskinen, torktumlaren, robotdammsugaren, robotgräsklipparen och Nest-högtalaren
+läggs in automatiskt första gången. Claude kan styra SmartThings-enheter (`styr_enhet`)
+och lägga till nya (`lagg_till_enhet`), alltid efter ett ja.
+
+**SmartThings** går via panelens server (`netlify/edge-functions/st.ts`), som sparar
+inloggningen i Netlify Blobs. Den gäller alltså alla enheter som skrivit panelens kod.
+Två sätt att logga in:
+
+- *Personlig token*: skapa på account.smartthings.com/tokens med behörighet att läsa
+  och styra enheter, klistra in under Maskiner. Samsung låter nya token gälla i 24 timmar.
+- *Logga in med SmartThings* (OAuth, förnyas automatiskt): skapa en OAuth-app med
+  SmartThings CLI (`smartthings apps:create`, typ OAuth-In, redirect
+  `https://claude-home-panel.netlify.app/st/oauth/callback`, scopes `r:devices:*`
+  `x:devices:*` `r:locations:*`) och lägg `ST_CLIENT_ID` och `ST_CLIENT_SECRET` som
+  miljövariabler hos Netlify. Knappen visas då automatiskt.
+
+Dreame och Google har inget öppet gränssnitt som en webbsida kan nå. När Home Assistant
+finns på plats tar dess Dreame- och Cast-integrationer över.
+
 ## Kör lokalt
 
 ```bash

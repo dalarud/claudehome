@@ -1,6 +1,8 @@
 // Panelens datamodell. Både demoläget och Home Assistant-läget fyller i samma form,
 // så vyerna vet inte varifrån datan kommer.
 
+import type { Device, DeviceKind, DeviceVia } from './devices';
+
 export type AlarmMode = 'disarmed' | 'armed_night' | 'armed_away';
 export type AlarmState = AlarmMode | 'arming' | 'pending' | 'triggered' | 'unknown';
 
@@ -34,7 +36,55 @@ export interface Machine {
   name: string;
   state: string;
   note: string;
+  /** Enhet i registret (fristående läge) – visar knappar. */
+  deviceId?: string;
+  controls?: DeviceControl[];
+  warn?: boolean;
 }
+
+export interface DeviceControl {
+  key: string;
+  label: string;
+  /** Kortkommando: öppnas som länk direkt på tryck. */
+  href?: string;
+  primary?: boolean;
+}
+
+/** En maskin eller ett föremål i registret, färdigt att visa. */
+export interface DeviceView extends Device {
+  kindLabel: string;
+  viaLabel: string;
+  state: string;
+  note: string;
+  warn: boolean;
+  running: boolean;
+  controls: DeviceControl[];
+  service: string | null;
+  serviceDue: boolean;
+}
+
+export interface SmartThingsInfo {
+  configured: boolean;
+  kind: 'pat' | 'oauth' | null;
+  oauth: boolean;
+  /** När en personlig token slutar gälla (ms), om känt. */
+  expires: number | null;
+  error: string;
+  /** Finns servern alls (publicerad panel)? */
+  available: boolean;
+}
+
+export interface StChoice {
+  id: string;
+  label: string;
+  kind: DeviceKind;
+  kindLabel: string;
+  /** Namnet på enheten i panelen som redan är kopplad hit. */
+  linkedTo?: string;
+}
+
+export type DeviceInput = Omit<Device, 'id'> & { id?: string };
+export type { Device, DeviceKind, DeviceVia };
 
 export interface NowItem {
   name: string;
@@ -160,6 +210,9 @@ export interface HomeState {
   /** Varifrån datan kommer. Saknas = härlett från `demo`. */
   source?: Source;
   sources?: SourceStatus[];
+  /** Enhetsregistret (fristående läge). */
+  devices?: DeviceView[];
+  smartthings?: SmartThingsInfo;
   connected: boolean;
   error: string | null;
   name: string;
@@ -226,4 +279,15 @@ export interface Actions {
   refresh?(): void;
   /** Sätt larmkod första gången (fristående läge). */
   setAlarmCode?(oldCode: string, newCode: string): Promise<boolean>;
+  /** Lägg till eller ändra en maskin/ett föremål. Returnerar id. */
+  saveDevice?(d: DeviceInput): string;
+  removeDevice?(id: string): void;
+  /** Tryck på en knapp. Returnerar ett felmeddelande, eller null om det gick. */
+  deviceControl?(id: string, key: string): Promise<string | null>;
+  markServiced?(id: string): void;
+  smartThingsDevices?(): Promise<StChoice[]>;
+  /** Spara en personlig SmartThings-token på panelens server. Returnerar meddelande; "!" först = fel. */
+  connectSmartThings?(token: string): Promise<string>;
+  disconnectSmartThings?(): Promise<void>;
+  refreshSmartThings?(): void;
 }

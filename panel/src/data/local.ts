@@ -8,6 +8,10 @@
 // - Dagboken med Ångra, behörigheter, hemlägen, kalender, timers med ljud,
 //   inköpslista, larmkod (hashad) och Claude med egen API-nyckel.
 //
+// - Maskiner och föremål i ett eget register. Tvätt och tork m.m. styrs på
+//   riktigt via SmartThings (src/data/smartthings.ts); Dreame och Nest via
+//   kortkommandon på iPaden (src/data/devices.ts).
+//
 // Det som är simulerat och märkt så: lamporna och rumstemperaturerna
 // (beräknade från husmodellen). Sensorer, lås och siren kräver Home Assistant.
 //
@@ -19,10 +23,16 @@ import {
   estimate, fmtNum, getMode, lowText, MODES, planAria, planText, type Estimate, type Plan,
 } from '../heat/heatplan';
 import { ClaudeClient, describeCall, friendlyError, type ToolCall } from './claude';
+import {
+  commandFromKey, findDevice, kindFromCapabilities, KINDS, readSmartThings, seedDevices, serviceLeft, serviceLine, shortcutUrl,
+  stCapabilities, VIA_LABEL, type Device, type DeviceReading, type StStatus,
+} from './devices';
 import { deg } from './format';
 import type {
-  Actions, AlarmMode, AlarmState, CalEvent, HeatPlan, HomeState, JournalEntry, Permission, Room, ShopItem, SourceStatus,
+  Actions, AlarmMode, AlarmState, CalEvent, DeviceView, HeatPlan, HomeState, JournalEntry, Machine, Permission, Room, ShopItem,
+  SmartThingsInfo, SourceStatus,
 } from './model';
+import { SmartThingsClient, SmartThingsError, stFriendly } from './smartthings';
 import { checkCode, hashCode, loadSettings, onSettings, saveSettings, type LocalSettings } from './settings';
 import { chime, notify, siren } from './sound';
 import { fetchSpotPrices, fetchWeather, pruneCache, staleWeather, weatherWord, ymd, type Weather } from './sources';
@@ -39,7 +49,8 @@ type Undo =
   | { kind: 'lights'; prev: Record<string, number> }
   | { kind: 'shop'; ids: string[] }
   | { kind: 'timer'; id: string }
-  | { kind: 'event'; id: string };
+  | { kind: 'event'; id: string }
+  | { kind: 'device'; id: string };
 
 interface StoredEntry {
   id: string;
@@ -86,6 +97,9 @@ interface Persisted {
   brief: { day: string; text: string; proposal: string; answered: '' | 'ja' | 'nej' };
   lessonIndex: number;
   roomTargets?: Record<string, number>;
+  devices?: Device[];
+  /** Senast kända "går"-läge per enhet, för att märka när tvätten blir klar. */
+  running?: Record<string, boolean>;
 }
 
 const ROOMS: { key: string; name: string; lamps: string; rule?: string }[] = [
@@ -143,6 +157,8 @@ function fresh(now: Date): Persisted {
     alarm: 'disarmed',
     brief: { day: '', text: '', proposal: '', answered: '' },
     lessonIndex: 0,
+    devices: seedDevices(id),
+    running: {},
   };
 }
 
@@ -170,9 +186,16 @@ export class LocalBackend extends Backend {
   private alarmTimer?: number;
   private drill = false;
   private unsubSettings?: () => void;
+  private st: SmartThingsClient;
+  private stInfo: SmartThingsInfo = { configured: false, kind: null, oauth: false, expires: null, error: '', available: true };
+  private stStatus: Record<string, StStatus> = {};
+  private stCheckedAt = 0;
+  private stPolledAt = 0;
+  private stBusy = false;
 
   constructor(private fetcher: typeof fetch = (...a) => fetch(...a)) {
     super();
+    this.st = new SmartThingsClient(fetcher);
     const now = new Date();
     this.p = this.load(now);
     this.state = this.compose(now);
@@ -184,7 +207,11 @@ export class LocalBackend extends Backend {
       const raw = localStorage.getItem(STORE);
       if (raw) {
         const p = JSON.parse(raw) as Persisted;
-        if (p.v === 1) return { ...fresh(now), ...p };
+        if (p.v === 1) {
+          const merged = { ...fresh(now), ...p };
+          if (!p.devices) merged.journal.push({ id: id(), at: now.getTime(), text: 'Tvättmaskinen, torktumlaren, robotdammsugaren, robotgräsklipparen och Nest-högtalaren lades in under Maskiner.', who: 'Panelen' });
+          return merged;
+        }
       }
     } catch {
       /* börja om */
@@ -238,6 +265,7 @@ export class LocalBackend extends Backend {
     document.addEventListener('visibilitychange', this.onVisible);
     await this.fetchAll();
     void this.ensureBrief();
+    void this.pollSmartThings(true);
   }
 
   stop(): void {
@@ -271,6 +299,11 @@ export class LocalBackend extends Backend {
       this.save();
       this.refreshState();
     }
+
+    // SmartThings: var 30:e sekund när något går, annars varje minut.
+    const anyRunning = Object.values(this.p.running ?? {}).some(Boolean);
+    if (now.getTime() - this.stPolledAt > (anyRunning ? 30_000 : 60_000) && (typeof document === 'undefined' || document.visibilityState !== 'hidden'))
+      void this.pollSmartThings();
 
     if (now.getMinutes() !== this.lastMinute) {
       this.lastMinute = now.getMinutes();
@@ -461,8 +494,9 @@ export class LocalBackend extends Backend {
     rooms.push({
       key: 'maskiner', name: 'Maskiner', isMachines: true, temp: null, target: null, warm: false, lamps: '', lightIds: [],
       level: 0, media: '', playing: false, hasMedia: false, climate: '', status: 'Bästa tiden enligt elpriset',
-      summary: cheap ? `Disk ${cheap}` : '–',
+      summary: this.machineSummary(now) ?? (cheap ? `Disk ${cheap}` : '–'),
     });
+    const devices = this.deviceViews(now);
     const sources = this.sourceStatus(now);
     const codeSet = !!this.cfg.alarmCodeHash;
     const alarm: AlarmState = this.state?.alarm === 'pending' || this.state?.alarm === 'triggered' ? this.state.alarm : this.p.alarm;
@@ -470,6 +504,7 @@ export class LocalBackend extends Backend {
       ...(!this.cfg.apiKey ? [{ id: 'key', text: 'Claude har ingen API-nyckel än', action: 'Inställningar' }] : []),
       ...(!codeSet ? [{ id: 'code', text: 'Ingen larmkod vald', action: 'Inställningar' }] : []),
       ...(this.priceError ? [{ id: 'price', text: `Elpriset: ${this.priceError.toLowerCase()}`, action: 'Försök igen' }] : []),
+      ...this.deviceIssues(devices),
     ];
     return {
       demo: false,
@@ -502,12 +537,9 @@ export class LocalBackend extends Backend {
       },
       nowItems: this.nowItems(now),
       rooms,
-      machines: [
-        { name: 'Diskmaskinen', state: cheap ? `Starta ${cheap}` : 'Väntar på elpriset', note: 'Billigaste timmen i natt' },
-        { name: 'Tvättmaskinen', state: this.cheapestDay(now) ?? '–', note: 'Billigaste timmen resten av dagen' },
-        { name: 'Bergvärmen', state: 'Inte ansluten', note: 'Skuggläge: planen räknas, pumpen går på kurva 37' },
-        { name: 'Elelementet i källaren', state: 'Inte anslutet', note: 'Bara billiga timmar när det kopplas in' },
-      ],
+      machines: this.machines(now, devices, cheap),
+      devices,
+      smartthings: { ...this.stInfo },
       security: {
         checks: codeSet
           ? [{ id: 'sens', text: 'Dörrar, fönster och rök ansluts via Home Assistant', ok: true }]
@@ -550,11 +582,165 @@ export class LocalBackend extends Backend {
       { name: 'Claude', ok: !!this.cfg.apiKey, state: this.cfg.apiKey ? `${model[0].toUpperCase()}${model.slice(1)} · egen nyckel` : 'Ingen API-nyckel' },
       { name: 'Värmeplanen', ok: !!this.plan, state: this.plan ? `Skuggläge · ${getMode(this.p.heatMode).label}` : 'Väntar på priser' },
       { name: 'Värmepumpen', ok: false, state: 'Inte ansluten · egen kurva 37/22' },
-      { name: 'Home Assistant', ok: false, state: 'Inte anslutet' },
+      { name: 'SmartThings', ok: this.stInfo.configured && !this.stInfo.error, state: this.stState() },
       { name: 'Lampor', ok: false, state: 'Simulerade' },
       { name: 'Larm', ok: !!this.cfg.alarmCodeHash, state: this.cfg.alarmCodeHash ? 'Kod vald · ingen siren' : 'Ingen kod vald' },
       { name: 'Lagring', ok: true, state: 'Bara på den här enheten' },
     ];
+  }
+
+  // ---- maskiner och föremål ---------------------------------------------------
+  private reading(d: Device, now: Date): DeviceReading {
+    if (d.via === 'smartthings') {
+      if (!d.stId) return { state: 'Inte kopplad', note: this.stInfo.configured ? 'Välj enheten i SmartThings under Ändra' : 'Logga in på SmartThings här under Maskiner', warn: false, running: false, doneAt: null, controls: [] };
+      if (!this.stInfo.configured) return { state: 'SmartThings ej inloggat', note: 'Logga in till höger', warn: false, running: false, doneAt: null, controls: [] };
+      const st = this.stStatus[d.stId];
+      if (!st) return { state: this.stInfo.error ? 'Ingen kontakt' : 'Hämtar …', note: this.stInfo.error, warn: !!this.stInfo.error, running: false, doneAt: null, controls: [] };
+      return readSmartThings(d.kind, st, now);
+    }
+    if (d.via === 'genvag') {
+      return {
+        state: 'Styrs med kortkommandon',
+        note: d.brand ? `${d.brand} · status syns i ${d.brand === 'Google' ? 'Google Home' : d.brand === 'Dreame' ? 'Dreamehome' : 'tillverkarens app'}` : '',
+        warn: false, running: false, doneAt: null,
+        controls: d.shortcuts.filter((x) => x.name.trim()).map((x, i) => ({ key: `sc:${i}`, label: x.label || x.name, href: shortcutUrl(x.name), primary: i === 0 })),
+      };
+    }
+    return { state: d.kind === 'foremal' ? '' : 'Bara i listan', note: '', warn: false, running: false, doneAt: null, controls: [] };
+  }
+
+  private deviceViews(now: Date): DeviceView[] {
+    const today = ymd(now);
+    return (this.p.devices ?? []).map((d) => {
+      const r = this.reading(d, now);
+      const left = serviceLeft(d, today);
+      return {
+        ...d,
+        kindLabel: KINDS[d.kind].label,
+        viaLabel: VIA_LABEL[d.via],
+        state: r.state,
+        note: r.note,
+        warn: r.warn,
+        running: r.running,
+        controls: r.controls,
+        service: serviceLine(d, today),
+        serviceDue: left !== null && left <= 0,
+      };
+    });
+  }
+
+  private deviceIssues(devices: DeviceView[]) {
+    const out: { id: string; text: string; action: string }[] = [];
+    if (this.stInfo.error && devices.some((d) => d.via === 'smartthings' && d.stId)) out.push({ id: 'st', text: `SmartThings: ${this.stInfo.error}`, action: 'Maskiner' });
+    for (const d of devices.filter((x) => x.serviceDue && x.lastService)) out.push({ id: 'svc-' + d.id, text: `${d.name}: ${d.service}`, action: 'Maskiner' });
+    for (const d of devices.filter((x) => x.warn && x.via === 'smartthings' && x.stId)) out.push({ id: 'dev-' + d.id, text: `${d.name}: ${d.state.toLowerCase()}`, action: 'Maskiner' });
+    return out;
+  }
+
+  private machines(now: Date, devices: DeviceView[], cheap: string | null): Machine[] {
+    const list: Machine[] = devices
+      .filter((d) => d.kind !== 'foremal')
+      .map((d) => ({ name: d.name, state: d.state, note: [d.note, d.service && d.serviceDue ? d.service : ''].filter(Boolean).join(' · ') || d.viaLabel, deviceId: d.id, controls: d.controls, warn: d.warn }));
+    list.push(
+      { name: 'Bästa tid för disk och tvätt', state: cheap ? `${cheap} i natt` : 'Väntar på elpriset', note: `Billigast under dagen: ${this.cheapestDay(now) ?? '–'}` },
+      { name: 'Bergvärmen', state: 'Inte ansluten', note: 'Skuggläge: planen räknas, pumpen går på kurva 37' },
+    );
+    return list;
+  }
+
+  private machineSummary(now: Date): string | null {
+    const run = this.deviceViews(now).find((d) => d.running);
+    if (!run) return null;
+    const done = run.note.match(/Klar (\d\d:\d\d)/)?.[1];
+    return `${run.name.replace(/(maskinen|en)$/, '')} ${done ? 'klar ' + done : run.state.toLowerCase()}`;
+  }
+
+  private stState(): string {
+    const i = this.stInfo;
+    if (!i.available) return 'Bara på den publicerade panelen';
+    if (!i.configured) return 'Inte inloggat';
+    if (i.error) return i.error;
+    const n = (this.p.devices ?? []).filter((d) => d.via === 'smartthings' && d.stId).length;
+    const exp = i.kind === 'pat' && i.expires ? ` · token gäller till ${hhmm(new Date(i.expires))}` : i.kind === 'oauth' ? ' · förnyas automatiskt' : '';
+    return `${n} ${n === 1 ? 'enhet kopplad' : 'enheter kopplade'}${exp}`;
+  }
+
+  /** Läs serverns SmartThings-läge och status för kopplade enheter. */
+  private async pollSmartThings(checkServer = false): Promise<void> {
+    if (this.stBusy) return;
+    this.stBusy = true;
+    this.stPolledAt = Date.now();
+    try {
+      if (checkServer || !this.stInfo.configured || Date.now() - this.stCheckedAt > 10 * 60_000) {
+        this.stCheckedAt = Date.now();
+        try {
+          const s = await this.st.status();
+          this.stInfo = { ...this.stInfo, ...s, available: true, error: '' };
+        } catch (err) {
+          const missing = err instanceof SmartThingsError && err.status === 404;
+          this.stInfo = { configured: false, kind: null, oauth: false, expires: null, available: !missing, error: missing ? '' : stFriendly(err) };
+        }
+      }
+      const linked = (this.p.devices ?? []).filter((d) => d.via === 'smartthings' && d.stId);
+      if (this.stInfo.configured && linked.length) {
+        const res = await Promise.allSettled(linked.map((d) => this.st.deviceStatus(d.stId!)));
+        let err = '';
+        res.forEach((r, i) => {
+          if (r.status === 'fulfilled') this.stStatus[linked[i].stId!] = r.value;
+          else err = stFriendly(r.reason);
+        });
+        this.stInfo.error = err;
+        this.noticeFinished(linked);
+      }
+    } finally {
+      this.stBusy = false;
+      this.refreshState();
+    }
+  }
+
+  /** Säg till när en maskin som gick har stannat (tvätten är klar). */
+  private noticeFinished(linked: Device[]): void {
+    const now = new Date();
+    const running = (this.p.running ??= {});
+    let changed = false;
+    for (const d of linked) {
+      const r = readSmartThings(d.kind, this.stStatus[d.stId!] ?? null, now);
+      const was = running[d.id];
+      if (was && !r.running && r.state !== 'Pausad') {
+        this.log(`${d.name} är klar.`, 'SmartThings');
+        if (this.cfg.sound) chime();
+        notify(`${d.name} är klar`, d.kind === 'tvatt' ? 'Dags att hänga eller tumla tvätten.' : '');
+        changed = true;
+      }
+      if (was !== r.running) changed = true;
+      running[d.id] = r.running;
+    }
+    if (changed) this.save();
+  }
+
+  private async control(deviceId: string, key: string, who: string): Promise<string | null> {
+    const d = (this.p.devices ?? []).find((x) => x.id === deviceId);
+    if (!d) return 'Enheten finns inte.';
+    const view = this.deviceViews(new Date()).find((x) => x.id === deviceId)!;
+    const ctl = view.controls.find((c) => c.key === key);
+    if (!ctl) return `${d.name} har ingen sådan knapp just nu.`;
+    if (ctl.href) {
+      // Själva kortkommandot öppnas av panelen (länken); här loggas det bara.
+      this.mut(() => this.log(`Kortkommandot ”${d.shortcuts[Number(key.slice(3))]?.name ?? ctl.label}” kördes för ${d.name}.`, who));
+      return null;
+    }
+    const cmd = commandFromKey(key);
+    if (!cmd || !d.stId) return 'Knappen fungerar inte.';
+    try {
+      await this.st.command(d.stId, cmd);
+      this.mut(() => this.log(`${d.name}: ${ctl.label.toLowerCase()}.`, who));
+      window.setTimeout(() => void this.pollSmartThings(), 2500);
+      return null;
+    } catch (err) {
+      const msg = stFriendly(err);
+      this.mut(() => this.log(`${d.name}: ${ctl.label.toLowerCase()} gick inte – ${msg}`, who));
+      return msg;
+    }
   }
 
   private cheapestNight(now: Date): string | null {
@@ -581,6 +767,8 @@ export class LocalBackend extends Backend {
     const items = this.timers(now)
       .slice(0, 2)
       .map((t) => ({ name: t.name, value: t.remaining <= 0 ? 'Klar' : `${pad(Math.floor(t.remaining / 60))}:${pad(t.remaining % 60)}`, note: t.paused ? 'Pausad' : 'Timer i köket' }));
+    for (const d of this.deviceViews(now).filter((x) => x.running && x.via === 'smartthings').slice(0, 2))
+      items.push({ name: d.name, value: d.note.match(/Klar (\d\d:\d\d)/)?.[1] ?? d.state, note: d.note.startsWith('Klar') ? d.state : d.note || d.state });
     const p = this.today?.[now.getHours()];
     const cls = this.plan?.hours[0]?.priceClass;
     if (p !== undefined) items.push({ name: 'Elpriset', value: krStr(p), note: `Spot exkl. moms · ${cls ?? ''}` });
@@ -650,6 +838,7 @@ export class LocalBackend extends Backend {
       `Timers: ${s.timers.map((t) => `${t.name} ${Math.ceil(t.remaining / 60)} min`).join(', ') || 'inga'}.`,
       `Lampor (simulerade): ${Object.entries(this.p.lights).map(([k, v]) => `${k} ${v}%`).join(', ')}. Hemläge: ${this.p.scene ?? 'inget'}.`,
       `Larm: ${this.p.alarm}.`,
+      `Maskiner och föremål (styr med styr_enhet; knapparna som finns står inom hakparentes): ${this.deviceViews(now).map((d) => `${d.name} (${d.kindLabel}, ${d.room || 'okänt rum'}, ${d.viaLabel}): ${d.state}${d.note ? ', ' + d.note : ''}${d.service ? ', underhåll: ' + d.service : ''} [${d.controls.map((c) => c.label).join(', ')}]`).join('; ') || 'inga'}.`,
     ].join('\n');
   }
 
@@ -680,7 +869,7 @@ export class LocalBackend extends Backend {
   }
 
   // ---- verktyg som Claude (och panelen) kan använda --------------------------
-  private run(call: ToolCall): { ok: boolean; result: string; entry?: string } {
+  private async run(call: ToolCall): Promise<{ ok: boolean; result: string; entry?: string }> {
     const i = call.input;
     const who = 'Claude · efter ert ja';
     switch (call.name) {
@@ -725,6 +914,31 @@ export class LocalBackend extends Backend {
         else this.p.lights[rum] = lvl;
         const entry = this.log(lvl ? `Ljuset i ${rum === 'alla' ? 'hela huset' : rum} tändes på ${lvl} % (simulerat).` : `Ljuset ${rum === 'alla' ? 'i hela huset' : 'i ' + rum} släcktes (simulerat).`, who, { kind: 'lights', prev });
         return { ok: true, result: 'Klart (simulerat).', entry };
+      }
+      case 'styr_enhet': {
+        const views = this.deviceViews(new Date());
+        const d = findDevice(views, String(i.enhet ?? ''));
+        if (!d) return { ok: false, result: `Hittar ingen enhet som heter ${String(i.enhet)}. Finns: ${views.map((x) => x.name).join(', ')}.` };
+        const want = String(i.knapp ?? '').toLowerCase();
+        const ctl = d.controls.find((c) => c.label.toLowerCase() === want) ?? d.controls.find((c) => c.label.toLowerCase().includes(want) || want.includes(c.label.toLowerCase()));
+        if (!ctl) return { ok: false, result: `${d.name} har inte knappen ”${String(i.knapp)}” just nu. Knappar: ${d.controls.map((c) => c.label).join(', ') || 'inga'}.` };
+        if (ctl.href) return { ok: false, result: `${d.name} styrs med kortkommando på iPaden. Be dem trycka på ”${ctl.label}” under Maskiner; det kan inte startas härifrån.` };
+        const err = await this.control(d.id, ctl.key, who);
+        if (err) return { ok: false, result: err };
+        return { ok: true, result: `${d.name}: ${ctl.label} skickat.`, entry: this.p.journal[this.p.journal.length - 1]?.id };
+      }
+      case 'lagg_till_enhet': {
+        const kind = (Object.keys(KINDS).includes(String(i.typ)) ? String(i.typ) : 'annat') as Device['kind'];
+        const name = String(i.namn ?? '').trim();
+        if (!name) return { ok: false, result: 'Enheten behöver ett namn.' };
+        const dev: Device = {
+          id: id(), name: name[0].toUpperCase() + name.slice(1), kind, brand: String(i.marke ?? ''), room: String(i.rum ?? ''), via: 'manuell',
+          stId: undefined, shortcuts: [], notes: String(i.anteckning ?? ''), serviceDays: KINDS[kind].service?.[0] ?? 0,
+          serviceText: KINDS[kind].service?.[1] ?? '', lastService: '',
+        };
+        (this.p.devices ??= []).push(dev);
+        const entry = this.log(`${dev.name} lades till under Maskiner.`, who, { kind: 'device', id: dev.id });
+        return { ok: true, result: `Tillagd. Koppla den till SmartThings eller kortkommandon under Maskiner → Ändra.`, entry };
       }
       default:
         return { ok: false, result: 'Okänt verktyg.' };
@@ -774,10 +988,45 @@ export class LocalBackend extends Backend {
       case 'event':
         this.p.events = this.p.events.filter((x) => x.id !== u.id);
         break;
+      case 'device':
+        this.p.devices = (this.p.devices ?? []).filter((x) => x.id !== u.id);
+        break;
     }
     e.undone = true;
     return true;
   }
+
+  private async confirm(yes: boolean): Promise<void> {
+      const calls = this.pending;
+      this.pending = [];
+      if (!calls.length) return this.actions.resetConversation();
+      const done: string[] = [];
+      const fails: string[] = [];
+      if (yes) this.setConv({ status: 'thinking' });
+      const results: BetaToolResultBlockParam[] = [];
+      for (const c of calls) {
+        if (!yes) {
+          results.push({ type: 'tool_result', tool_use_id: c.id, content: 'Familjen sa nej. Gör inte detta; fråga vad de vill ändra.' });
+          continue;
+        }
+        const r = await this.run(c);
+        if (r.entry) done.push(r.entry);
+        results.push({ type: 'tool_result', tool_use_id: c.id, content: r.result, is_error: !r.ok });
+        if (!r.ok) fails.push(r.result);
+      }
+      this.lastBatch = done;
+      this.save();
+      this.recompute();
+      const steps = this.state.conversation.steps;
+      // Lokala kommandon (utan Claude) har ingen historik att fortsätta.
+      if (!this.history.length || !this.cfg.apiKey) {
+        this.setConv(yes ? { status: fails.length ? 'error' : 'done', steps, reply: fails.join(' ') } : { status: 'idle', steps: [], reply: '' });
+        return;
+      }
+      this.history.push({ role: 'user', content: results });
+      this.setConv({ status: 'thinking', steps: yes ? steps : [] });
+      void this.converse();
+    }
 
   // ---- samtal ----------------------------------------------------------------
   private setConv(patch: Partial<HomeState['conversation']>): void {
@@ -892,10 +1141,11 @@ export class LocalBackend extends Backend {
                 this.mut((p) => (p.brief.text = text || 'Klart.'));
                 return;
               }
-              const results: BetaToolResultBlockParam[] = calls.map((c) => {
-                const r = this.run(c);
-                return { type: 'tool_result', tool_use_id: c.id, content: r.result, is_error: !r.ok };
-              });
+              const results: BetaToolResultBlockParam[] = [];
+              for (const c of calls) {
+                const r = await this.run(c);
+                results.push({ type: 'tool_result', tool_use_id: c.id, content: r.result, is_error: !r.ok });
+              }
               this.save();
               history.push({ role: 'user', content: results });
             }
@@ -994,30 +1244,7 @@ export class LocalBackend extends Backend {
       this.history.push({ role: 'user', content: text });
       void this.converse();
     },
-    confirmConversation: (yes) => {
-      const calls = this.pending;
-      this.pending = [];
-      if (!calls.length) return this.actions.resetConversation();
-      const done: string[] = [];
-      const results: BetaToolResultBlockParam[] = calls.map((c) => {
-        if (!yes) return { type: 'tool_result', tool_use_id: c.id, content: 'Familjen sa nej. Gör inte detta; fråga vad de vill ändra.' };
-        const r = this.run(c);
-        if (r.entry) done.push(r.entry);
-        return { type: 'tool_result', tool_use_id: c.id, content: r.result, is_error: !r.ok };
-      });
-      this.lastBatch = done;
-      this.save();
-      this.recompute();
-      const steps = this.state.conversation.steps;
-      // Lokala kommandon (utan Claude) har ingen historik att fortsätta.
-      if (!this.history.length || !this.cfg.apiKey) {
-        this.setConv(yes ? { status: 'done', steps, reply: '' } : { status: 'idle', steps: [], reply: '' });
-        return;
-      }
-      this.history.push({ role: 'user', content: results });
-      this.setConv({ status: 'thinking', steps: yes ? steps : [] });
-      void this.converse();
-    },
+    confirmConversation: (yes) => void this.confirm(yes),
     undoConversation: () => {
       for (const eid of this.lastBatch) {
         const e = this.p.journal.find((x) => x.id === eid);
@@ -1057,6 +1284,80 @@ export class LocalBackend extends Backend {
     refresh: () => {
       void this.fetchAll();
     },
+    saveDevice: (input) => {
+      const { id: existing, ...rest } = input;
+      const name = rest.name.trim() || KINDS[rest.kind].label;
+      const clean: Omit<Device, 'id'> = {
+        ...rest,
+        name: name[0].toUpperCase() + name.slice(1),
+        stId: rest.via === 'smartthings' ? rest.stId || undefined : undefined,
+        shortcuts: rest.via === 'genvag' ? rest.shortcuts.filter((x) => x.label.trim() || x.name.trim()) : rest.shortcuts,
+        serviceDays: Math.max(0, Math.round(Number(rest.serviceDays) || 0)),
+      };
+      let did = existing ?? '';
+      this.mut((p) => {
+        const list = (p.devices ??= []);
+        const cur = existing ? list.find((d) => d.id === existing) : undefined;
+        if (cur) {
+          Object.assign(cur, clean);
+          this.log(`${cur.name} ändrades under Maskiner.`, 'I panelen');
+        } else {
+          did = id();
+          list.push({ id: did, ...clean });
+          this.log(`${clean.name} lades till under Maskiner.`, 'I panelen', { kind: 'device', id: did });
+        }
+      });
+      if (clean.via === 'smartthings' && clean.stId) void this.pollSmartThings();
+      return did;
+    },
+    removeDevice: (did) =>
+      this.mut((p) => {
+        const d = (p.devices ?? []).find((x) => x.id === did);
+        if (!d) return;
+        p.devices = (p.devices ?? []).filter((x) => x.id !== did);
+        if (p.running) delete p.running[did];
+        this.log(`${d.name} togs bort från Maskiner.`, 'I panelen');
+      }),
+    deviceControl: (did, key) => this.control(did, key, 'I panelen'),
+    markServiced: (did) =>
+      this.mut((p) => {
+        const d = (p.devices ?? []).find((x) => x.id === did);
+        if (!d) return;
+        d.lastService = ymd(new Date());
+        this.log(`${d.name}: ${(d.serviceText || 'underhåll').toLowerCase()} gjort.`, 'I panelen');
+      }),
+    smartThingsDevices: async () => {
+      const list = await this.st.devices();
+      const mine = this.p.devices ?? [];
+      return list
+        .map((d) => {
+          const label = d.label || d.name || d.deviceId;
+          const kind = kindFromCapabilities(stCapabilities(d), label);
+          return { id: d.deviceId, label, kind, kindLabel: KINDS[kind].label, linkedTo: mine.find((m) => m.stId === d.deviceId)?.name };
+        })
+        .sort((a, b) => a.label.localeCompare(b.label, 'sv'));
+    },
+    connectSmartThings: async (token) => {
+      try {
+        const r = await this.st.saveToken(token);
+        this.log('SmartThings kopplades med en personlig token.', 'I panelen');
+        await this.pollSmartThings(true);
+        return `Klart. SmartThings har ${r.devices} enheter.`;
+      } catch (err) {
+        return '!' + (err instanceof SmartThingsError && err.status === 400 ? err.message : stFriendly(err));
+      }
+    },
+    disconnectSmartThings: async () => {
+      try {
+        await this.st.disconnect();
+      } catch {
+        /* redan bortkopplat */
+      }
+      this.stStatus = {};
+      this.log('SmartThings kopplades från.', 'I panelen');
+      await this.pollSmartThings(true);
+    },
+    refreshSmartThings: () => void this.pollSmartThings(true),
     setAlarmCode: async (oldCode, newCode) => {
       if (!/^\d{4,8}$/.test(newCode)) return false;
       if (this.cfg.alarmCodeHash && !(await checkCode(oldCode, this.cfg.alarmCodeHash))) return false;
