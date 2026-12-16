@@ -1,0 +1,312 @@
+# Claude Home – Home Assistant-paket
+#
+# Lägg filen i /config/packages/ och aktivera paket i configuration.yaml:
+#
+#   homeassistant:
+#     packages: !include_dir_named packages
+#
+# Innehåll:
+#   1. Hjälpare: värmeläge, styrning på/av, skrivning på/av, Claudes behörigheter
+#   2. Elpris per kvart/timme från Nord Pool (SE3) som en sensor med listor
+#   3. Morgonbeskedet från Claude (Anthropic-integrationen via ai_task)
+#   4. Skript som panelen anropar (ångra, godkänn plan, svar på förslag)
+#   5. Vakthund: om värmestyrningen tystnar återställs pumpen
+#
+# Ord inom <> måste fyllas i. Se ha/README.md.
+
+# ---------------------------------------------------------------- 1. Hjälpare
+input_select:
+  claude_home_varmelage:
+    name: Värmeläge
+    icon: mdi:home-thermometer
+    options:
+      - Komfort
+      - Balans
+      - Sparsam
+
+  claude_home_hemlage:
+    name: Hemläge
+    icon: mdi:home-variant
+    options:
+      - Ingen
+      - God morgon
+      - Borta
+      - Middag
+      - Film
+      - God natt
+
+input_boolean:
+  claude_home_varmestyrning:
+    name: Värmestyrning på
+    icon: mdi:thermostat-auto
+  claude_home_skriv_till_pumpen:
+    name: Skriv till värmepumpen
+    icon: mdi:pencil-lock
+  claude_home_far_andra_varmen:
+    name: Claude får ändra värmen själv
+    icon: mdi:thermometer-auto
+  claude_home_far_ladda_varmvatten:
+    name: Claude får ladda varmvatten nattetid
+    icon: mdi:water-boiler-auto
+  claude_home_far_kora_maskiner:
+    name: Claude får köra maskiner när elen är billig
+    icon: mdi:dishwasher
+  claude_home_far_styra_elelement:
+    name: Claude får slå på elelementet
+    icon: mdi:radiator
+
+# -------------------------------------------------------- 2. Elpris (Nord Pool)
+# Kräver den inbyggda Nord Pool-integrationen (SE3, SEK). Hämta config entry-id
+# under Inställningar → Enheter och tjänster → Nord Pool → ⋮ → "Kopiera id"
+# eller i URL:en.
+#
+# Svaret från nordpool.get_prices_for_date anges i valuta per MWh.
+# 1 SEK/MWh = 0,1 öre/kWh, därför delas med 10. VERIFIERA mot Nord Pool-
+# sensorn för aktuellt pris första gången.
+template:
+  - triggers:
+      - trigger: time_pattern
+        minutes: 0
+        seconds: 5
+      - trigger: time
+        at: "13:20:00" # morgondagens priser publiceras ca 13:00
+      - trigger: homeassistant
+        event: start
+    actions:
+      - action: nordpool.get_prices_for_date
+        data:
+          config_entry: <NORDPOOL_CONFIG_ENTRY_ID>
+          date: "{{ now().date() }}"
+          areas: SE3
+          currency: SEK
+        response_variable: idag
+        continue_on_error: true
+      - action: nordpool.get_prices_for_date
+        data:
+          config_entry: <NORDPOOL_CONFIG_ENTRY_ID>
+          date: "{{ (now() + timedelta(days=1)).date() }}"
+          areas: SE3
+          currency: SEK
+        response_variable: imorgon
+        continue_on_error: true
+    sensor:
+      - name: Claude Home elpris
+        unique_id: claude_home_elpris
+        unit_of_measurement: öre/kWh
+        icon: mdi:flash
+        state: >
+          {% set q = (idag.SE3 if idag is defined and idag.SE3 is defined else []) %}
+          {% set nu = now().replace(minute=(now().minute // 15) * 15, second=0, microsecond=0) %}
+          {% set m = q | selectattr('start', 'eq', nu.isoformat()) | list %}
+          {{ ((m[0].price / 10) | round(1)) if m else none }}
+        attributes:
+          # Listor i öre/kWh, en post per kvart (eller timme). heatplan räknar om till timmar.
+          today: >
+            {% set q = (idag.SE3 if idag is defined and idag.SE3 is defined else []) %}
+            {{ q | map(attribute='price') | map('multiply', 0.1) | map('round', 1) | list }}
+          tomorrow: >
+            {% set q = (imorgon.SE3 if imorgon is defined and imorgon.SE3 is defined else []) %}
+            {{ q | map(attribute='price') | map('multiply', 0.1) | map('round', 1) | list }}
+
+  # ------------------------------------------------- 3. Morgonbeskedet (text)
+  - triggers:
+      - trigger: event
+        event_type: claude_home_morgonbesked
+    sensor:
+      - name: Claude Home morgonbesked
+        unique_id: claude_home_morgonbesked
+        icon: mdi:weather-sunset-up
+        state: "{{ now().isoformat(timespec='minutes') }}"
+        attributes:
+          text: "{{ trigger.event.data.text }}"
+          forslag: "{{ trigger.event.data.forslag | default('') }}"
+
+  - triggers:
+      - trigger: event
+        event_type: claude_home_forslag_besvarat
+    sensor:
+      - name: Claude Home senaste svar
+        unique_id: claude_home_senaste_svar
+        state: "{{ trigger.event.data.svar }}"
+        attributes:
+          forslag: "{{ trigger.event.data.forslag }}"
+
+automation:
+  - id: claude_home_morgonbesked
+    alias: Claude Home – morgonbesked
+    description: >
+      Ett kort besked på svenska varje morgon, byggt bara på fakta från HA.
+      Claude föreslår; ingenting ändras förrän någon trycker Ja i panelen.
+    triggers:
+      - trigger: time
+        at: "06:30:00"
+    actions:
+      - action: ai_task.generate_data
+        data:
+          task_name: Claude Home morgonbesked
+          entity_id: <AI_TASK_ENTITY> # t.ex. ai_task.claude från Anthropic-integrationen
+          instructions: >
+            Du är Claude i familjens hemmapanel i Norrahammar. Skriv ett morgonbesked
+            på svenska, högst två meningar, lugnt och konkret. Tilltala Erik.
+            Nämn bara det som är ovanligt eller kräver beslut. Hitta inte på något.
+            Om något bör ändras: formulera ett förslag som en fråga i fältet forslag
+            (annars tom sträng). Du får aldrig själv ändra värmen, lås eller larm.
+
+            Fakta just nu:
+            - Ute: {{ states('sensor.thermia_outdoor_temperature') }} °C
+            - Kök/vardagsrum: {{ states('sensor.vardagsrum_temperatur') }} °C
+            - Sovrum: {{ states('sensor.sovrum_temperatur') }} °C
+            - Barnens rum: {{ states('sensor.barnens_rum_temperatur') }} °C
+            - Källare: {{ states('sensor.kallare_temperatur') }} °C
+            - Lägsta i natt sovrum: {{ state_attr('sensor.sovrum_temperatur_natt', 'min_value') | default('okänt') }} °C
+            - Värmeläge: {{ states('input_select.claude_home_varmelage') }}
+            - Dagens värmeplan: {{ state_attr('sensor.claude_home_varmeplan', 'text') | default('saknas') }}
+            - Elpris nu: {{ states('sensor.claude_home_elpris') }} öre/kWh
+            - Intern tillsats i går: {{ states('sensor.thermia_additional_heater_energy_daily') }} kWh
+            - Larm: {{ states('alarm_control_panel.hemmet') }}
+            - I dag i kalendern: {{ state_attr('calendar.familjen', 'message') | default('inget') }}
+                {{- ' kl ' ~ as_timestamp(state_attr('calendar.familjen', 'start_time')) | timestamp_custom('%H:%M') if state_attr('calendar.familjen', 'start_time') }}
+          structure:
+            text:
+              description: Själva beskedet, högst två meningar
+              required: true
+              selector:
+                text:
+            forslag:
+              description: Ett förslag formulerat som fråga, eller tom sträng
+              required: false
+              selector:
+                text:
+        response_variable: svar
+      - event: claude_home_morgonbesked
+        event_data:
+          text: "{{ svar.data.text }}"
+          forslag: "{{ svar.data.forslag | default('') }}"
+
+  - id: claude_home_vakthund
+    alias: Claude Home – vakthund för värmestyrningen
+    description: >
+      Om värmeplanen inte uppdaterats på 90 minuter (AppDaemon stannat) och en
+      avvikelse ligger i pumpen, skriv tillbaka grundvärdet.
+    triggers:
+      - trigger: time_pattern
+        minutes: "/15"
+    conditions:
+      - condition: template
+        value_template: >
+          {% set s = states.sensor.claude_home_varmeplan %}
+          {{ s is not none
+             and (now() - s.last_updated).total_seconds() > 5400
+             and (state_attr('sensor.claude_home_varmeplan', 'pump_offset') | float(0)) != 0 }}
+    actions:
+      - action: script.claude_home_aterstall_pumpen
+      - action: persistent_notification.create
+        data:
+          title: Claude Home
+          message: Värmestyrningen svarade inte. Pumpen är återställd till sin vanliga inställning.
+
+script:
+  # ------------------------------------------------ 4. Skript för panelen
+  # Panelens användare behöver inte vara administratör: skript får anropas,
+  # händelser får bara avfyras av administratörer.
+  claude_home_angra:
+    alias: Claude Home – ångra
+    fields:
+      id:
+        description: Dagbokspostens id
+    sequence:
+      - event: claude_home_undo
+        event_data:
+          id: "{{ id }}"
+
+  claude_home_godkann_plan:
+    alias: Claude Home – godkänn dagens värmeplan
+    sequence:
+      - event: claude_home_plan_approve
+
+  claude_home_forslag_svar:
+    alias: Claude Home – svar på förslag
+    fields:
+      svar:
+        description: ja eller nej
+      forslag:
+        description: Förslagets text
+    sequence:
+      - event: claude_home_forslag_besvarat
+        event_data:
+          svar: "{{ svar }}"
+          forslag: "{{ forslag }}"
+      - event: claude_home_dagbok
+        event_data:
+          text: >
+            {{ 'Familjen sa ja till' if svar == 'ja' else 'Familjen sa nej till' }}: {{ forslag }}
+          who: Familjen, i panelen
+      # Förslag som rör pumpens inställningar (t.ex. värmekurvan) görs för hand
+      # på pumpen tills registret är verifierat. Därför en påminnelse:
+      - if:
+          - condition: template
+            value_template: "{{ svar == 'ja' }}"
+        then:
+          - action: todo.add_item
+            continue_on_error: true
+            target:
+              entity_id: todo.claude_home
+            data:
+              item: "{{ forslag }}"
+
+  claude_home_dagbok:
+    alias: Claude Home – skriv i dagboken
+    fields:
+      text:
+        description: Vad som hände
+      who:
+        description: Vem eller vad
+    sequence:
+      - event: claude_home_dagbok
+        event_data:
+          text: "{{ text }}"
+          who: "{{ who | default('Home Assistant') }}"
+
+  claude_home_hemlage:
+    alias: Claude Home – välj hemläge
+    fields:
+      lage:
+        description: God morgon, Borta, Middag, Film, God natt eller Ingen
+    sequence:
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.claude_home_hemlage
+        data:
+          option: "{{ lage }}"
+      # Koppla varje läge till en scen med samma namn, t.ex. scene.film
+      - if:
+          - condition: template
+            value_template: "{{ lage != 'Ingen' }}"
+        then:
+          - action: scene.turn_on
+            continue_on_error: true
+            target:
+              entity_id: "scene.{{ lage | lower | replace(' ', '_') | replace('å','a') | replace('ä','a') | replace('ö','o') }}"
+      - event: claude_home_dagbok
+        event_data:
+          text: "Hemläget blev {{ lage }}."
+          who: I panelen
+
+  # ------------------------------------------------ 5. Återställ pumpen
+  # FAS 2: fyll i samma register som i ha/appdaemon/apps/apps.yaml (write:).
+  # Tills dess gör skriptet ingenting.
+  claude_home_aterstall_pumpen:
+    alias: Claude Home – återställ värmepumpen
+    sequence:
+      - condition: template
+        value_template: "{{ false }}" # ta bort raden när registret är verifierat
+      - action: modbus.write_register
+        data:
+          hub: thermia
+          slave: 1
+          address: 0 # VERIFIERA (samma som apps.yaml write.address)
+          value: 2200 # VERIFIERA (samma som apps.yaml write.baseline_raw)
+      - event: claude_home_dagbok
+        event_data:
+          text: Värmepumpen återställdes till sin vanliga inställning.
+          who: Claude Home · vakthunden

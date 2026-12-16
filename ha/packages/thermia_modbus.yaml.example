@@ -1,0 +1,61 @@
+# Thermia Calibra 12 (Genesis) via Modbus TCP – EXEMPEL, laddas inte.
+#
+# Fas 1 rekommenderar en färdig integration via HACS (se docs/03-thermia-modbus.md).
+# Den här filen är reserv om du vill läsa egna register med HA:s inbyggda modbus.
+#
+# Regler (CLAUDE.md):
+# - Bara läsning tills varje register är verifierat mot Thermias Genesis-
+#   dokumentation och jämfört med pumpens display.
+# - Inga adresser nedan är verifierade. Fyll i från manualen.
+# - Port 502 får aldrig öppnas mot internet.
+#
+# Byt namn till thermia_modbus.yaml när adresserna är ifyllda.
+
+modbus:
+  - name: thermia
+    type: tcp
+    host: <PUMPENS_FASTA_IP>
+    port: 502
+    timeout: 5
+    sensors:
+      - name: Thermia utetemperatur
+        unique_id: thermia_outdoor_temperature
+        slave: 1
+        address: <VERIFIERA>
+        input_type: input
+        data_type: int16
+        scale: 0.01
+        precision: 1
+        unit_of_measurement: °C
+        device_class: temperature
+        scan_interval: 60
+      - name: Thermia framledning
+        unique_id: thermia_supply_line_temperature
+        slave: 1
+        address: <VERIFIERA>
+        input_type: input
+        data_type: int16
+        scale: 0.01
+        precision: 1
+        unit_of_measurement: °C
+        device_class: temperature
+        scan_interval: 60
+      - name: Thermia rumstemperaturinställning
+        unique_id: thermia_room_setpoint
+        slave: 1
+        address: <VERIFIERA>
+        input_type: holding
+        data_type: int16
+        scale: 0.01
+        precision: 1
+        unit_of_measurement: °C
+        scan_interval: 300
+      - name: Thermia tillsats effekt
+        unique_id: thermia_internal_additional_heater_power
+        slave: 1
+        address: <VERIFIERA>
+        input_type: input
+        data_type: uint16
+        unit_of_measurement: W
+        device_class: power
+        scan_interval: 60

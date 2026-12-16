@@ -1,0 +1,77 @@
+# AppDaemon-konfiguration för Claude Home.
+# Entitets-id nedan är förslag. Byt till de id som dina integrationer faktiskt
+# skapar (Inställningar → Enheter och tjänster → Entiteter).
+
+varmestyrning:
+  module: varmestyrning
+  class: Varmestyrning
+  journal_path: /config/claude_home/dagbok.json
+  config:
+    price_entity: sensor.claude_home_elpris # från packages/claude_home.yaml
+    price_unit: ore
+    mode_entity: input_select.claude_home_varmelage
+    control_entity: input_boolean.claude_home_varmestyrning
+    write_entity: input_boolean.claude_home_skriv_till_pumpen
+    auto_permission_entity: input_boolean.claude_home_far_andra_varmen
+    hot_water_permission_entity: input_boolean.claude_home_far_ladda_varmvatten
+    heater_permission_entity: input_boolean.claude_home_far_styra_elelement
+
+    # Från Thermia-integrationen (fas 1). Kontrollera namnen.
+    outdoor_entity: sensor.thermia_outdoor_temperature
+    aux_heater_entity: null # t.ex. sensor.thermia_internal_additional_heater_power (W)
+
+    # Källarens elelement via smart kontakt. Kontrollera kontaktens maxlast först!
+    basement_heater_switch: null # t.ex. switch.kallare_elelement
+    basement_temp_entity: sensor.kallare_temperatur
+    basement_target: 18
+
+    base_setpoint: 21
+    max_abs_offset: 2
+    undo_hours: 3
+
+    # Första rummet används för prognosen ("Vardagsrum lägst ...").
+    rooms:
+      - key: vardagsrum
+        name: Kök och vardagsrum
+        entity: sensor.vardagsrum_temperatur
+        target: 21
+      - key: sovrum
+        name: Sovrum
+        entity: sensor.sovrum_temperatur
+        target: 21
+        night_target: 19
+      - key: barnens_rum
+        name: Barnens rum
+        entity: sensor.barnens_rum_temperatur
+        target: 21
+        hard_min: 20
+      - key: kallare
+        name: Källare
+        entity: sensor.kallare_temperatur
+        target: 18
+        follows_pump: false
+
+    # Hur förskjutningen skrivs till pumpen. FAS 2 – rör inte förrän registret
+    # är verifierat mot Thermias Genesis-dokumentation och provat på läsning.
+    # Så länge verified är false körs styrningen i skuggläge: den räknar,
+    # visar och loggar, men skriver ingenting.
+    write:
+      domain: modbus
+      service: write_register
+      hub: thermia
+      slave: 1
+      address: null # VERIFIERA: holding register för rumstemperaturinställning
+      baseline_raw: null # VERIFIERA: läst värde för 22,0° (t.ex. 2200 om skala 100)
+      raw_per_degree: 100 # VERIFIERA skalan
+      min_raw: null
+      max_raw: null
+      verified: false
+
+    tariff:
+      vat: 1.25
+      extra_ore_per_kwh: 0 # nät + energiskatt + påslag inkl. moms, för kronor i panelen
+
+    settings:
+      hot_water_hours: 3
+      hot_water_window: [0, 7]
+      min_save_price: 150
