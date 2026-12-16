@@ -1,8 +1,8 @@
-// Lösenordsspärr för den publicerade panelen (Netlify Edge Function).
+// Kodspärr för den publicerade panelen (Netlify Edge Function).
 //
 // Netlifys gratisplan saknar lösenordsskydd, så spärren görs här i stället.
-// Lösenordet ligger i miljövariabeln PANEL_PASSWORD hos Netlify, aldrig i
-// koden. Den som skrivit rätt lösenord får en kaka som gäller i ett år.
+// Sifferkoden ligger i miljövariabeln PANEL_CODE hos Netlify, aldrig i
+// koden. Den som skrivit rätt kod får en kaka som gäller i ett år.
 // Saknas variabeln släpps ingen in (spärren stänger hellre än öppnar).
 
 declare const Netlify: { env: { get(name: string): string | undefined } };
@@ -42,15 +42,15 @@ function page(fel: boolean, status: number): Response {
   h1{font-size:22px;font-weight:600;margin:0}
   p{margin:0;color:#b8b5a9}
   input,button{font:inherit;min-height:52px;border-radius:12px;border:1px solid #3d3b37;padding:0 16px}
-  input{background:#2b2a27;color:#f5f4ef}
+  input{background:#2b2a27;color:#f5f4ef;font-size:24px;letter-spacing:.3em;text-align:center}
   button{background:#d97757;border-color:#d97757;color:#1f1e1d;font-weight:600}
   .fel{color:#e5897a}
 </style></head><body>
 <form method="post" action="${LOGIN}">
   <h1>Claude Home</h1>
-  <p>Skriv lösenordet för panelen.</p>
-  ${fel ? '<p class="fel">Fel lösenord. Försök igen.</p>' : ''}
-  <input type="password" name="losenord" autocomplete="current-password" autofocus required aria-label="Lösenord">
+  <p>Skriv koden för panelen.</p>
+  ${fel ? '<p class="fel">Fel kod. Försök igen.</p>' : ''}
+  <input type="password" name="losenord" inputmode="numeric" pattern="[0-9]*" autocomplete="current-password" autofocus required aria-label="Kod">
   <button type="submit">Öppna</button>
 </form></body></html>`;
   return new Response(html, {
@@ -60,14 +60,14 @@ function page(fel: boolean, status: number): Response {
 }
 
 export default async (request: Request, context: Ctx) => {
-  const password = Netlify.env.get('PANEL_PASSWORD');
+  const password = Netlify.env.get('PANEL_CODE');
   if (!password) return new Response('Panelen är inte konfigurerad.', { status: 503 });
   const token = await sha256(`claude-home-gate:${password}`);
 
   const url = new URL(request.url);
   if (url.pathname === LOGIN && request.method === 'POST') {
     const form = await request.formData();
-    const given = String(form.get('losenord') ?? '');
+    const given = String(form.get('losenord') ?? '').replace(/\s+/g, '');
     if (!same(await sha256(`claude-home-gate:${given}`), token)) {
       await new Promise((r) => setTimeout(r, 800));
       return page(true, 401);
