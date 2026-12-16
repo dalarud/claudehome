@@ -275,7 +275,19 @@ public/
   styles.ts            designsystemets tokens
 ```
 
-## Publicerad på Netlify
+## Publicerad på Cloudflare (huvudadressen)
+
+Panelen ligger på https://claude-home.erik-dalarud.workers.dev som en Cloudflare Worker
+(gratisnivån: 100 000 anrop per dygn, publiceringar kostar inget). Samma serverkod som för
+Netlify (`netlify/edge-functions/`) körs av `cloudflare/worker.ts`: kodspärren först, sedan
+API:erna i en Durable Object (`HomeStore`) med SQLite-lagring, som ersätter Netlify Blobs via
+`cloudflare/blobs-shim.ts`. Panelens filer packas in i Workern (`cloudflare/pack.mjs`).
+
+- Publicera: `npm run cf:deploy` (kräver en Cloudflare-nyckel med rätt att redigera Workers).
+- Koden: `npx wrangler secret put PANEL_CODE`.
+- Lokalt: lägg `PANEL_CODE=1987` i `.dev.vars` och kör `npx wrangler dev`.
+
+## Publicerad på Netlify (reserv)
 
 Panelen ligger på https://claude-home-panel.netlify.app (byggs från `panel/` med `netlify.toml`).
 Netlifys gratisplan saknar lösenordsskydd, så `netlify/edge-functions/gate.ts` visar en

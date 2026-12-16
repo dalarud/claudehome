@@ -1,0 +1,11 @@
+// Panelen på Cloudflare Workers (gratisnivån). Publicera: npm run cf:deploy
+// Filerna i dist/ packas in i Workern (cloudflare/pack.mjs).
+{
+  "name": "claude-home",
+  "main": "cloudflare/worker.ts",
+  "compatibility_date": "2026-11-01",
+  "durable_objects": { "bindings": [{ "name": "HOME", "class_name": "HomeStore" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["HomeStore"] }],
+  "alias": { "@netlify/blobs": "./cloudflare/blobs-shim.ts" },
+  "observability": { "enabled": true }
+}
