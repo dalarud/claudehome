@@ -3,3 +3,7 @@ node_modules/
 dist/
 secrets.yaml
 *.env
+__pycache__/
+.pytest_cache/
+*.pyc
+ha/appdaemon/apps/claude_home/heatplan/
