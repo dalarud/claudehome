@@ -24,7 +24,7 @@ import {
 } from '../heat/heatplan';
 import { ClaudeClient, describeCall, friendlyError, type ToolCall } from './claude';
 import {
-  brandOf, commandFromKey, DEFAULT_ROOM, defaCommand, findDevice, importable, kindFromCapabilities, KINDS, readDefa, readSmartThings,
+  brandOf, commandFromKey, cycleMeter, DEFAULT_ROOM, defaCommand, findDevice, importable, kindFromCapabilities, KINDS, readDefa, readSmartThings,
   seedDevices, serviceLeft, serviceLine, shortcutUrl, stCapabilities, VIA_LABEL, type DefaConnector, type Device, type DeviceReading,
   type StStatus,
 } from './devices';
@@ -102,6 +102,8 @@ interface Persisted {
   devices?: Device[];
   /** Senast kända "går"-läge per enhet, för att märka när tvätten blir klar. */
   running?: Record<string, boolean>;
+  /** När ett pågående program sågs starta (ms), för att rita hur långt det kommit. */
+  runSince?: Record<string, number>;
   /** SmartThings-enheter som tagits bort ur Hemmet och inte ska läggas in igen. */
   stIgnored?: string[];
   /** DEFA-uttag som tagits bort ur Hemmet. */
@@ -650,6 +652,7 @@ export class LocalBackend extends Backend {
         service: serviceLine(d, today),
         serviceDue: left !== null && left <= 0,
         limits: r.limits ?? '',
+        meter: (r.doneAt ? cycleMeter(this.p.runSince?.[d.id] ?? null, r.doneAt, now) : r.meter) ?? null,
       };
     });
   }
@@ -879,6 +882,9 @@ export class LocalBackend extends Backend {
         changed = true;
       }
       if (was !== r.running) changed = true;
+      const since = (this.p.runSince ??= {});
+      if (r.running && !was) since[d.id] = Date.now();
+      if (!r.running) delete since[d.id];
       running[d.id] = r.running;
     }
     if (changed) this.save();

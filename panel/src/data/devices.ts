@@ -182,7 +182,16 @@ export interface DeviceReading {
   controls: Control[];
   /** Ärlig förklaring av vad som inte går att se eller styra. */
   limits?: string;
+  /** En mätare att rita (0–1), t.ex. laddeffekt, volym eller batteri. */
+  meter?: Meter;
 }
+
+export interface Meter {
+  value: number | null;
+  label: string;
+}
+
+const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
 
 export function stCapabilities(d: StDevice): string[] {
   return (d.components ?? []).flatMap((c) => c.capabilities.map((x) => x.id));
@@ -305,6 +314,7 @@ export function readSmartThings(kind: DeviceKind, status: StStatus | null, now =
     } else controls.push({ key: 'switch.on', label: 'Slå på', primary: true });
     return {
       state, note, warn, running, active: on, doneAt, controls,
+      meter: on && typeof vol === 'number' && !muted ? { value: clamp01(vol / 100), label: `Volym ${vol}` } : undefined,
       limits: 'Samsung skickar inte till SmartThings vilken app eller låt som spelas, bara att tv:n är på, källa, kanal och volym. Ljudet och strömmen går att styra.',
     };
   } else if (main.mediaPlayback) {
@@ -332,7 +342,8 @@ export function readSmartThings(kind: DeviceKind, status: StStatus | null, now =
     if (battery < 15) warn = true;
   }
   const active = running || (main.switch ? v('switch', 'switch') === 'on' && !opCap : false) || state === 'Spelar';
-  return { state, note, warn, running, active, doneAt, controls };
+  const meter = typeof battery === 'number' ? { value: clamp01(battery / 100), label: `Batteri ${battery} %` } : undefined;
+  return { state, note, warn, running, active, doneAt, controls, meter };
 }
 
 // ---- DEFA-laddaren ------------------------------------------------------------
@@ -391,8 +402,11 @@ export function readDefa(c: DefaConnector | null): DeviceReading {
     if (higher !== undefined) controls.push({ key: `defa:current:${higher}`, label: `${higher} A` });
   }
   if (c.eco !== null) controls.push(c.eco ? { key: 'defa:eco:off', label: 'Eco av' } : { key: 'defa:eco:on', label: 'Eco på' });
+  // Största effekt vid inställd ström, trefas 230 V.
+  const max = c.maxCurrent !== null ? (c.maxCurrent * 3 * 230) / 1000 : null;
+  const meter = charging && c.power !== null && max ? { value: clamp01(c.power / max), label: `${num(c.power)} av ${num(max, 0)} kW` } : undefined;
   return {
-    state, note: notes.join(' · '), warn: faulted, running: charging, active: connected, doneAt: null, controls,
+    state, note: notes.join(' · '), warn: faulted, running: charging, active: connected, doneAt: null, controls, meter,
     limits: 'Laddaren nås via DEFA:s moln. Det är samma väg som DEFA Power-appen använder, men den är inte officiellt dokumenterad, så den kan sluta fungera om DEFA ändrar något.',
   };
 }
@@ -408,6 +422,17 @@ export function defaCommand(key: string): { action: 'start' | 'stop' | 'current'
   }
   if (action === 'eco') return m[2] === 'on' || m[2] === 'off' ? { action, value: m[2] === 'on' } : null;
   return { action };
+}
+
+/** Mätare för ett tvätt- eller torkprogram: hur långt det kommit och tid kvar. */
+export function cycleMeter(since: number | null, doneAt: Date | null, now: Date): Meter | undefined {
+  if (!doneAt) return undefined;
+  const left = Math.max(0, Math.round((doneAt.getTime() - now.getTime()) / 60_000));
+  const label = left >= 60 ? `${Math.floor(left / 60)} h ${left % 60} min kvar` : `${left} min kvar`;
+  const start = since ?? null;
+  const total = start !== null ? doneAt.getTime() - start : 0;
+  const value = total > 0 ? clamp01((now.getTime() - start!) / total) : null;
+  return { value, label };
 }
 
 /** "washerOperatingState.setMachineState:run" → SmartThings-kommando. */

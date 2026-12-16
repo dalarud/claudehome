@@ -75,6 +75,17 @@ följer det öppna Home Assistant-tillägget ha-defa-power och kan behöva uppda
 Dreame och Google har inget öppet gränssnitt som en webbsida kan nå. När Home Assistant
 finns på plats tar dess Dreame- och Cast-integrationer över.
 
+### Huset och Anpassa (`#/anpassa`)
+
+Hem visar huset som en bild: våningar och rum med temperatur och en ikon per enhet. Det som
+är igång lyser grönt, och ett tryck på ett rum öppnar det i Hemmet. Pågår nu visar mätare
+(tid kvar för tvätten, laddeffekt, TV-volym), och elpriset visas som staplar över dygnet.
+
+Under Anpassa (pennan på Hem, eller Kopplingar → Utseende och upplägg) väljer du vilka rutor
+Hem visar och i vilken ordning, vilken våning varje rum ligger på, favoriter (stjärnan på en
+enhet) och färgtema och bakgrund. Upplägget sparas i webbläsaren (`claude-home-layout`,
+`panel/src/data/layout.ts`). Husbilden byggs i `panel/src/data/house.ts`.
+
 ## Kör lokalt
 
 ```bash
@@ -104,7 +115,7 @@ När HA Green är på plats: välj läget Home Assistant under Inställningar, e
 | Route | Designskärm | Innehåll |
 |---|---|---|
 | `#/vila` | 2 · Vila | Klocka, en rad från Claude. Går hit efter 3 minuter utan tryck. Dämpad färg 22–06. |
-| `#/hem` | 3 · Hem | Morgonbesked med Ja/Varför, hemlägen, värme, ljus, pågår nu, trygghet |
+| `#/hem` | 3 · Hem | Morgonbesked, huset som bild, pågår nu med mätare, elpris, värme, trygghet – i den ordning du väljer |
 | `#/hemmet` | 4 · Rum | Fristående: allt i huset per rum, med detaljer och knappar. Med HA: rum för rum med ljus, temperatur, musik |
 | `#/familjen` | 5 · Familjen | Kalender, köksklockor, inköpslista, snabbval |
 | `#/trygghet` | 6 · Trygghet | Larmläge (alltid kod), Claudes kontroll före larmning, dörrar/fönster/rök/vatten |
@@ -113,6 +124,7 @@ När HA Green är på plats: välj läget Home Assistant under Inställningar, e
 | `#/dagboken` | 9 · Dagboken | Allt som hänt i dag, med Ångra. Claudes behörigheter. |
 | `#/kopplingar` | 10 · Enheter | Husets hälsa, alla kopplingar (SmartThings, DEFA, kortkommandon, Claude), integritet |
 | `#/varme` | 11 · Värme och elpris | Dagens plan, elpris, lägen, rum och gränser, kostnad |
+| `#/anpassa` | – | Rutorna på Hem, rum per våning, favoriter, färgtema och bakgrund |
 | `#/installningar` | – | Läge, namn, elområde, nätavgift, Claude-nyckel och modell, larmkod, ljud, rensa data |
 
 Skärm 1 · Formen är en produktskiss, inte en vy.

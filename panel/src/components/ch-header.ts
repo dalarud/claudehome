@@ -63,7 +63,7 @@ export class ChHeader extends LitElement {
       nav a[aria-current='page'], .icon[aria-current='page'] { color: var(--text); border-bottom-color: var(--accent); }
       .icon { width: 48px; height: 48px; justify-content: center; padding: 0; }
       .claude {
-        width: 48px; height: 48px; margin-left: 6px; border-radius: 24px; background: var(--accent);
+        width: 48px; height: 48px; margin-left: 6px; border-radius: 24px; background: #d97757; /* Claudes färg, oavsett tema */
         display: flex; align-items: center; justify-content: center;
       }
     `,

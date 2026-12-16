@@ -65,6 +65,9 @@ export interface DeviceView extends Device {
   serviceDue: boolean;
   /** Vad som inte går att se eller styra, ärligt. */
   limits: string;
+  meter: { value: number | null; label: string } | null;
+  /** Visas bland favoriterna på Hem. */
+  favorite?: boolean;
 }
 
 export interface DefaInfo {

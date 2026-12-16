@@ -272,6 +272,9 @@ export class ChKopplingar extends View {
             ${s.sources
               ? s.sources.map((c) => this.card(c))
               : s.categories.map((c) => html`<div class="cat"><span style="font-size:17px">${c.name}</span><span class="muted">${c.state}</span></div>`)}
+            <a class="cat" href="#/anpassa">
+              <span style="font-size:17px">Utseende och upplägg</span><span class="muted">Rutor på Hem, våningar, favoriter, färger</span>
+            </a>
             <button class="cat" aria-pressed=${cur === 'Panelen' ? 'true' : 'false'} @click=${() => (this.pick = 'Panelen')}>
               <span style="font-size:17px">Panelen och integritet</span><span class="muted">Inställningar, vila, larmövning</span>
             </button>

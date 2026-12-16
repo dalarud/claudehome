@@ -1,5 +1,6 @@
 import { LitElement, html } from 'lit';
 import '../components/ch-header';
+import { getLayout, onLayout, type Layout } from '../data/layout';
 import type { Actions, HomeState } from '../data/model';
 
 export class View extends LitElement {
@@ -9,6 +10,23 @@ export class View extends LitElement {
   };
   state!: HomeState;
   actions!: Actions;
+  /** Familjens upplägg (rutor, favoriter, våningar, färger). Ritar om när det ändras. */
+  protected layout: Layout = getLayout();
+  private offLayout?: () => void;
+
+  connectedCallback(): void {
+    super.connectedCallback();
+    this.layout = getLayout();
+    this.offLayout = onLayout((l) => {
+      this.layout = l;
+      this.requestUpdate();
+    });
+  }
+
+  disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.offLayout?.();
+  }
 
   protected header(active: string) {
     const s = this.state;

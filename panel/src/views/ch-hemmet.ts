@@ -1,7 +1,9 @@
 import { css, html, nothing } from 'lit';
-import { KINDS, roomOrder, suggestShortcuts, VIA_LABEL, type DeviceKind, type DeviceVia, type Shortcut } from '../data/devices';
+import { KINDS, suggestShortcuts, VIA_LABEL, type DeviceKind, type DeviceVia, type Shortcut } from '../data/devices';
 import type { DeviceInput, DeviceView, StChoice } from '../data/model';
-import { plus } from '../icons';
+import { houseRooms } from '../data/house';
+import { FLOOR_LABEL, toggleFavorite } from '../data/layout';
+import { kindIcon, plus } from '../icons';
 import { shared, tokens } from '../styles';
 import { View } from './base';
 
@@ -22,7 +24,10 @@ export class ChHemmet extends View {
     busy: { state: true },
     choices: { state: true },
     confirmRemove: { state: true },
+    room: { state: true },
   };
+  /** Visa bara ett rum (från huset på Hem), annars allt. */
+  room = '';
   selected = '';
   edit: DeviceInput | null = null;
   errors: Record<string, string> = {};
@@ -47,6 +52,23 @@ export class ChHemmet extends View {
       .dev[aria-pressed='true'] { border-color: var(--text3); background: var(--surface2); }
       .dev.warn { box-shadow: inset 0 0 0 1px #6a3b2c; }
       .dev .name { font-size: 17px; }
+      .dev .hd { display: flex; align-items: center; gap: 10px; min-width: 0; }
+      .dev .ico { width: 40px; height: 40px; }
+      .dev .meter { margin-top: 4px; }
+      .filters { grid-column: 1 / -1; display: flex; gap: 6px; flex-wrap: wrap; }
+      .fchip {
+        min-height: 48px; padding: 0 16px; border-radius: 24px; border: 1px solid var(--line); background: transparent; color: var(--text2);
+        font-size: 16px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px;
+      }
+      .fchip[aria-pressed='true'] { background: var(--text); color: var(--bg); border-color: var(--text); }
+      .fchip .d { width: 8px; height: 8px; border-radius: 4px; background: var(--ok); }
+      .floorlbl { grid-column: 1 / -1; font-size: 14px; color: var(--text3); letter-spacing: 0.04em; text-transform: uppercase; margin-top: 4px; border-bottom: 1px solid var(--divider); padding-bottom: 4px; }
+      .dhead { display: flex; align-items: center; gap: 14px; }
+      .dhead .ico { width: 56px; height: 56px; border-radius: 28px; }
+      .star { width: 48px; height: 48px; border-radius: 24px; border: 1px solid var(--line); background: transparent; color: var(--text3); font-size: 22px; cursor: pointer; flex-shrink: 0; margin-left: auto; }
+      .star[aria-pressed='true'] { color: var(--accent); border-color: var(--accent); }
+      .bigmeter .bar { height: 12px; border-radius: 6px; }
+      .bigmeter .bar i { border-radius: 6px; }
       .dev .st { font-size: 19px; }
       .on { color: var(--ok); }
       .one { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -85,6 +107,37 @@ export class ChHemmet extends View {
     `,
   ];
 
+  connectedCallback(): void {
+    super.connectedCallback();
+    this.readHash();
+    window.addEventListener('hashchange', this.readHash);
+  }
+
+  disconnectedCallback(): void {
+    super.disconnectedCallback();
+    window.removeEventListener('hashchange', this.readHash);
+  }
+
+  private readHash = () => {
+    const q = new URLSearchParams(location.hash.split('?')[1] ?? '');
+    const rum = q.get('rum');
+    const enhet = q.get('enhet');
+    if (rum !== null) {
+      this.room = rum;
+      this.selected = '';
+      this.edit = null;
+    }
+    if (enhet) {
+      this.selected = enhet;
+      this.edit = null;
+    }
+  };
+
+  private pickRoom(r: string) {
+    this.room = r;
+    history.replaceState(null, '', r ? `#/hemmet?rum=${encodeURIComponent(r)}` : '#/hemmet');
+  }
+
   // ---- knappar -----------------------------------------------------------------
   private async press(d: DeviceView, key: string) {
     this.busy = d.id + key;
@@ -106,9 +159,11 @@ export class ChHemmet extends View {
     const sub = [rest.join(' · '), d.note].filter(Boolean).join(' · ');
     return html`<button class="dev ${d.warn || d.serviceDue ? 'warn' : ''}" aria-pressed=${this.selected === d.id ? 'true' : 'false'}
       @click=${() => { this.selected = d.id; this.edit = null; }}>
-      <span class="name one">${d.name}</span>
+      <span class="hd"><span class="ico ${d.active ? 'on' : d.warn ? 'warn' : ''}">${kindIcon(d.kind, 22)}</span><span class="name one">${d.name}</span></span>
       <span class="st one ${d.active ? 'on' : head ? '' : 'soft'}">${head || (d.via === 'genvag' ? 'Kortkommandon' : d.kindLabel)}</span>
-      <span class="muted one">${sub || (d.service && d.serviceDue ? d.service : d.viaLabel)}</span>
+      ${d.meter && (d.running || !sub)
+        ? html`<span class="meter">${d.meter.value !== null ? html`<span class="bar"><i style="width:${Math.round(d.meter.value * 100)}%"></i></span>` : nothing}<span class="lbl one">${d.meter.label}</span></span>`
+        : html`<span class="muted one">${sub || (d.service && d.serviceDue ? d.service : d.viaLabel)}</span>`}
       ${main ? html`<span class="foot"><span></span>${this.button(d, main, 'btn2')}</span>` : nothing}
     </button>`;
   }
@@ -116,9 +171,16 @@ export class ChHemmet extends View {
   private detail(d: DeviceView) {
     const err = this.errors[d.id];
     return html`<section class="tile" aria-label=${d.name}>
-      <h3>${d.name}</h3>
-      <span class="muted">${[d.kindLabel, d.room, d.brand, d.viaLabel].filter(Boolean).join(' · ')}</span>
+      <div class="dhead">
+        <span class="ico ${d.active ? 'on' : d.warn ? 'warn' : ''}">${kindIcon(d.kind, 28)}</span>
+        <span style="display:flex;flex-direction:column;min-width:0"><h3>${d.name}</h3>
+          <span class="muted">${[d.kindLabel, d.room, d.brand, d.viaLabel].filter(Boolean).join(' · ')}</span></span>
+        <button class="star" aria-pressed=${this.layout.favorites.includes(d.id) ? 'true' : 'false'}
+          aria-label=${this.layout.favorites.includes(d.id) ? 'Ta bort från favoriter på Hem' : 'Visa bland favoriter på Hem'}
+          @click=${() => toggleFavorite(d.id)}>${this.layout.favorites.includes(d.id) ? '★' : '☆'}</button>
+      </div>
       ${d.state ? html`<span class="big ${d.active ? 'on' : ''}">${d.state}</span>` : nothing}
+      ${d.meter ? html`<span class="meter bigmeter">${d.meter.value !== null ? html`<span class="bar"><i style="width:${Math.round(d.meter.value * 100)}%"></i></span>` : nothing}<span class="lbl">${d.meter.label}</span></span>` : nothing}
       ${d.note ? html`<span class="soft" style="font-size:16px">${d.note}</span>` : nothing}
       ${d.controls.length ? html`<div class="ctl">${d.controls.map((c) => this.button(d, c))}</div>` : nothing}
       ${err ? html`<span class="err">${err}</span>` : nothing}
@@ -272,21 +334,34 @@ export class ChHemmet extends View {
 
   render() {
     const list = this.state.devices ?? [];
-    const rooms = new Map<string, DeviceView[]>();
-    for (const d of list) rooms.set(d.room || 'Övrigt', [...(rooms.get(d.room || 'Övrigt') ?? []), d]);
-    const busy = (r: string) => (rooms.get(r)!.some((d) => d.active) ? 0 : 1);
-    // Rum där något är igång först, sedan husets vanliga ordning.
-    const order = [...rooms.keys()].sort((a, b) => busy(a) - busy(b) || (a === 'Övrigt' ? 1 : b === 'Övrigt' ? -1 : roomOrder(a, b)));
+    const floors = houseRooms(this.state, this.layout);
     const sel = list.find((d) => d.id === this.selected);
+    const all = floors.flatMap((f) => f.rooms).filter((r) => r.devices.length);
+    const others = list.filter((d) => d.kind === 'foremal' || !d.room);
+    const shown = this.room ? floors.map((f) => ({ ...f, rooms: f.rooms.filter((r) => r.name === this.room) })).filter((f) => f.rooms.length) : floors;
+    const roomSection = (name: string, devs: DeviceView[]) => {
+      const n = Math.min(3, Math.max(1, devs.length));
+      const on = devs.filter((d) => d.active).length;
+      return html`<section class="room" aria-label=${name} style="grid-column: span ${n}">
+        <h2><span>${name}</span><span>${on ? `${on} igång` : ''}</span></h2>
+        <div class="grid" style="grid-template-columns: repeat(${n}, minmax(0, 1fr))">${[...devs].sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name, 'sv')).map((d) => this.tile(d))}</div>
+      </section>`;
+    };
     return html`<div class="screen">
       ${this.header('hemmet')}
       <div class="wrap">
         <main>
           ${list.length
-            ? order.map((r) => html`<section class="room" aria-label=${r} style="grid-column: span ${Math.min(3, rooms.get(r)!.length)}">
-                <h2><span>${r}</span><span>${rooms.get(r)!.filter((d) => d.active).length ? `${rooms.get(r)!.filter((d) => d.active).length} igång` : ''}</span></h2>
-                <div class="grid" style="grid-template-columns: repeat(${Math.min(3, rooms.get(r)!.length)}, minmax(0, 1fr))">${rooms.get(r)!.sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name, 'sv')).map((d) => this.tile(d))}</div>
-              </section>`)
+            ? html`<div class="filters" role="group" aria-label="Rum">
+                  <button class="fchip" aria-pressed=${this.room ? 'false' : 'true'} @click=${() => this.pickRoom('')}>Allt</button>
+                  ${all.map((r) => html`<button class="fchip" aria-pressed=${this.room === r.name ? 'true' : 'false'} @click=${() => this.pickRoom(r.name)}>${r.active ? html`<i class="d"></i>` : nothing}${r.name}</button>`)}
+                </div>
+                ${shown.map((f) => {
+                  const rooms = f.rooms.filter((r) => r.devices.length);
+                  if (!rooms.length) return nothing;
+                  return html`${shown.length > 1 ? html`<span class="floorlbl">${FLOOR_LABEL[f.floor]}</span>` : nothing}${rooms.map((r) => roomSection(r.name, r.devices))}`;
+                })}
+                ${!this.room && others.length ? html`<span class="floorlbl">Föremål och övrigt</span>${roomSection('Utan rum', others)}` : nothing}`
             : html`<span class="empty">Inget i Hemmet än. Logga in på SmartThings och DEFA under Kopplingar, så kommer allt in av sig självt, eller lägg till en maskin för hand.</span>`}
         </main>
         <aside>

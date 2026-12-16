@@ -38,6 +38,8 @@ bakom panelens kodspärr. Dreame och Nest styrs tills vidare med kortkommandon i
 Genvägar-app, eftersom de saknar öppna API:er för webben. Elbilsladdaren (DEFA) nås via
 en egen Edge Function mot DEFA:s moln med sms-inloggning. Allt som finns i SmartThings och
 DEFA läggs in i vyn Hemmet automatiskt; inloggningarna görs under Kopplingar.
+Hem ritar huset som en bild med våningar och rum, och hur Hem ser ut och är upplagt
+ändras under Anpassa (`#/anpassa`). Upplägget sparas lokalt i webbläsaren.
 
 ## Beslut
 

@@ -3,16 +3,16 @@ import { css } from 'lit';
 // Designsystemet (docs/05-designsystem.md) som CSS-variabler och gemensamma klasser.
 export const tokens = css`
   :host {
-    --bg: #1c1b19;
-    --surface: #252422;
-    --surface2: #2e2d2a;
-    --line: #3d3b37;
-    --divider: #34322f;
+    --bg: var(--theme-bg, #1c1b19);
+    --surface: var(--theme-surface, #252422);
+    --surface2: var(--theme-surface2, #2e2d2a);
+    --line: var(--theme-line, #3d3b37);
+    --divider: var(--theme-divider, #34322f);
     --text: #f3efe6;
     --text2: #c9c4b8;
     --text3: #a39e93;
-    --accent: #d97757;
-    --accent-text: #e8946a;
+    --accent: var(--theme-accent, #d97757);
+    --accent-text: var(--theme-accent-text, #e8946a);
     --accent-deep: #c6613f;
     --ok: #8fd1a8;
     --savings: #7e9cc4;
@@ -52,6 +52,19 @@ export const shared = css`
   .soft { color: var(--text2); }
   .grow { flex-grow: 1; }
   .tabnum { font-variant-numeric: tabular-nums; }
+
+  /* Symbol i en rund platta; .on = igång. */
+  .ico {
+    width: 44px; height: 44px; border-radius: 22px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
+    background: var(--surface2); color: var(--text2);
+  }
+  .ico.on { background: rgba(143, 209, 168, 0.16); color: var(--ok); box-shadow: 0 0 0 1px rgba(143, 209, 168, 0.35); }
+  .ico.warn { background: rgba(232, 148, 106, 0.14); color: var(--accent-text); }
+  /* Mätare: tunn stapel med etikett. */
+  .meter { display: flex; flex-direction: column; gap: 5px; }
+  .meter .bar { height: 8px; border-radius: 4px; background: var(--surface2); overflow: hidden; }
+  .meter .bar i { display: block; height: 100%; border-radius: 4px; background: var(--ok); }
+  .meter .lbl { font-size: 15px; color: var(--text2); font-variant-numeric: tabular-nums; }
 
   .btn1, .btn2 {
     min-height: 52px; padding: 0 22px; border-radius: 14px; font-size: 16px; cursor: pointer;

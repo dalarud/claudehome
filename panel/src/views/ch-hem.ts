@@ -1,37 +1,63 @@
-import { css, html } from 'lit';
+import { css, html, nothing } from 'lit';
+import '../components/ch-house';
+import { houseRooms } from '../data/house';
+import type { HomeTile } from '../data/layout';
 import type { DeviceView } from '../data/model';
-import { spark } from '../icons';
+import { kindIcon, spark } from '../icons';
 import { shared, tokens } from '../styles';
 import { View } from './base';
 
-/** 3 · Hem */
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** 3 · Hem – det viktigaste nu, i den ordning familjen valt (Anpassa). */
 export class ChHem extends View {
   static styles = [
     tokens,
     shared,
     css`
-      .brief { background: var(--surface); border-radius: 24px; padding: 22px 24px; display: flex; align-items: center; gap: 20px; }
-      .brief p { flex-grow: 1; font-size: 24px; line-height: 1.4; }
+      .brief { background: var(--surface); border-radius: 24px; padding: 18px 22px; display: flex; align-items: center; gap: 18px; }
+      .brief p { flex-grow: 1; font-size: 22px; line-height: 1.4; }
       .brief .actions { display: flex; gap: 8px; flex-shrink: 0; }
+      .edit {
+        width: 48px; height: 48px; border-radius: 24px; border: 1px solid var(--line); background: transparent; color: var(--text2);
+        display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+      }
+      .bar-row { display: flex; justify-content: flex-end; margin-bottom: -12px; }
       .scenes { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
-      .scenes .choice { min-height: 64px; }
-      .grid { flex-grow: 1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; min-height: 0; }
-      .big { font-size: 56px; font-weight: 300; line-height: 1.15; }
+      .scenes .choice { min-height: 60px; }
+      .grid {
+        flex-grow: 1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(250px, 1fr);
+        grid-auto-flow: dense; gap: 14px; min-height: 0; overflow: auto;
+      }
+      .tile { min-height: 0; overflow: hidden; }
+      .huset { grid-column: span 2; grid-row: span 2; gap: 8px; }
+      .head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+      .big { font-size: 52px; font-weight: 300; line-height: 1.1; }
       .light {
-        min-height: 56px; padding: 0 16px; border-radius: 14px; border: none; background: var(--surface2); color: var(--text);
+        min-height: 52px; padding: 0 16px; border-radius: 14px; border: none; background: var(--surface2); color: var(--text);
         display: flex; justify-content: space-between; align-items: center; font-size: 17px; cursor: pointer;
       }
       .light[aria-pressed='true'] { background: var(--text); color: var(--bg); }
-      .light span:last-child { font-size: 15px; }
-      .now { min-height: 58px; display: flex; flex-direction: column; justify-content: center; gap: 2px; border-top: 1px solid var(--divider); }
-      .now .top { display: flex; justify-content: space-between; font-size: 17px; }
-      .alarm { font-size: 28px; font-weight: 300; margin: 6px 0 4px; }
-      .dev { min-height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--divider); }
-      .dev .txt { display: flex; flex-direction: column; min-width: 0; }
-      .dev .nm { font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .alarm { font-size: 28px; font-weight: 300; margin: 4px 0; }
+      .dev { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--divider); }
+      .dev:first-of-type { border-top: none; }
+      .dev .txt { flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+      .dev .nm { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .dev .st { font-size: 15px; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .dev .st.on { color: var(--ok); }
-      .dev .btn2 { min-height: 48px; padding: 0 14px; font-size: 15px; flex-shrink: 0; }
+      .dev .btn2 { min-height: 48px; padding: 0 12px; font-size: 15px; flex-shrink: 0; }
+      .dev .ico { width: 40px; height: 40px; }
+      .prices { flex-grow: 1; display: flex; align-items: flex-end; gap: 2px; min-height: 60px; margin-top: 6px; }
+      .prices i { flex: 1 1 0; border-radius: 3px 3px 0 0; background: var(--normal); min-height: 3px; }
+      .prices i.cheap { background: var(--cheap); }
+      .prices i.dear { background: var(--accent-text); }
+      .prices i.now { outline: 2px solid var(--text); outline-offset: 1px; }
+      .prices i.past { opacity: 0.35; }
+      .ticks { display: flex; justify-content: space-between; font-size: 13px; color: var(--text3); margin-top: 4px; }
+      .event { display: flex; gap: 12px; padding: 8px 0; border-top: 1px solid var(--divider); font-size: 16px; }
+      .event:first-of-type { border-top: none; }
+      .event .t { color: var(--text3); width: 48px; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+      .empty { color: var(--text3); font-size: 16px; line-height: 1.45; }
     `,
   ];
 
@@ -45,105 +71,176 @@ export class ChHem extends View {
     this.requestUpdate();
   }
 
-  /** Det viktigaste i huset just nu: det som är igång först, sedan laddaren, tv:n och tvätten. */
-  private homeTile(devices: DeviceView[]) {
-    const rank = (d: DeviceView) => (d.running ? 0 : d.active ? 1 : 2) * 10 + Math.max(0, ['laddare', 'tv', 'tvatt', 'tork', 'disk', 'dammsugare'].indexOf(d.kind) + 1 || 9);
-    const top = [...devices].filter((d) => d.kind !== 'foremal').sort((a, b) => rank(a) - rank(b)).slice(0, 5);
-    const on = devices.filter((d) => d.active).length;
-    return html`<div class="tile" style="gap:0">
-      <div style="display:flex;justify-content:space-between;margin-bottom:8px">
-        <a class="label" href="#/hemmet">Hemmet</a><span class="muted">${on ? `${on} igång` : 'Allt står still'}</span>
-      </div>
-      ${top.map((d) => {
-        const c = d.controls.find((x) => x.primary) ?? d.controls[0];
-        return html`<div class="dev">
-          <a class="txt" href="#/hemmet"><span class="nm">${d.name}</span><span class="st ${d.active ? 'on' : ''}">${d.state || d.note || d.kindLabel}</span></a>
-          ${c
-            ? c.href
-              ? html`<a class="btn2" href=${c.href} @click=${() => void this.actions.deviceControl?.(d.id, c.key)}>${c.label}</a>`
-              : html`<button class="btn2" ?disabled=${this.busy === d.id + c.key} @click=${() => this.press(d, c.key)}>${this.busy === d.id + c.key ? '…' : c.label}</button>`
-            : null}
-        </div>`;
-      })}
-      <div class="grow"></div>
-      <a class="btn2" href="#/hemmet" style="margin-top:8px">Allt i Hemmet</a>
+  private control(d: DeviceView) {
+    const c = d.controls.find((x) => x.primary) ?? d.controls[0];
+    if (!c) return nothing;
+    if (c.href) return html`<a class="btn2" href=${c.href} @click=${() => void this.actions.deviceControl?.(d.id, c.key)}>${c.label}</a>`;
+    const busy = this.busy === d.id + c.key;
+    return html`<button class="btn2" ?disabled=${busy} @click=${() => this.press(d, c.key)}>${busy ? '…' : c.label}</button>`;
+  }
+
+  private devRow(d: DeviceView, withButton = true) {
+    return html`<div class="dev">
+      <a class="ico ${d.active ? 'on' : d.warn ? 'warn' : ''}" href=${`#/hemmet?enhet=${encodeURIComponent(d.id)}`} aria-label=${d.name}>${kindIcon(d.kind, 22)}</a>
+      <a class="txt" href=${`#/hemmet?enhet=${encodeURIComponent(d.id)}`}>
+        <span class="nm">${d.name}</span>
+        ${d.meter && d.running
+          ? html`<span class="meter">${d.meter.value !== null ? html`<span class="bar"><i style="width:${Math.round(d.meter.value * 100)}%"></i></span>` : nothing}<span class="st on">${d.meter.label}</span></span>`
+          : html`<span class="st ${d.active ? 'on' : ''}">${d.state || d.note || d.kindLabel}</span>`}
+      </a>
+      ${withButton ? this.control(d) : nothing}
     </div>`;
+  }
+
+  // ---- rutorna ------------------------------------------------------------------
+  private huset() {
+    const s = this.state;
+    const floors = houseRooms(s, this.layout);
+    const on = (s.devices ?? []).filter((d) => d.active).length;
+    return html`<section class="tile huset" aria-label="Huset">
+      <div class="head"><a class="label" href="#/hemmet">Huset</a><span class="muted">${on ? `${on} igång` : 'Allt står still'}</span></div>
+      ${floors.length
+        ? html`<ch-house .floors=${floors} @pick=${(e: CustomEvent<string>) => (location.hash = `#/hemmet?rum=${encodeURIComponent(e.detail)}`)}></ch-house>`
+        : html`<span class="empty">Inga rum än. Rummen kommer från värmen och från enheterna i Hemmet.</span>`}
+    </section>`;
+  }
+
+  private varme() {
+    const s = this.state;
+    return html`<a href="#/varme" class="tile" style="gap:4px">
+      <span class="label">Värme · styrs efter elpriset</span>
+      <span class="big">${s.homeHeat.main}</span>
+      <span style="font-size:15px" class="soft">${s.homeHeat.mainLabel}</span>
+      <div class="grow"></div>
+      ${s.homeHeat.rows.map((r) => html`<div class="row"><span>${r.name}</span><span class=${r.warm ? 'warm' : 'soft'}>${r.value}</span></div>`)}
+    </a>`;
+  }
+
+  private elpris() {
+    const p = this.state.heat.prices;
+    const now = this.state.heat.nowHour;
+    const vals = p.filter((x): x is number => x !== null);
+    if (!vals.length) return html`<a href="#/varme" class="tile"><span class="label">Elpriset i dag</span><span class="empty" style="margin-top:8px">Väntar på dagens priser.</span></a>`;
+    const max = Math.max(...vals, 1);
+    const sorted = [...vals].sort((a, b) => a - b);
+    const cheapLimit = sorted[Math.min(5, sorted.length - 1)];
+    const dearLimit = Math.max(200, sorted[Math.max(0, sorted.length - 4)]);
+    let best = -1;
+    p.forEach((v, i) => {
+      if (v !== null && i >= now && (best < 0 || v < (p[best] ?? Infinity))) best = i;
+    });
+    const nowV = p[now];
+    return html`<a href="#/varme" class="tile" aria-label="Elpriset i dag">
+      <div class="head" style="margin-bottom:0"><span class="label">Elpriset i dag</span><span class="muted">öre/kWh</span></div>
+      <span style="display:flex;align-items:baseline;gap:10px"><span class="big" style="font-size:40px">${nowV === null || nowV === undefined ? '–' : Math.round(nowV)}</span><span class="soft" style="font-size:15px">nu</span></span>
+      <div class="prices" aria-hidden="true">
+        ${p.map((v, i) => html`<i class="${v === null ? '' : v <= cheapLimit ? 'cheap' : v >= dearLimit ? 'dear' : ''} ${i === now ? 'now' : ''} ${i < now ? 'past' : ''}"
+          style="height:${v === null ? 3 : Math.max(4, Math.round((Math.max(0, v) / max) * 100))}%"></i>`)}
+      </div>
+      <div class="ticks"><span>00</span><span>06</span><span>12</span><span>18</span><span>23</span></div>
+      <span class="muted" style="margin-top:6px">${best >= 0 ? `Billigast härnäst ${pad(best)}:00 · ${Math.round(p[best]!)} öre` : ''}</span>
+    </a>`;
+  }
+
+  private pagar() {
+    const s = this.state;
+    const devices = (s.devices ?? []).filter((d) => d.active).sort((a, b) => Number(b.running) - Number(a.running)).slice(0, 3);
+    const names = new Set((s.devices ?? []).map((d) => d.name));
+    const showPrice = this.layout.tiles.some((t) => t.key === 'elpris' && t.on);
+    const other = s.nowItems.filter((n) => !names.has(n.name) && !(showPrice && n.name === 'Elpriset')).slice(0, Math.max(0, 3 - devices.length));
+    return html`<section class="tile" aria-label="Pågår nu">
+      <div class="head"><span class="label">Pågår nu</span><a class="muted" href="#/hemmet">Hemmet</a></div>
+      ${devices.map((d) => this.devRow(d, false))}
+      ${other.map((n) => html`<div class="dev"><span class="txt"><span class="nm">${n.name}</span><span class="st">${n.note}</span></span><span class="tabnum" style="font-size:17px">${n.value}</span></div>`)}
+      ${!devices.length && !other.length ? html`<span class="empty">Inget är igång just nu.</span>` : nothing}
+    </section>`;
+  }
+
+  private favoriter() {
+    const s = this.state;
+    const fav = this.layout.favorites.map((id) => s.devices?.find((d) => d.id === id)).filter((d): d is DeviceView => !!d).slice(0, 4);
+    return html`<section class="tile" aria-label="Favoriter">
+      <div class="head"><span class="label">Favoriter</span><a class="muted" href="#/hemmet">Alla</a></div>
+      ${fav.length ? fav.map((d) => this.devRow(d)) : html`<span class="empty">Tryck på stjärnan på en enhet i Hemmet så hamnar den här.</span>`}
+    </section>`;
+  }
+
+  private trygghet() {
+    const s = this.state;
+    return html`<a href="#/trygghet" class="tile" style="gap:4px">
+      <span class="label">Trygghet</span>
+      <span class="alarm">${alarmText(s.alarm)}</span>
+      ${s.security.summaryRows.map((r) => html`<div class="row"><span>${r.name}</span><span class=${r.warn ? 'warm' : 'soft'}>${r.value}</span></div>`)}
+      <div class="grow"></div>
+      <span class="muted">${s.security.calm}</span>
+    </a>`;
+  }
+
+  private familjen() {
+    const s = this.state;
+    const left = s.shopping.filter((x) => !x.done).length;
+    return html`<a href="#/familjen" class="tile" aria-label="Familjen i dag">
+      <div class="head"><span class="label">Familjen i dag</span><span class="muted">${left ? `${left} att köpa` : ''}</span></div>
+      ${s.calendar.today.slice(0, 4).map((e) => html`<div class="event"><span class="t">${e.time || 'Hela'}</span><span>${e.title}</span></div>`)}
+      ${!s.calendar.today.length ? html`<span class="empty">Inget i kalendern i dag.</span>` : nothing}
+    </a>`;
+  }
+
+  private ljus() {
+    const s = this.state;
+    const a = this.actions;
+    const lit = s.homeLights.filter((l) => l.on).length;
+    return html`<div class="tile" style="gap:8px">
+      <div style="display:flex;justify-content:space-between"><span class="label">Ljus</span><span class="muted">${lit === 0 ? 'Allt släckt' : `${lit} tända`}</span></div>
+      ${s.homeLights.map((l) => html`<button class="light" aria-pressed=${l.on ? 'true' : 'false'} @click=${() => a.toggleLight(l.id)}><span>${l.name}</span><span>${l.on ? `${l.level} %` : 'Av'}</span></button>`)}
+      <div class="grow"></div>
+      <button class="btn2" @click=${() => a.allLightsOff()}>Släck allt</button>
+    </div>`;
+  }
+
+  private tile(k: HomeTile | 'ljus') {
+    switch (k) {
+      case 'huset': return this.huset();
+      case 'varme': return this.varme();
+      case 'elpris': return this.elpris();
+      case 'pagar': return this.pagar();
+      case 'favoriter': return this.favoriter();
+      case 'trygghet': return this.trygghet();
+      case 'familjen': return this.familjen();
+      case 'ljus': return this.ljus();
+    }
   }
 
   render() {
     const s = this.state;
     const a = this.actions;
-    const lit = s.homeLights.filter((l) => l.on).length;
     const asking = !!s.brief.proposal && !s.brief.answered;
-    // Står enheterna redan i Hemmet-rutan visas de inte två gånger.
-    const shown = new Set(!s.homeLights.length && s.devices ? s.devices.map((d) => d.name) : []);
-    const now = s.nowItems.filter((n) => !shown.has(n.name));
+    const tiles: (HomeTile | 'ljus')[] = this.layout.tiles.filter((t) => t.on).map((t) => t.key);
+    // Med Home Assistant finns riktiga lampor: då kommer ljusrutan efter huset.
+    if (s.homeLights.length) tiles.splice(Math.min(1, tiles.length), 0, 'ljus');
+    const edit = html`<a class="edit" href="#/anpassa" aria-label="Anpassa Hem" title="Anpassa">${kindIcon('penna', 20)}</a>`;
     return html`<div class="screen">
       ${this.header('hem')}
-      <section class="brief" aria-label="Claude">
-        ${spark(28)}
-        <p class="serif">${s.brief.text}</p>
-        ${asking
-          ? html`<div class="actions">
-              <button class="btn1" @click=${() => a.answerBrief(true)}>Ja, gör det</button>
-              <a class="btn2" href="#/dagboken">Varför?</a>
-            </div>`
-          : null}
-      </section>
-
+      ${this.layout.showBrief || asking
+        ? html`<section class="brief" aria-label="Claude">
+            ${spark(26)}
+            <p class="serif">${s.brief.text}</p>
+            ${asking
+              ? html`<div class="actions">
+                  <button class="btn1" @click=${() => a.answerBrief(true)}>Ja, gör det</button>
+                  <a class="btn2" href="#/dagboken">Varför?</a>
+                </div>`
+              : nothing}
+            ${edit}
+          </section>`
+        : html`<div class="bar-row">${edit}</div>`}
       ${s.scenes.length
         ? html`<div class="scenes" role="group" aria-label="Lägen för hela huset">
-            ${s.scenes.map(
-              (name) => html`<button class="choice" aria-pressed=${s.scene === name ? 'true' : 'false'}
-                @click=${() => a.pickScene(name)}>${name}</button>`,
-            )}
+            ${s.scenes.map((name) => html`<button class="choice" aria-pressed=${s.scene === name ? 'true' : 'false'} @click=${() => a.pickScene(name)}>${name}</button>`)}
           </div>`
-        : null}
-
+        : nothing}
       <div class="grid">
-        <a href="#/varme" class="tile" style="gap:4px">
-          <span class="label">Värme · styrs efter elpriset</span>
-          <span class="big">${s.homeHeat.main}</span>
-          <span style="font-size:16px" class="soft">${s.homeHeat.mainLabel}</span>
-          <div class="grow"></div>
-          ${s.homeHeat.rows.map(
-            (r) => html`<div class="row"><span>${r.name}</span><span class=${r.warm ? 'warm' : 'soft'}>${r.value}</span></div>`,
-          )}
-        </a>
-
-        ${!s.homeLights.length && s.devices ? this.homeTile(s.devices) : html`<div class="tile" style="gap:8px">
-          <div style="display:flex;justify-content:space-between">
-            <span class="label">Ljus</span><span class="muted">${lit === 0 ? 'Allt släckt' : `${lit} tända`}</span>
-          </div>
-          ${s.homeLights.map(
-            (l) => html`<button class="light" aria-pressed=${l.on ? 'true' : 'false'} @click=${() => a.toggleLight(l.id)}>
-              <span>${l.name}</span><span>${l.on ? `${l.level} %` : 'Av'}</span>
-            </button>`,
-          )}
-          <div class="grow"></div>
-          <button class="btn2" @click=${() => a.allLightsOff()}>Släck allt</button>
-        </div>`}
-
-        <div class="tile" style="gap:2px">
-          <span class="label" style="margin-bottom:8px">Pågår nu</span>
-          ${now.length === 0 ? html`<span class="muted">Inget just nu</span>` : null}
-          ${now.map(
-            (n) => html`<div class="now">
-              <span class="top"><span>${n.name}</span><span class="tabnum">${n.value}</span></span>
-              <span class="muted">${n.note}</span>
-            </div>`,
-          )}
-        </div>
-
-        <a href="#/trygghet" class="tile" style="gap:4px">
-          <span class="label">Trygghet</span>
-          <span class="alarm">${alarmText(s.alarm)}</span>
-          ${s.security.summaryRows.map(
-            (r) => html`<div class="row"><span>${r.name}</span><span class=${r.warn ? 'warm' : 'soft'}>${r.value}</span></div>`,
-          )}
-          <div class="grow"></div>
-          <span class="muted">${s.security.calm}</span>
-        </a>
+        ${tiles.length ? tiles.map((k) => this.tile(k)) : html`<a class="tile" href="#/anpassa"><span class="empty">Inga rutor valda. Tryck här för att välja vad Hem ska visa.</span></a>`}
       </div>
     </div>`;
   }
