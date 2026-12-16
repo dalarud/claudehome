@@ -35,7 +35,9 @@ Panelen kan köras på en iPad utan HA och utan pump. Planen räknas på riktiga
 Maskiner och föremål ligger i ett register i det fristående läget (`panel/src/data/devices.ts`).
 SmartThings nås via en Netlify Edge Function som håller inloggningen (Blobs) och ligger
 bakom panelens kodspärr. Dreame och Nest styrs tills vidare med kortkommandon i iPadens
-Genvägar-app, eftersom de saknar öppna API:er för webben.
+Genvägar-app, eftersom de saknar öppna API:er för webben. Elbilsladdaren (DEFA) nås via
+en egen Edge Function mot DEFA:s moln med sms-inloggning. Allt som finns i SmartThings och
+DEFA läggs in i vyn Hemmet automatiskt; inloggningarna görs under Kopplingar.
 
 ## Beslut
 

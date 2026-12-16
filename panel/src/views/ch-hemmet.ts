@@ -1,0 +1,299 @@
+import { css, html, nothing } from 'lit';
+import { KINDS, roomOrder, suggestShortcuts, VIA_LABEL, type DeviceKind, type DeviceVia, type Shortcut } from '../data/devices';
+import type { DeviceInput, DeviceView, StChoice } from '../data/model';
+import { plus } from '../icons';
+import { shared, tokens } from '../styles';
+import { View } from './base';
+
+function blank(kind: DeviceKind = 'annat'): DeviceInput {
+  return { name: '', kind, brand: '', room: '', via: 'manuell', shortcuts: [], notes: '', serviceDays: KINDS[kind].service?.[0] ?? 0, serviceText: KINDS[kind].service?.[1] ?? '', lastService: '' };
+}
+
+/**
+ * Hemmet: allt i huset som går att se eller styra, ordnat efter rum. Tryck på en
+ * enhet för alla knappar, vad panelen kan och inte kan se, underhåll och ändringar.
+ */
+export class ChHemmet extends View {
+  static properties = {
+    ...View.properties,
+    selected: { state: true },
+    edit: { state: true },
+    errors: { state: true },
+    busy: { state: true },
+    choices: { state: true },
+    confirmRemove: { state: true },
+  };
+  selected = '';
+  edit: DeviceInput | null = null;
+  errors: Record<string, string> = {};
+  busy = '';
+  choices: StChoice[] | null = null;
+  confirmRemove = false;
+
+  static styles = [
+    tokens,
+    shared,
+    css`
+      .screen { gap: 18px; }
+      .wrap { flex-grow: 1; display: flex; gap: 20px; min-height: 0; }
+      main { flex-grow: 1; overflow: auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 10px; align-content: start; padding-right: 4px; min-width: 0; }
+      .room { display: flex; flex-direction: column; gap: 8px; }
+      .room h2 { font-size: 15px; font-weight: 500; color: var(--text3); margin: 0; display: flex; justify-content: space-between; }
+      .grid { display: grid; gap: 10px; }
+      .dev {
+        background: var(--surface); border-radius: 18px; padding: 14px 16px; min-height: 112px; border: 1px solid transparent;
+        display: flex; flex-direction: column; gap: 4px; cursor: pointer; text-align: left; color: var(--text); font: inherit;
+      }
+      .dev[aria-pressed='true'] { border-color: var(--text3); background: var(--surface2); }
+      .dev.warn { box-shadow: inset 0 0 0 1px #6a3b2c; }
+      .dev .name { font-size: 17px; }
+      .dev .st { font-size: 19px; }
+      .on { color: var(--ok); }
+      .one { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .dev .foot { margin-top: auto; display: flex; justify-content: space-between; align-items: flex-end; gap: 6px; }
+      .dev .btn1, .dev .btn2 { min-height: 48px; padding: 0 14px; font-size: 15px; }
+      aside { width: 410px; flex-shrink: 0; display: flex; flex-direction: column; gap: 12px; overflow: auto; }
+      aside .tile { gap: 10px; }
+      h3 { font-size: 24px; font-weight: 400; margin: 0; }
+      .big { font-size: 30px; font-weight: 300; }
+      .ctl { display: flex; gap: 8px; flex-wrap: wrap; }
+      .ctl .btn1, .ctl .btn2 { min-height: 52px; padding: 0 18px; }
+      .limits { font-size: 15px; line-height: 1.45; color: var(--text2); background: var(--surface2); border-radius: 14px; padding: 12px 14px; }
+      .svc { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--divider); padding-top: 10px; font-size: 15px; }
+      .svc.due { color: var(--accent-text); }
+      .small { min-height: 48px; padding: 0 14px; font-size: 15px; }
+      .err { color: var(--accent-text); font-size: 15px; }
+      h2.ed { font-size: 19px; font-weight: 500; margin: 0; }
+      label { display: flex; flex-direction: column; gap: 5px; font-size: 15px; color: var(--text3); }
+      input, select, textarea {
+        min-height: 48px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface2); color: var(--text);
+        font: inherit; font-size: 16px; padding: 0 12px; outline: none; width: 100%; box-sizing: border-box;
+      }
+      textarea { padding: 10px 12px; min-height: 70px; resize: vertical; }
+      input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+      .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+      .sc { display: grid; grid-template-columns: 110px 1fr 48px; gap: 6px; }
+      .x { min-height: 48px; border-radius: 12px; border: 1px solid var(--line); background: transparent; color: var(--text3); font-size: 18px; cursor: pointer; }
+      .txt { font-size: 15px; line-height: 1.45; color: var(--text2); }
+      .add {
+        min-height: 56px; border-radius: 16px; border: 1px dashed #5a5752; background: transparent; color: var(--text); font-size: 17px;
+        display: flex; align-items: center; justify-content: center; gap: 10px; cursor: pointer;
+      }
+      .danger { border-color: #6a3b2c; color: var(--accent-text); }
+      .empty { grid-column: 1 / -1; }
+      .empty { color: var(--text3); font-size: 17px; padding: 20px 0; line-height: 1.5; }
+    `,
+  ];
+
+  // ---- knappar -----------------------------------------------------------------
+  private async press(d: DeviceView, key: string) {
+    this.busy = d.id + key;
+    const err = await this.actions.deviceControl?.(d.id, key);
+    this.busy = '';
+    this.errors = { ...this.errors, [d.id]: err ?? '' };
+  }
+
+  private button(d: DeviceView, c: DeviceView['controls'][number], cls?: string) {
+    const k = cls ?? (c.primary ? 'btn1' : 'btn2');
+    if (c.href) return html`<a class=${k} href=${c.href} @click=${(e: Event) => { e.stopPropagation(); void this.actions.deviceControl?.(d.id, c.key); }}>${c.label}</a>`;
+    const busy = this.busy === d.id + c.key;
+    return html`<button class=${k} ?disabled=${busy} @click=${(e: Event) => { e.stopPropagation(); void this.press(d, c.key); }}>${busy ? '…' : c.label}</button>`;
+  }
+
+  private tile(d: DeviceView) {
+    const main = d.controls.find((c) => c.primary) ?? d.controls[0];
+    const [head, ...rest] = d.state.split(' · ');
+    const sub = [rest.join(' · '), d.note].filter(Boolean).join(' · ');
+    return html`<button class="dev ${d.warn || d.serviceDue ? 'warn' : ''}" aria-pressed=${this.selected === d.id ? 'true' : 'false'}
+      @click=${() => { this.selected = d.id; this.edit = null; }}>
+      <span class="name one">${d.name}</span>
+      <span class="st one ${d.active ? 'on' : head ? '' : 'soft'}">${head || (d.via === 'genvag' ? 'Kortkommandon' : d.kindLabel)}</span>
+      <span class="muted one">${sub || (d.service && d.serviceDue ? d.service : d.viaLabel)}</span>
+      ${main ? html`<span class="foot"><span></span>${this.button(d, main, 'btn2')}</span>` : nothing}
+    </button>`;
+  }
+
+  private detail(d: DeviceView) {
+    const err = this.errors[d.id];
+    return html`<section class="tile" aria-label=${d.name}>
+      <h3>${d.name}</h3>
+      <span class="muted">${[d.kindLabel, d.room, d.brand, d.viaLabel].filter(Boolean).join(' · ')}</span>
+      ${d.state ? html`<span class="big ${d.active ? 'on' : ''}">${d.state}</span>` : nothing}
+      ${d.note ? html`<span class="soft" style="font-size:16px">${d.note}</span>` : nothing}
+      ${d.controls.length ? html`<div class="ctl">${d.controls.map((c) => this.button(d, c))}</div>` : nothing}
+      ${err ? html`<span class="err">${err}</span>` : nothing}
+      ${d.limits ? html`<span class="limits">${d.limits}</span>` : nothing}
+      ${d.notes ? html`<span class="txt">${d.notes}</span>` : nothing}
+      ${d.service
+        ? html`<div class="svc ${d.serviceDue ? 'due' : ''}"><span>${d.service}</span><button class="btn2 small" @click=${() => this.actions.markServiced?.(d.id)}>Gjort</button></div>`
+        : nothing}
+      <div class="ctl" style="border-top:1px solid var(--divider);padding-top:10px">
+        <button class="btn2 small" @click=${() => this.startEdit(d)}>Ändra</button>
+        <a class="btn2 small" href="#/samtal" @click=${() => this.actions.ask(`Hur är det med ${d.name.toLowerCase()}?`)}>Fråga Claude</a>
+      </div>
+    </section>`;
+  }
+
+  private overview(list: DeviceView[]) {
+    const active = list.filter((d) => d.active);
+    const st = this.state.smartthings;
+    const df = this.state.defa;
+    return html`<section class="tile">
+        <h3>${active.length ? `${active.length} ${active.length === 1 ? 'sak är igång' : 'saker är igång'}` : 'Allt står still'}</h3>
+        <span class="txt">${active.length ? active.map((d) => `${d.name}: ${d.state.toLowerCase()}`).join('. ') + '.' : 'Ingen maskin går och tv:n är av.'}</span>
+        <span class="txt">Tryck på en enhet för alla knappar, underhåll och vad panelen kan se.</span>
+      </section>
+      <button class="add" @click=${() => this.startEdit()}>${plus}Lägg till maskin eller föremål</button>
+      ${!st?.configured || !df?.configured
+        ? html`<section class="tile"><span class="txt">${[!st?.configured ? 'SmartThings (tv, tvätt, tork)' : '', !df?.configured ? 'DEFA-laddaren' : ''].filter(Boolean).join(' och ')} är inte inloggat än. Allt som finns där kommer in här av sig självt när du loggat in.</span>
+            <a class="btn1" href="#/kopplingar">Till Kopplingar</a></section>`
+        : nothing}`;
+  }
+
+  // ---- redigering ----------------------------------------------------------------
+  private startEdit(d?: DeviceView) {
+    this.confirmRemove = false;
+    if (!d) {
+      this.edit = blank();
+      return;
+    }
+    this.edit = {
+      id: d.id, name: d.name, kind: d.kind, brand: d.brand, room: d.room, via: d.via, stId: d.stId, defaId: d.defaId,
+      shortcuts: d.shortcuts.map((x) => ({ ...x })), notes: d.notes, serviceDays: d.serviceDays, serviceText: d.serviceText, lastService: d.lastService,
+    };
+    if (d.via === 'smartthings' && !this.choices) void this.loadChoices();
+  }
+
+  private set<K extends keyof DeviceInput>(k: K, v: DeviceInput[K]) {
+    if (!this.edit) return;
+    const next = { ...this.edit, [k]: v };
+    if (k === 'kind') {
+      const kind = v as DeviceKind;
+      if (!this.edit.id) {
+        next.serviceDays = KINDS[kind].service?.[0] ?? 0;
+        next.serviceText = KINDS[kind].service?.[1] ?? '';
+      }
+      if (next.via === 'genvag' && !this.edit.shortcuts.some((s) => s.name.trim())) next.shortcuts = suggestShortcuts(next.name, kind);
+    }
+    if (k === 'via' && v === 'genvag' && !next.shortcuts.length) next.shortcuts = suggestShortcuts(next.name, next.kind);
+    if (k === 'via' && v === 'smartthings' && !this.choices) void this.loadChoices();
+    this.edit = next;
+  }
+
+  private setShortcut(i: number, patch: Partial<Shortcut>) {
+    if (!this.edit) return;
+    this.edit = { ...this.edit, shortcuts: this.edit.shortcuts.map((s, j) => (j === i ? { ...s, ...patch } : s)) };
+  }
+
+  private saveEdit(e?: Event) {
+    e?.preventDefault();
+    if (!this.edit) return;
+    this.actions.saveDevice?.(this.edit);
+    this.edit = null;
+  }
+
+  private editor() {
+    const e = this.edit!;
+    const kinds = Object.entries(KINDS) as [DeviceKind, (typeof KINDS)[DeviceKind]][];
+    const val = (ev: Event) => (ev.target as HTMLInputElement).value;
+    return html`<form class="tile" @submit=${this.saveEdit}>
+      <h2 class="ed">${e.id ? `Ändra ${e.name}` : 'Lägg till maskin eller föremål'}</h2>
+      <label>Namn<input .value=${e.name} placeholder="t.ex. Diskmaskinen" @input=${(ev: Event) => this.set('name', val(ev))} required /></label>
+      <div class="two">
+        <label>Typ<select @change=${(ev: Event) => this.set('kind', val(ev) as DeviceKind)}>
+          ${kinds.map(([k, v]) => html`<option value=${k} ?selected=${e.kind === k}>${v.label}</option>`)}
+        </select></label>
+        <label>Rum<input .value=${e.room} placeholder="t.ex. Köket" @input=${(ev: Event) => this.set('room', val(ev))} /></label>
+      </div>
+      <div class="two">
+        <label>Märke<input .value=${e.brand} placeholder="t.ex. Samsung" @input=${(ev: Event) => this.set('brand', val(ev))} /></label>
+        <label>Styrs via<select @change=${(ev: Event) => this.set('via', val(ev) as DeviceVia)}>
+          ${(Object.keys(VIA_LABEL) as DeviceVia[]).filter((v) => v !== 'defa' || e.via === 'defa').map((v) => html`<option value=${v} ?selected=${e.via === v}>${VIA_LABEL[v]}</option>`)}
+        </select></label>
+      </div>
+      ${e.via === 'smartthings' ? this.stPicker(e) : nothing}
+      ${this.errors.choices ? html`<span class="err">${this.errors.choices}</span>` : nothing}
+      ${e.via === 'genvag' ? this.shortcutEditor(e) : nothing}
+      <div class="two">
+        <label>Påminn var (dagar, 0 = aldrig)<input type="number" inputmode="numeric" min="0" .value=${String(e.serviceDays)} @input=${(ev: Event) => this.set('serviceDays', Number(val(ev)) || 0)} /></label>
+        <label>Senast gjort<input type="date" .value=${e.lastService} @input=${(ev: Event) => this.set('lastService', val(ev))} /></label>
+      </div>
+      ${e.serviceDays ? html`<label>Vad ska göras<input .value=${e.serviceText} placeholder="t.ex. Byt filter" @input=${(ev: Event) => this.set('serviceText', val(ev))} /></label>` : nothing}
+      <label>Anteckningar<textarea .value=${e.notes} placeholder="Modell, garanti, var manualen finns …" @input=${(ev: Event) => this.set('notes', val(ev))}></textarea></label>
+      <div class="ctl">
+        <button class="btn1" type="submit" ?disabled=${!e.name.trim()}>Spara</button>
+        <button class="btn2" type="button" @click=${() => (this.edit = null)}>Avbryt</button>
+        ${e.id
+          ? this.confirmRemove
+            ? html`<button class="btn2 danger" type="button" @click=${() => { this.actions.removeDevice?.(e.id!); this.edit = null; }}>Ja, ta bort</button>`
+            : html`<button class="btn2 danger" type="button" @click=${() => (this.confirmRemove = true)}>Ta bort</button>`
+          : nothing}
+      </div>
+    </form>`;
+  }
+
+  private stPicker(e: DeviceInput) {
+    const st = this.state.smartthings;
+    if (!st?.configured) return html`<span class="txt">Logga in på SmartThings under Kopplingar först, så kan du välja enheten här.</span>`;
+    if (!this.choices) return html`<span class="txt">${this.busy === 'choices' ? 'Hämtar enheter från SmartThings …' : html`<button class="btn2" type="button" @click=${() => this.loadChoices()}>Hämta enheter från SmartThings</button>`}</span>`;
+    return html`<label>Enhet i SmartThings<select @change=${(ev: Event) => this.set('stId', (ev.target as HTMLSelectElement).value || undefined)}>
+      <option value="" ?selected=${!e.stId}>Välj …</option>
+      ${this.choices.map((c) => html`<option value=${c.id} ?selected=${e.stId === c.id}>${c.label} (${c.kindLabel})${c.linkedTo && c.linkedTo !== e.name ? ' · ' + c.linkedTo : ''}</option>`)}
+    </select></label>`;
+  }
+
+  private shortcutEditor(e: DeviceInput) {
+    return html`<span class="label">Knappar och kortkommandon</span>
+      ${e.shortcuts.map(
+        (s, i) => html`<div class="sc">
+          <input aria-label="Knapptext" .value=${s.label} @input=${(ev: Event) => this.setShortcut(i, { label: (ev.target as HTMLInputElement).value })} />
+          <input aria-label="Kortkommandots namn" .value=${s.name} @input=${(ev: Event) => this.setShortcut(i, { name: (ev.target as HTMLInputElement).value })} />
+          <button class="x" type="button" aria-label="Ta bort knappen" @click=${() => this.set('shortcuts', e.shortcuts.filter((_, j) => j !== i))}>×</button>
+        </div>`,
+      )}
+      <div class="ctl">
+        <button class="btn2 small" type="button" @click=${() => this.set('shortcuts', [...e.shortcuts, { label: '', name: '' }])}>Ny knapp</button>
+        <button class="btn2 small" type="button" @click=${() => this.set('shortcuts', suggestShortcuts(e.name, e.kind))}>Föreslå namn</button>
+      </div>
+      <span class="txt">Skapa ett kortkommando med exakt samma namn i appen Genvägar på iPaden, med åtgärden från ${e.brand === 'Dreame' ? 'Dreamehome' : e.brand === 'Google' ? 'Google Home' : 'tillverkarens app'}. Knappen kör det.</span>`;
+  }
+
+  private async loadChoices() {
+    if (!this.actions.smartThingsDevices || !this.state.smartthings?.configured) return;
+    this.busy = 'choices';
+    try {
+      this.choices = await this.actions.smartThingsDevices();
+    } catch (err) {
+      this.errors = { ...this.errors, choices: (err as Error).message || 'Kunde inte hämta enheterna.' };
+    } finally {
+      this.busy = '';
+    }
+  }
+
+  render() {
+    const list = this.state.devices ?? [];
+    const rooms = new Map<string, DeviceView[]>();
+    for (const d of list) rooms.set(d.room || 'Övrigt', [...(rooms.get(d.room || 'Övrigt') ?? []), d]);
+    const busy = (r: string) => (rooms.get(r)!.some((d) => d.active) ? 0 : 1);
+    // Rum där något är igång först, sedan husets vanliga ordning.
+    const order = [...rooms.keys()].sort((a, b) => busy(a) - busy(b) || (a === 'Övrigt' ? 1 : b === 'Övrigt' ? -1 : roomOrder(a, b)));
+    const sel = list.find((d) => d.id === this.selected);
+    return html`<div class="screen">
+      ${this.header('hemmet')}
+      <div class="wrap">
+        <main>
+          ${list.length
+            ? order.map((r) => html`<section class="room" aria-label=${r} style="grid-column: span ${Math.min(3, rooms.get(r)!.length)}">
+                <h2><span>${r}</span><span>${rooms.get(r)!.filter((d) => d.active).length ? `${rooms.get(r)!.filter((d) => d.active).length} igång` : ''}</span></h2>
+                <div class="grid" style="grid-template-columns: repeat(${Math.min(3, rooms.get(r)!.length)}, minmax(0, 1fr))">${rooms.get(r)!.sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name, 'sv')).map((d) => this.tile(d))}</div>
+              </section>`)
+            : html`<span class="empty">Inget i Hemmet än. Logga in på SmartThings och DEFA under Kopplingar, så kommer allt in av sig självt, eller lägg till en maskin för hand.</span>`}
+        </main>
+        <aside>
+          ${this.edit ? this.editor() : sel ? this.detail(sel) : this.overview(list)}
+        </aside>
+      </div>
+    </div>`;
+  }
+}
+customElements.define('ch-hemmet', ChHemmet);

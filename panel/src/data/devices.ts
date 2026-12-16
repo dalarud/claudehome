@@ -6,13 +6,14 @@
 //  - genvag: knappar som kör namngivna kortkommandon i Genvägar-appen på
 //    iPaden. Så styrs Dreame-robotarna och Nest-högtalaren redan nu: ett
 //    kortkommando kan köra Dreamehome-appens eller Google Home-appens åtgärder.
+//  - defa: elbilsladdaren via DEFA:s moln (CloudCharge), se netlify/edge-functions/defa.ts.
 //  - manuell: bara i listan, med anteckningar och servicepåminnelse.
 //
 // Den här filen är ren logik utan nätverk, så att den går att testa.
 
 export type DeviceKind =
-  | 'tvatt' | 'tork' | 'disk' | 'dammsugare' | 'grasklippare' | 'hogtalare' | 'tv' | 'lampa' | 'uttag' | 'annat' | 'foremal';
-export type DeviceVia = 'smartthings' | 'genvag' | 'manuell';
+  | 'tvatt' | 'tork' | 'disk' | 'dammsugare' | 'grasklippare' | 'hogtalare' | 'tv' | 'laddare' | 'lampa' | 'uttag' | 'annat' | 'foremal';
+export type DeviceVia = 'smartthings' | 'defa' | 'genvag' | 'manuell';
 
 export interface Shortcut {
   /** Knappens text, t.ex. "Starta". */
@@ -30,6 +31,8 @@ export interface Device {
   via: DeviceVia;
   /** SmartThings deviceId när via = smartthings och enheten är kopplad. */
   stId?: string;
+  /** DEFA-uttagets (connector) id när via = defa. */
+  defaId?: string;
   shortcuts: Shortcut[];
   notes: string;
   /** Påminn om service/underhåll var n:e dag (0 = aldrig). */
@@ -48,6 +51,7 @@ export const KINDS: Record<DeviceKind, { label: string; actions: string[]; servi
   grasklippare: { label: 'Robotgräsklippare', actions: ['Starta', 'Skicka hem'], service: [30, 'Rengör under kåpan och kontrollera knivarna'] },
   hogtalare: { label: 'Högtalare', actions: ['Spela', 'Pausa', 'Volym upp', 'Volym ner'] },
   tv: { label: 'Tv', actions: ['Slå på', 'Stäng av'] },
+  laddare: { label: 'Elbilsladdare', actions: ['Starta', 'Stoppa'] },
   lampa: { label: 'Lampa', actions: ['Tänd', 'Släck'] },
   uttag: { label: 'Uttag', actions: ['Slå på', 'Stäng av'] },
   annat: { label: 'Annan maskin', actions: ['Starta'] },
@@ -56,9 +60,26 @@ export const KINDS: Record<DeviceKind, { label: string; actions: string[]; servi
 
 export const VIA_LABEL: Record<DeviceVia, string> = {
   smartthings: 'SmartThings',
+  defa: 'DEFA Power',
   genvag: 'Kortkommandon på iPaden',
   manuell: 'Bara i listan',
 };
+
+/** Rimligt rum när tillverkaren inte säger något. */
+export const DEFAULT_ROOM: Partial<Record<DeviceKind, string>> = {
+  tvatt: 'Tvättstugan', tork: 'Tvättstugan', disk: 'Köket', tv: 'Vardagsrummet', laddare: 'Uppfarten',
+  grasklippare: 'Trädgården', dammsugare: 'Nedervåningen', hogtalare: 'Köket',
+};
+
+/** Ordning för rummen i Hemmet: de vanliga först, sedan i bokstavsordning. */
+export function roomOrder(a: string, b: string): number {
+  const first = ['Vardagsrummet', 'Köket', 'Tvättstugan', 'Nedervåningen', 'Övervåningen', 'Källaren', 'Uppfarten', 'Trädgården'];
+  const ia = first.indexOf(a), ib = first.indexOf(b);
+  if (!a) return 1;
+  if (!b) return -1;
+  if (ia >= 0 || ib >= 0) return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+  return a.localeCompare(b, 'sv');
+}
 
 /** Förslag på kortkommandonamn: "Robotdammsugaren – Starta". */
 export function suggestShortcuts(name: string, kind: DeviceKind): Shortcut[] {
@@ -123,6 +144,10 @@ export interface StDevice {
   label?: string;
   name?: string;
   manufacturerName?: string;
+  deviceTypeName?: string;
+  roomId?: string;
+  locationId?: string;
+  type?: string;
   components?: { id: string; capabilities: { id: string }[] }[];
 }
 
@@ -148,10 +173,15 @@ export interface DeviceReading {
   state: string;
   note: string;
   warn: boolean;
+  /** Ett arbetspass pågår (tvätt, städning, laddning) – panelen säger till när det tar slut. */
   running: boolean;
+  /** Enheten är på eller används (tv:n är på, bilen är ansluten). Visas under Just nu. */
+  active?: boolean;
   /** Klar-tid för tvätt/tork, om maskinen går. */
   doneAt: Date | null;
   controls: Control[];
+  /** Ärlig förklaring av vad som inte går att se eller styra. */
+  limits?: string;
 }
 
 export function stCapabilities(d: StDevice): string[] {
@@ -166,12 +196,29 @@ export function kindFromCapabilities(caps: string[], name = ''): DeviceKind {
   if (has('dryerOperatingState') || has('samsungce.dryerOperatingState')) return 'tork';
   if (has('dishwasherOperatingState') || has('samsungce.dishwasherOperatingState')) return 'disk';
   if (has('robotCleanerMovement')) return 'dammsugare';
+  if (has('evChargingSession') || /laddbox|laddare|charger|wallbox/.test(n)) return 'laddare';
   if (/klipp|mower|gräs/.test(n)) return 'grasklippare';
   if (has('tvChannel') || /tv|frame/.test(n)) return 'tv';
   if (has('mediaPlayback') || has('audioVolume')) return 'hogtalare';
   if (has('colorControl') || has('switchLevel') || /lamp|ljus|light/.test(n)) return 'lampa';
   if (has('switch')) return 'uttag';
   return 'annat';
+}
+
+/** Ska SmartThings-enheten synas i Hemmet? Mobiler och närvarogivare hoppas över. */
+export function importable(d: StDevice): boolean {
+  const caps = stCapabilities(d).filter((c) => !['healthCheck', 'refresh', 'execute', 'ocf'].includes(c));
+  if (!caps.length) return false;
+  if (caps.every((c) => /presenceSensor|occupancySensor|battery|geolocation/i.test(c))) return false;
+  if (/mobile|phone|presence/i.test(d.deviceTypeName ?? '') || d.type === 'MOBILE') return false;
+  return true;
+}
+
+/** Märke ur SmartThings-uppgifterna. */
+export function brandOf(d: StDevice): string {
+  const m = (d.manufacturerName ?? '').trim();
+  if (/samsung/i.test(m) || /samsung/i.test(d.deviceTypeName ?? '') || m === '0AJK' || m.startsWith('Samsung')) return 'Samsung';
+  return m && !/^[0-9A-Z]{4}$/.test(m) && m !== 'SmartThings' && m !== 'SmartThingsCommunity' ? m : 'Samsung SmartThings';
 }
 
 const JOB: Record<string, string> = {
@@ -189,7 +236,7 @@ const ROBOT: Record<string, string> = {
 const hm = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 
 /** Gör om en SmartThings-status till text och knappar för panelen. */
-export function readSmartThings(_kind: DeviceKind, status: StStatus | null, now = new Date()): DeviceReading {
+export function readSmartThings(kind: DeviceKind, status: StStatus | null, now = new Date()): DeviceReading {
   const main = status?.components?.main;
   const v = (cap: string, attr: string): unknown => main?.[cap]?.[attr]?.value;
   const controls: Control[] = [];
@@ -233,6 +280,33 @@ export function readSmartThings(_kind: DeviceKind, status: StStatus | null, now 
     controls.push(running
       ? { key: 'robotCleanerMovement.setRobotCleanerMovement:homing', label: 'Skicka hem', primary: true }
       : { key: 'robotCleanerMovement.setRobotCleanerMovement:cleaning', label: 'Starta', primary: true });
+  } else if (main.tvChannel || main['samsungvd.mediaInputSource'] || (kind === 'tv' && main.switch)) {
+    const on = v('switch', 'switch') !== 'off';
+    const ps = String(v('mediaPlayback', 'playbackStatus') ?? '');
+    const input = String(v('samsungvd.mediaInputSource', 'inputSource') ?? v('mediaInputSource', 'inputSource') ?? '');
+    const channel = String(v('tvChannel', 'tvChannelName') ?? '').trim();
+    const muted = v('audioMute', 'mute') === 'muted';
+    const vol = v('audioVolume', 'volume');
+    running = false;
+    const parts: string[] = [];
+    if (on) {
+      if (ps === 'playing') parts.push('Spelar');
+      else if (ps === 'paused') parts.push('Pausad');
+      if (/^(dtv|digitalTv|TV)$/i.test(input) && channel) parts.push(channel);
+      else if (/hdmi/i.test(input)) parts.push(input.replace(/hdmi\s*(\d)/i, 'HDMI $1'));
+    }
+    state = on ? ['På', ...parts].join(' · ') : 'Av';
+    note = on ? (muted ? 'Ljud av' : typeof vol === 'number' ? `Volym ${vol}` : '') : '';
+    if (on) {
+      controls.push({ key: 'switch.off', label: 'Stäng av' });
+      if (main.audioVolume) controls.push({ key: 'audioVolume.volumeDown', label: 'Volym −' }, { key: 'audioVolume.volumeUp', label: 'Volym +' });
+      if (main.audioMute) controls.push(muted ? { key: 'audioMute.unmute', label: 'Ljud på', primary: true } : { key: 'audioMute.mute', label: 'Ljud av' });
+      if (main.mediaPlayback) controls.push(ps === 'playing' ? { key: 'mediaPlayback.pause', label: 'Pausa' } : { key: 'mediaPlayback.play', label: 'Spela' });
+    } else controls.push({ key: 'switch.on', label: 'Slå på', primary: true });
+    return {
+      state, note, warn, running, active: on, doneAt, controls,
+      limits: 'Samsung skickar inte till SmartThings vilken app eller låt som spelas, bara att tv:n är på, källa, kanal och volym. Ljudet och strömmen går att styra.',
+    };
   } else if (main.mediaPlayback) {
     const ps = String(v('mediaPlayback', 'playbackStatus') ?? '');
     running = ps === 'playing';
@@ -257,7 +331,83 @@ export function readSmartThings(_kind: DeviceKind, status: StStatus | null, now 
     note = note ? `${note} · batteri ${battery} %` : `Batteri ${battery} %`;
     if (battery < 15) warn = true;
   }
-  return { state, note, warn, running, doneAt, controls };
+  const active = running || (main.switch ? v('switch', 'switch') === 'on' && !opCap : false) || state === 'Spelar';
+  return { state, note, warn, running, active, doneAt, controls };
+}
+
+// ---- DEFA-laddaren ------------------------------------------------------------
+
+/** Ett laddeuttag hos DEFA (CloudCharge), som panelens server sammanfattar det. */
+export interface DefaConnector {
+  id: string;
+  alias: string;
+  name: string;
+  /** ocpp.chargingState: Charging, EVConnected, SuspendedEV, SuspendedEVSE, Idle … */
+  chargingState: string;
+  /** ocpp.status: Available, Preparing, Charging, Finishing, Faulted … */
+  status: string;
+  /** Effekt just nu i kW. */
+  power: number | null;
+  /** Energi denna laddning i kWh. */
+  session: number | null;
+  maxCurrent: number | null;
+  currents: number[];
+  eco: boolean | null;
+  error: string;
+}
+
+const CHARGE: Record<string, string> = {
+  Charging: 'Laddar',
+  EVConnected: 'Bilen är ansluten',
+  SuspendedEV: 'Bilen tar inte emot',
+  SuspendedEVSE: 'Väntar på laddaren',
+  Idle: 'Ingen bil ansluten',
+};
+
+const num = (n: number, d = 1) => n.toLocaleString('sv-SE', { maximumFractionDigits: d, minimumFractionDigits: d });
+
+/** Gör om laddarens läge till text och knappar. */
+export function readDefa(c: DefaConnector | null): DeviceReading {
+  if (!c) return { state: 'Hämtar …', note: '', warn: false, running: false, doneAt: null, controls: [] };
+  const cs = c.chargingState;
+  const faulted = /fault/i.test(c.status) || (!!c.error && c.error !== 'NoError');
+  const charging = cs === 'Charging';
+  const connected = charging || cs === 'EVConnected' || cs === 'SuspendedEV' || cs === 'SuspendedEVSE' || /preparing|suspended|finishing/i.test(c.status);
+  let state = faulted ? 'Fel på laddaren' : CHARGE[cs] ?? (/available/i.test(c.status) ? 'Ingen bil ansluten' : c.status || 'Okänt läge');
+  if (charging && c.power !== null) state = `Laddar ${num(c.power)} kW`;
+  const notes: string[] = [];
+  if (connected && c.session !== null && c.session > 0) notes.push(`${num(c.session)} kWh den här laddningen`);
+  if (c.maxCurrent !== null) notes.push(`max ${c.maxCurrent} A`);
+  if (c.eco) notes.push('eco: laddar när elen är billig');
+  if (cs === 'SuspendedEV') notes.unshift('Bilen är full eller har eget schema');
+  const controls: Control[] = [];
+  if (charging || cs === 'SuspendedEVSE' || cs === 'SuspendedEV') controls.push({ key: 'defa:stop', label: 'Stoppa', primary: charging });
+  if (connected && !charging) controls.push({ key: 'defa:start', label: 'Ladda nu', primary: true });
+  const cur = c.currents.length ? c.currents : [6, 8, 10, 13, 16];
+  if (c.maxCurrent !== null) {
+    const lower = [...cur].reverse().find((a) => a < c.maxCurrent!);
+    const higher = cur.find((a) => a > c.maxCurrent!);
+    if (lower !== undefined) controls.push({ key: `defa:current:${lower}`, label: `${lower} A` });
+    if (higher !== undefined) controls.push({ key: `defa:current:${higher}`, label: `${higher} A` });
+  }
+  if (c.eco !== null) controls.push(c.eco ? { key: 'defa:eco:off', label: 'Eco av' } : { key: 'defa:eco:on', label: 'Eco på' });
+  return {
+    state, note: notes.join(' · '), warn: faulted, running: charging, active: connected, doneAt: null, controls,
+    limits: 'Laddaren nås via DEFA:s moln. Det är samma väg som DEFA Power-appen använder, men den är inte officiellt dokumenterad, så den kan sluta fungera om DEFA ändrar något.',
+  };
+}
+
+/** "defa:current:16" → { action: 'current', value: 16 } */
+export function defaCommand(key: string): { action: 'start' | 'stop' | 'current' | 'eco'; value?: number | boolean } | null {
+  const m = key.match(/^defa:(start|stop|current|eco)(?::(.+))?$/);
+  if (!m) return null;
+  const action = m[1] as 'start' | 'stop' | 'current' | 'eco';
+  if (action === 'current') {
+    const n = Number(m[2]);
+    return Number.isFinite(n) && n >= 6 && n <= 32 ? { action, value: n } : null;
+  }
+  if (action === 'eco') return m[2] === 'on' || m[2] === 'off' ? { action, value: m[2] === 'on' } : null;
+  return { action };
 }
 
 /** "washerOperatingState.setMachineState:run" → SmartThings-kommando. */

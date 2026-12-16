@@ -58,9 +58,24 @@ export interface DeviceView extends Device {
   note: string;
   warn: boolean;
   running: boolean;
+  /** På eller i bruk just nu (tv på, bil ansluten). */
+  active: boolean;
   controls: DeviceControl[];
   service: string | null;
   serviceDue: boolean;
+  /** Vad som inte går att se eller styra, ärligt. */
+  limits: string;
+}
+
+export interface DefaInfo {
+  configured: boolean;
+  /** Maskerat nummer, t.ex. "+46 … 67". */
+  phone: string | null;
+  /** En sms-kod har skickats och väntar. */
+  pending: boolean;
+  error: string;
+  available: boolean;
+  connectors: number;
 }
 
 export interface SmartThingsInfo {
@@ -213,6 +228,7 @@ export interface HomeState {
   /** Enhetsregistret (fristående läge). */
   devices?: DeviceView[];
   smartthings?: SmartThingsInfo;
+  defa?: DefaInfo;
   connected: boolean;
   error: string | null;
   name: string;
@@ -292,4 +308,8 @@ export interface Actions {
   /** Gör SmartThings-kopplingen permanent. Returnerar meddelande; "!" först = fel. Lyckas den ska panelen gå till /st/oauth/start. */
   setupSmartThingsOAuth?(manual?: { id: string; secret: string }): Promise<string>;
   refreshSmartThings?(): void;
+  /** DEFA: be om sms-kod. Returnerar meddelande; "!" först = fel. */
+  defaSendCode?(phone: string): Promise<string>;
+  defaLogin?(code: string): Promise<string>;
+  defaLogout?(): Promise<void>;
 }

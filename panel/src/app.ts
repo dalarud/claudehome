@@ -10,19 +10,23 @@ import './views/ch-trygghet';
 import './views/ch-larm';
 import './views/ch-samtal';
 import './views/ch-dagbok';
-import './views/ch-enheter';
+import './views/ch-kopplingar';
 import './views/ch-vila';
 import './views/ch-installningar';
-import './views/ch-maskiner';
+import './views/ch-hemmet';
 import { getMode, setMode } from './data/settings';
 import { unlockAudio } from './data/sound';
 import { keepAwake } from './pwa';
 
-export const ROUTES = ['hem', 'rum', 'varme', 'familjen', 'trygghet', 'dagboken', 'enheter', 'samtal', 'larm', 'vila', 'installningar', 'maskiner'] as const;
+export const ROUTES = ['hem', 'hemmet', 'varme', 'familjen', 'trygghet', 'dagboken', 'kopplingar', 'samtal', 'larm', 'vila', 'installningar'] as const;
 export type Route = (typeof ROUTES)[number];
 
+/** Gamla adresser som fortfarande ska fungera (bokmärken, Samsungs inloggning). */
+const ALIASES: Record<string, Route> = { rum: 'hemmet', maskiner: 'hemmet', enheter: 'kopplingar' };
+
 export function parseRoute(hash: string): Route {
-  const r = hash.replace(/^#\/?/, '').split('?')[0] as Route;
+  const raw = hash.replace(/^#\/?/, '').split('?')[0];
+  const r = (ALIASES[raw] ?? raw) as Route;
   return (ROUTES as readonly string[]).includes(r) ? r : 'hem';
 }
 
@@ -146,7 +150,7 @@ export class ChApp extends LitElement {
     window.clearTimeout(this.idleTimer);
     this.idleTimer = window.setTimeout(() => {
       const alarm = this.hs && (this.hs.alarm === 'pending' || this.hs.alarm === 'triggered');
-      if (!alarm && this.route !== 'samtal' && this.route !== 'installningar' && this.route !== 'maskiner') location.hash = '#/vila';
+      if (!alarm && this.route !== 'samtal' && this.route !== 'installningar' && this.route !== 'kopplingar') location.hash = '#/vila';
     }, IDLE_MS);
   };
 
@@ -157,15 +161,17 @@ export class ChApp extends LitElement {
     if (!s || !a) view = html`<div class="loading">Ansluter till huset …</div>`;
     else {
       switch (this.route) {
-        case 'rum': view = html`<ch-rum .state=${s} .actions=${a}></ch-rum>`; break;
+        case 'hemmet':
+          // Fristående: enheterna i huset. Med Home Assistant: rummen med ljus och klimat.
+          view = s.devices ? html`<ch-hemmet .state=${s} .actions=${a}></ch-hemmet>` : html`<ch-rum .state=${s} .actions=${a}></ch-rum>`;
+          break;
         case 'varme': view = html`<ch-varme .state=${s} .actions=${a}></ch-varme>`; break;
         case 'familjen': view = html`<ch-familj .state=${s} .actions=${a}></ch-familj>`; break;
         case 'trygghet': view = html`<ch-trygghet .state=${s} .actions=${a}></ch-trygghet>`; break;
         case 'larm': view = html`<ch-larm .state=${s} .actions=${a}></ch-larm>`; break;
         case 'samtal': view = html`<ch-samtal .state=${s} .actions=${a}></ch-samtal>`; break;
         case 'dagboken': view = html`<ch-dagbok .state=${s} .actions=${a}></ch-dagbok>`; break;
-        case 'enheter': view = html`<ch-enheter .state=${s} .actions=${a}></ch-enheter>`; break;
-        case 'maskiner': view = html`<ch-maskiner .state=${s} .actions=${a}></ch-maskiner>`; break;
+        case 'kopplingar': view = html`<ch-kopplingar .state=${s} .actions=${a}></ch-kopplingar>`; break;
         case 'installningar': view = html`<ch-installningar .state=${s} .actions=${a}></ch-installningar>`; break;
         case 'vila': view = html`<ch-vila .state=${s} .actions=${a}></ch-vila>`; break;
         default: view = html`<ch-hem .state=${s} .actions=${a}></ch-hem>`;

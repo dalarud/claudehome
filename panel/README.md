@@ -17,20 +17,27 @@ Läget väljs under **Enheter → Inställningar** och sparas på enheten. Utan 
 - **Elpris:** elprisetjustnu.se (Nord Pool, kvartspriser → timmedel, öre/kWh exkl. moms). Morgondagens priser hämtas efter 12. Svaren cachas i `localStorage` i en vecka, så panelen klarar ett nätavbrott.
 - **Väder:** Open-Meteo för Norrahammar (57,70 / 14,10). Utetemperaturen per timme används i husmodellen.
 - **Värmeplanen:** `src/heat/heatplan.ts` är en trogen port av `heatplan/` (Python). `src/heat/parity.json` innehåller 89 fall framräknade av Python-koden och testas mot TypeScript-porten (`npm test`), så de två kan inte glida isär. Ändras Python-planeraren: kör `python3 tools/gen_parity_fixtures.py` från repots rot.
-- **Simulerat och märkt så:** lamporna ("simulerat"), rumstemperaturerna ("ber." = beräknat från husmodellen). Sensorer, lås, media och siren kräver HA.
-- **Larm:** kräver en kod som du väljer under Inställningar (sparas som SHA-256, aldrig i klartext). Larmet är bara ett läge i panelen tills HA och sensorerna finns. "Larmövning" under Enheter visar larmvyn; sirenknappen spelar ett larmljud i plattan.
-- **Claude:** klistra in en API-nyckel från console.anthropic.com under Inställningar. Den sparas bara i webbläsaren och anropen går direkt till Anthropic (SDK med `dangerouslyAllowBrowser`). Standardmodell Haiku 5.5 (billigast); Sonnet 5.5 och Opus 5.5 går att välja. Claude skriver morgonbeskedet och svarar i Samtal. Claude kan lägga till på inköpslistan, starta timers, lägga in händelser, byta värmeläge, välja hemläge och tända/släcka (simulerat) – alltid efter att ni sagt ja – men aldrig röra larm eller lås. Utan nyckel fungerar enkla kommandon ändå: "timer 5 min", "köp mjölk och ägg", "vad kostar elen?".
+- **Bara riktiga saker:** i fristående läge visas inga påhittade lampor eller hemlägen. Rumstemperaturerna är beräknade från husmodellen och märkta så. Sensorer, lås och siren kräver HA.
+- **Larm:** kräver en kod som du väljer under Inställningar (sparas som SHA-256, aldrig i klartext). Larmet är bara ett läge i panelen tills HA och sensorerna finns. "Larmövning" under Kopplingar visar larmvyn; sirenknappen spelar ett larmljud i plattan.
+- **Claude:** klistra in en API-nyckel från console.anthropic.com under Inställningar. Den sparas bara i webbläsaren och anropen går direkt till Anthropic (SDK med `dangerouslyAllowBrowser`). Standardmodell Haiku 5.5 (billigast); Sonnet 5.5 och Opus 5.5 går att välja. Claude skriver morgonbeskedet och svarar i Samtal. Claude kan lägga till på inköpslistan, starta timers, lägga in händelser, byta värmeläge, tända/släcka lampor som finns i SmartThings och trycka på knapparna i Hemmet – alltid efter att ni sagt ja – men aldrig röra larm eller lås. Utan nyckel fungerar enkla kommandon ändå: "timer 5 min", "köp mjölk och ägg", "vad kostar elen?".
 - **Lägg aldrig upp en sida publikt med en nyckel inlagd i koden.** Här ligger nyckeln bara i den enskilda webbläsaren, aldrig i filerna.
 
-### Maskiner och föremål (`#/maskiner`)
+### Hemmet (`#/hemmet`) och Kopplingar (`#/kopplingar`)
 
-Ett eget register på plattan: lägg till, ändra och ta bort maskiner och föremål,
+Upplägget: **Hem** visar det som är viktigt nu (Claude, värmen, det som är igång,
+tryggheten). **Hemmet** visar allt i huset ordnat efter rum, med det som är igång först;
+tryck på en enhet för alla knappar, underhåll och en ärlig rad om vad panelen *inte* kan
+se. **Kopplingar** (reglageikonen) samlar inloggningar och husets hälsa. Man loggar in en
+gång per tjänst; därefter kommer allt därifrån in i Hemmet av sig självt.
+
+Registret ligger på plattan: lägg till, ändra och ta bort maskiner och föremål,
 med rum, märke, anteckningar och servicepåminnelse (t.ex. "Byt filter var 90:e dag").
-Varje enhet styrs på ett av tre sätt:
+Varje enhet styrs på ett av fyra sätt:
 
 | Sätt | För | Hur |
 |---|---|---|
 | SmartThings | Tvättmaskin, torktumlare, allt i SmartThings-appen | Riktig status (program, klar-tid) och knappar (starta, pausa, avbryt, på/av, robot, media). Panelen piper när tvätten är klar. |
+| DEFA Power | Elbilsladdaren | Läge (laddar, bil ansluten, väntar), effekt, energi, laddström. Knappar: ladda nu, stoppa, laddström, eco. Panelen säger till när laddningen är klar. |
 | Kortkommandon | Dreame-robotarna, Google Nest-högtalaren | Knappen kör ett namngivet kortkommando i appen Genvägar, som i sin tur kör Dreamehome- eller Google Home-appens åtgärd. Ingen status i panelen. |
 | Bara i listan | Föremål, saker utan styrning | Anteckningar och påminnelser. |
 
@@ -51,8 +58,19 @@ Två sätt att logga in:
   kan man skapa ett API Access-projekt på developer.smartthings.com/workspace och klistra in
   klient-id och hemlighet. `ST_CLIENT_ID`/`ST_CLIENT_SECRET` hos Netlify fungerar också.
 
-Maskiner i listan som ska gå via SmartThings kopplas automatiskt när det bara finns en
-enhet av samma typ i SmartThings-kontot.
+Allt i SmartThings-kontot (utom mobiler och närvarogivare) läggs in i Hemmet automatiskt,
+t.ex. tv:n. Enheter som tas bort läggs inte in igen. Rumsnamn hämtas om inloggningen får
+läsa platser (permanent inloggning), annars gissas rummet från typen.
+
+**Tv:n (The Frame):** Samsung skickar inte till SmartThings vilken app eller låt som spelas.
+Panelen visar på/av, källa, kanal och volym och kan stänga av, slå på, ändra volym, stänga
+av ljudet och spela/pausa.
+
+**DEFA-laddaren** går via `netlify/edge-functions/defa.ts` och DEFA:s moln CloudCharge.
+Logga in under Kopplingar med mobilnumret från DEFA Power-appen och sms-koden. Inloggningen
+sparas i Netlify Blobs (store `defa`). Gränssnittet är inte officiellt dokumenterat; anropen
+följer det öppna Home Assistant-tillägget ha-defa-power och kan behöva uppdateras om DEFA
+ändrar något.
 
 Dreame och Google har inget öppet gränssnitt som en webbsida kan nå. När Home Assistant
 finns på plats tar dess Dreame- och Cast-integrationer över.
@@ -74,7 +92,7 @@ npm run build        # typkontroll + bygge till dist/
 
 Panelen är en installerbar webbapp (manifest, ikon, service worker för start utan nät, Screen Wake Lock så att skärmen hålls tänd). Den behöver serveras över **https** för att allt ska fungera (service worker, wake lock). Två vägar:
 
-1. **Statisk hosting (enklast):** lägg `dist/` på t.ex. Netlify, Cloudflare Pages eller GitHub Pages. Inget hemligt finns i filerna. Öppna adressen i Safari på iPaden → Dela → **Lägg till på hemskärmen**. Öppna appen från hemskärmen, gå till Enheter → Inställningar och lägg in API-nyckel och larmkod.
+1. **Statisk hosting (enklast):** lägg `dist/` på t.ex. Netlify, Cloudflare Pages eller GitHub Pages. Inget hemligt finns i filerna. Öppna adressen i Safari på iPaden → Dela → **Lägg till på hemskärmen**. Öppna appen från hemskärmen, gå till Kopplingar → Inställningar och lägg in API-nyckel och larmkod.
 2. **I hemnätet från en dator:** `npm run build && npx vite preview --host` och öppna `http://<datorns-ip>:4173` på iPaden. Fungerar, men utan service worker och wake lock (kräver https), och larmkoden hashas då med en enklare funktion.
 
 Kiosk på iPad: Inställningar → Hjälpmedel → Guidad åtkomst. Batteri: Optimerad laddning eller en smart kontakt som laddar till 80 %.
@@ -87,13 +105,13 @@ När HA Green är på plats: välj läget Home Assistant under Inställningar, e
 |---|---|---|
 | `#/vila` | 2 · Vila | Klocka, en rad från Claude. Går hit efter 3 minuter utan tryck. Dämpad färg 22–06. |
 | `#/hem` | 3 · Hem | Morgonbesked med Ja/Varför, hemlägen, värme, ljus, pågår nu, trygghet |
-| `#/rum` | 4 · Rum | Rum för rum: ljusnivå, temperatur, musik; Maskiner |
+| `#/hemmet` | 4 · Rum | Fristående: allt i huset per rum, med detaljer och knappar. Med HA: rum för rum med ljus, temperatur, musik |
 | `#/familjen` | 5 · Familjen | Kalender, köksklockor, inköpslista, snabbval |
 | `#/trygghet` | 6 · Trygghet | Larmläge (alltid kod), Claudes kontroll före larmning, dörrar/fönster/rök/vatten |
 | `#/larm` | 7 · När larmet går | Visas automatiskt när larmet går. Avstängning kräver kod. |
 | `#/samtal` | 8 · Samtal | Fråga Claude. Inget görs förrän du säger ja. |
 | `#/dagboken` | 9 · Dagboken | Allt som hänt i dag, med Ångra. Claudes behörigheter. |
-| `#/enheter` | 10 · Enheter | Husets hälsa (svarar inte, lågt batteri), kategorier, integritet |
+| `#/kopplingar` | 10 · Enheter | Husets hälsa, alla kopplingar (SmartThings, DEFA, kortkommandon, Claude), integritet |
 | `#/varme` | 11 · Värme och elpris | Dagens plan, elpris, lägen, rum och gränser, kostnad |
 | `#/installningar` | – | Läge, namn, elområde, nätavgift, Claude-nyckel och modell, larmkod, ljud, rensa data |
 

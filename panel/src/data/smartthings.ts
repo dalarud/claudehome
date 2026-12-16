@@ -84,6 +84,11 @@ export class SmartThingsClient {
     return (await this.call<{ items?: StDevice[] }>('/api/devices')).items ?? [];
   }
 
+  /** Rummen på en plats. Kräver r:locations (finns med permanent inloggning, inte alltid med personlig token). */
+  async rooms(locationId: string): Promise<{ roomId: string; name: string }[]> {
+    return (await this.call<{ items?: { roomId: string; name: string }[] }>(`/api/locations/${encodeURIComponent(locationId)}/rooms`)).items ?? [];
+  }
+
   deviceStatus(id: string): Promise<StStatus> {
     return this.call<StStatus>(`/api/devices/${encodeURIComponent(id)}/status`);
   }

@@ -1,4 +1,5 @@
 import { css, html } from 'lit';
+import type { DeviceView } from '../data/model';
 import { spark } from '../icons';
 import { shared, tokens } from '../styles';
 import { View } from './base';
@@ -25,14 +26,58 @@ export class ChHem extends View {
       .now { min-height: 58px; display: flex; flex-direction: column; justify-content: center; gap: 2px; border-top: 1px solid var(--divider); }
       .now .top { display: flex; justify-content: space-between; font-size: 17px; }
       .alarm { font-size: 28px; font-weight: 300; margin: 6px 0 4px; }
+      .dev { min-height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--divider); }
+      .dev .txt { display: flex; flex-direction: column; min-width: 0; }
+      .dev .nm { font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .dev .st { font-size: 15px; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .dev .st.on { color: var(--ok); }
+      .dev .btn2 { min-height: 48px; padding: 0 14px; font-size: 15px; flex-shrink: 0; }
     `,
   ];
+
+  private busy = '';
+
+  private async press(d: DeviceView, key: string) {
+    this.busy = d.id + key;
+    this.requestUpdate();
+    await this.actions.deviceControl?.(d.id, key);
+    this.busy = '';
+    this.requestUpdate();
+  }
+
+  /** Det viktigaste i huset just nu: det som är igång först, sedan laddaren, tv:n och tvätten. */
+  private homeTile(devices: DeviceView[]) {
+    const rank = (d: DeviceView) => (d.running ? 0 : d.active ? 1 : 2) * 10 + Math.max(0, ['laddare', 'tv', 'tvatt', 'tork', 'disk', 'dammsugare'].indexOf(d.kind) + 1 || 9);
+    const top = [...devices].filter((d) => d.kind !== 'foremal').sort((a, b) => rank(a) - rank(b)).slice(0, 5);
+    const on = devices.filter((d) => d.active).length;
+    return html`<div class="tile" style="gap:0">
+      <div style="display:flex;justify-content:space-between;margin-bottom:8px">
+        <a class="label" href="#/hemmet">Hemmet</a><span class="muted">${on ? `${on} igång` : 'Allt står still'}</span>
+      </div>
+      ${top.map((d) => {
+        const c = d.controls.find((x) => x.primary) ?? d.controls[0];
+        return html`<div class="dev">
+          <a class="txt" href="#/hemmet"><span class="nm">${d.name}</span><span class="st ${d.active ? 'on' : ''}">${d.state || d.note || d.kindLabel}</span></a>
+          ${c
+            ? c.href
+              ? html`<a class="btn2" href=${c.href} @click=${() => void this.actions.deviceControl?.(d.id, c.key)}>${c.label}</a>`
+              : html`<button class="btn2" ?disabled=${this.busy === d.id + c.key} @click=${() => this.press(d, c.key)}>${this.busy === d.id + c.key ? '…' : c.label}</button>`
+            : null}
+        </div>`;
+      })}
+      <div class="grow"></div>
+      <a class="btn2" href="#/hemmet" style="margin-top:8px">Allt i Hemmet</a>
+    </div>`;
+  }
 
   render() {
     const s = this.state;
     const a = this.actions;
     const lit = s.homeLights.filter((l) => l.on).length;
     const asking = !!s.brief.proposal && !s.brief.answered;
+    // Står enheterna redan i Hemmet-rutan visas de inte två gånger.
+    const shown = new Set(!s.homeLights.length && s.devices ? s.devices.map((d) => d.name) : []);
+    const now = s.nowItems.filter((n) => !shown.has(n.name));
     return html`<div class="screen">
       ${this.header('hem')}
       <section class="brief" aria-label="Claude">
@@ -46,12 +91,14 @@ export class ChHem extends View {
           : null}
       </section>
 
-      <div class="scenes" role="group" aria-label="Lägen för hela huset">
-        ${s.scenes.map(
-          (name) => html`<button class="choice" aria-pressed=${s.scene === name ? 'true' : 'false'}
-            @click=${() => a.pickScene(name)}>${name}</button>`,
-        )}
-      </div>
+      ${s.scenes.length
+        ? html`<div class="scenes" role="group" aria-label="Lägen för hela huset">
+            ${s.scenes.map(
+              (name) => html`<button class="choice" aria-pressed=${s.scene === name ? 'true' : 'false'}
+                @click=${() => a.pickScene(name)}>${name}</button>`,
+            )}
+          </div>`
+        : null}
 
       <div class="grid">
         <a href="#/varme" class="tile" style="gap:4px">
@@ -64,7 +111,7 @@ export class ChHem extends View {
           )}
         </a>
 
-        <div class="tile" style="gap:8px">
+        ${!s.homeLights.length && s.devices ? this.homeTile(s.devices) : html`<div class="tile" style="gap:8px">
           <div style="display:flex;justify-content:space-between">
             <span class="label">Ljus</span><span class="muted">${lit === 0 ? 'Allt släckt' : `${lit} tända`}</span>
           </div>
@@ -75,12 +122,12 @@ export class ChHem extends View {
           )}
           <div class="grow"></div>
           <button class="btn2" @click=${() => a.allLightsOff()}>Släck allt</button>
-        </div>
+        </div>`}
 
         <div class="tile" style="gap:2px">
           <span class="label" style="margin-bottom:8px">Pågår nu</span>
-          ${s.nowItems.length === 0 ? html`<span class="muted">Inget just nu</span>` : null}
-          ${s.nowItems.map(
+          ${now.length === 0 ? html`<span class="muted">Inget just nu</span>` : null}
+          ${now.map(
             (n) => html`<div class="now">
               <span class="top"><span>${n.name}</span><span class="tabnum">${n.value}</span></span>
               <span class="muted">${n.note}</span>

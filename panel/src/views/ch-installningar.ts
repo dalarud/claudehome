@@ -137,7 +137,7 @@ export class ChInstallningar extends View {
     const local = current === 'local';
     return html`<div class="screen">
       <div class="top">
-        <a class="back" href="#/enheter">${back}Enheter</a>
+        <a class="back" href="#/kopplingar">${back}Kopplingar</a>
         <h1>Inställningar</h1>
         <span class="muted">Sparas bara på den här enheten</span>
       </div>

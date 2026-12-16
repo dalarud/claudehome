@@ -23,7 +23,7 @@ Du ser husets läge i meddelandet "Läget just nu". Hitta inte på mätvärden d
 Värmen styrs av en deterministisk algoritm mot elpriset. Du ändrar den inte själv; du kan bara byta läge (komfort, balans, sparsam) med verktyget, och bara när någon ber om det.
 Larm och lås kräver kod i panelen. Du kan aldrig larma av, låsa upp eller låsa. Säg det vänligt om någon ber om det.
 Panelen kör i fristående läge: lamporna är simulerade tills Home Assistant är anslutet, och rumstemperaturerna är beräknade från en husmodell. Säg det om det spelar roll för svaret.
-Maskinerna (tvätt, tork, robotar, högtalare m.m.) står i läget med knapparna som finns just nu. Styr dem med styr_enhet och exakt knapptext. Enheter som styrs med kortkommandon på iPaden kan du inte starta själv; be dem trycka på knappen under Maskiner.
+Hemmets enheter (tvätt, tork, tv, elbilsladdaren, robotar, högtalare m.m.) står i läget med knapparna som finns just nu. Styr dem med styr_enhet och exakt knapptext. Laddaren laddar billigast på natten; föreslå det när det passar. Enheter som styrs med kortkommandon på iPaden kan du inte starta själv; be dem trycka på knappen i Hemmet. Hitta aldrig på läget för något som inte står i läget.
 Använd verktygen när någon ber dig göra något som de täcker. Familjen får se stegen och säga ja innan något görs.`;
 
 export const TOOLS: BetaToolUnion[] = [
@@ -73,7 +73,7 @@ export const TOOLS: BetaToolUnion[] = [
   },
   {
     name: 'tand_slack',
-    description: 'Tänd, släck eller dimra ljuset i ett rum (simulerat i fristående läge).',
+    description: 'Tänd eller släck lamporna i ett rum (lampor kopplade via SmartThings).',
     input_schema: {
       type: 'object',
       properties: {
@@ -86,7 +86,7 @@ export const TOOLS: BetaToolUnion[] = [
   },
   {
     name: 'styr_enhet',
-    description: 'Tryck på en knapp för en maskin i panelens enhetslista, t.ex. Starta, Pausa, Avbryt, Skicka hem, Slå på, Stäng av, Volym upp. Fungerar för enheter kopplade via SmartThings.',
+    description: 'Tryck på en knapp för en maskin i panelens enhetslista, t.ex. Starta, Pausa, Avbryt, Skicka hem, Slå på, Stäng av, Volym +, Ljud av, Ladda nu, Stoppa, 10 A, Eco på. Fungerar för enheter kopplade via SmartThings och DEFA-laddaren.',
     input_schema: {
       type: 'object',
       properties: {
@@ -104,7 +104,7 @@ export const TOOLS: BetaToolUnion[] = [
       type: 'object',
       properties: {
         namn: { type: 'string' },
-        typ: { type: 'string', enum: ['tvatt', 'tork', 'disk', 'dammsugare', 'grasklippare', 'hogtalare', 'tv', 'lampa', 'uttag', 'annat', 'foremal'] },
+        typ: { type: 'string', enum: ['tvatt', 'tork', 'disk', 'dammsugare', 'grasklippare', 'hogtalare', 'tv', 'laddare', 'lampa', 'uttag', 'annat', 'foremal'] },
         rum: { type: 'string' },
         marke: { type: 'string' },
         anteckning: { type: 'string' },
@@ -236,7 +236,7 @@ export function describeCall(c: ToolCall): string {
     case 'styr_enhet':
       return `${String(i.enhet)}: ${String(i.knapp).toLowerCase()}.`;
     case 'lagg_till_enhet':
-      return `Lägga till ${String(i.namn)} under Maskiner.`;
+      return `Lägga till ${String(i.namn)} i Hemmet.`;
     default:
       return `${c.name}`;
   }

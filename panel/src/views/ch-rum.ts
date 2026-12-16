@@ -43,9 +43,9 @@ export class ChRum extends View {
   render() {
     const s = this.state;
     const room = s.rooms.find((r) => r.key === this.selected) ?? s.rooms[0];
-    if (!room) return html`<div class="screen">${this.header('rum')}<p>Inga rum konfigurerade.</p></div>`;
+    if (!room) return html`<div class="screen">${this.header('hemmet')}<p>Inga rum konfigurerade.</p></div>`;
     return html`<div class="screen">
-      ${this.header('rum')}
+      ${this.header('hemmet')}
       <div class="wrap">
         <div class="list">
           ${s.rooms.map(
@@ -111,7 +111,7 @@ export class ChRum extends View {
           : html`<span class="muted" style="text-align:right;max-width:260px">${m.note}</span>`}
       </div>`,
     )}
-    ${this.state.devices ? html`<a class="btn2" href="#/maskiner" style="align-self:flex-start">Alla maskiner och föremål</a>` : null}`;
+    `;
   }
 }
 customElements.define('ch-rum', ChRum);

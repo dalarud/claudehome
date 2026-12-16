@@ -24,13 +24,15 @@ import {
 } from '../heat/heatplan';
 import { ClaudeClient, describeCall, friendlyError, type ToolCall } from './claude';
 import {
-  commandFromKey, findDevice, kindFromCapabilities, KINDS, readSmartThings, seedDevices, serviceLeft, serviceLine, shortcutUrl,
-  stCapabilities, VIA_LABEL, type Device, type DeviceReading, type StStatus,
+  brandOf, commandFromKey, DEFAULT_ROOM, defaCommand, findDevice, importable, kindFromCapabilities, KINDS, readDefa, readSmartThings,
+  seedDevices, serviceLeft, serviceLine, shortcutUrl, stCapabilities, VIA_LABEL, type DefaConnector, type Device, type DeviceReading,
+  type StStatus,
 } from './devices';
+import { DefaClient, DefaError } from './defa';
 import { deg } from './format';
 import type {
   Actions, AlarmMode, AlarmState, CalEvent, DeviceView, HeatPlan, HomeState, JournalEntry, Machine, Permission, Room, ShopItem,
-  SmartThingsInfo, SourceStatus,
+  DefaInfo, SmartThingsInfo, SourceStatus,
 } from './model';
 import { SmartThingsClient, SmartThingsError, stFriendly } from './smartthings';
 import { checkCode, hashCode, loadSettings, onSettings, saveSettings, type LocalSettings } from './settings';
@@ -100,6 +102,10 @@ interface Persisted {
   devices?: Device[];
   /** Senast kända "går"-läge per enhet, för att märka när tvätten blir klar. */
   running?: Record<string, boolean>;
+  /** SmartThings-enheter som tagits bort ur Hemmet och inte ska läggas in igen. */
+  stIgnored?: string[];
+  /** DEFA-uttag som tagits bort ur Hemmet. */
+  defaIgnored?: string[];
 }
 
 const ROOMS: { key: string; name: string; lamps: string; rule?: string }[] = [
@@ -192,10 +198,17 @@ export class LocalBackend extends Backend {
   private stCheckedAt = 0;
   private stPolledAt = 0;
   private stBusy = false;
+  private defa: DefaClient;
+  private defaInfo: DefaInfo = { configured: false, phone: null, pending: false, error: '', available: true, connectors: 0 };
+  private defaStatus: Record<string, DefaConnector> = {};
+  private defaCheckedAt = 0;
+  private defaPolledAt = 0;
+  private defaBusy = false;
 
   constructor(private fetcher: typeof fetch = (...a) => fetch(...a)) {
     super();
     this.st = new SmartThingsClient(fetcher);
+    this.defa = new DefaClient(fetcher);
     const now = new Date();
     this.p = this.load(now);
     this.state = this.compose(now);
@@ -209,7 +222,7 @@ export class LocalBackend extends Backend {
         const p = JSON.parse(raw) as Persisted;
         if (p.v === 1) {
           const merged = { ...fresh(now), ...p };
-          if (!p.devices) merged.journal.push({ id: id(), at: now.getTime(), text: 'Tvättmaskinen, torktumlaren, robotdammsugaren, robotgräsklipparen och Nest-högtalaren lades in under Maskiner.', who: 'Panelen' });
+          if (!p.devices) merged.journal.push({ id: id(), at: now.getTime(), text: 'Tvättmaskinen, torktumlaren, robotdammsugaren, robotgräsklipparen och Nest-högtalaren lades in i Hemmet.', who: 'Panelen' });
           return merged;
         }
       }
@@ -266,6 +279,7 @@ export class LocalBackend extends Backend {
     await this.fetchAll();
     void this.ensureBrief();
     void this.pollSmartThings(true);
+    void this.pollDefa(true);
   }
 
   stop(): void {
@@ -304,6 +318,9 @@ export class LocalBackend extends Backend {
     const anyRunning = Object.values(this.p.running ?? {}).some(Boolean);
     if (now.getTime() - this.stPolledAt > (anyRunning ? 30_000 : 60_000) && (typeof document === 'undefined' || document.visibilityState !== 'hidden'))
       void this.pollSmartThings();
+    const charging = Object.values(this.defaStatus).some((c) => c.chargingState === 'Charging');
+    if (now.getTime() - this.defaPolledAt > (charging ? 20_000 : 60_000) && (typeof document === 'undefined' || document.visibilityState !== 'hidden'))
+      void this.pollDefa();
 
     if (now.getMinutes() !== this.lastMinute) {
       this.lastMinute = now.getMinutes();
@@ -520,13 +537,10 @@ export class LocalBackend extends Backend {
       brief: this.p.brief.day === ymd(now) || this.p.brief.text
         ? { text: this.p.brief.text || this.fallbackBrief(now), proposal: this.p.brief.proposal, answered: this.p.brief.answered }
         : { text: this.fallbackBrief(now), proposal: '', answered: '' },
-      scenes: Object.keys(SCENES),
+      // Inga påhittade lampor eller hemlägen: de kommer när riktiga lampor kopplas.
+      scenes: [],
       scene: this.p.scene,
-      homeLights: [
-        { id: 'kok', name: 'Kök', on: (lights.kok ?? 0) > 0, level: lights.kok || 70 },
-        { id: 'hall', name: 'Hall', on: (lights.hall ?? 0) > 0, level: lights.hall || 30 },
-        { id: 'vardagsrum', name: 'Vardagsrum', on: (lights.vardagsrum ?? 0) > 0, level: lights.vardagsrum || 70 },
-      ],
+      homeLights: [],
       homeHeat: {
         main: deg(living),
         mainLabel: 'Kök och vardagsrum · beräknat',
@@ -540,6 +554,7 @@ export class LocalBackend extends Backend {
       machines: this.machines(now, devices, cheap),
       devices,
       smartthings: { ...this.stInfo },
+      defa: { ...this.defaInfo, connectors: Object.keys(this.defaStatus).length },
       security: {
         checks: codeSet
           ? [{ id: 'sens', text: 'Dörrar, fönster och rök ansluts via Home Assistant', ok: true }]
@@ -583,7 +598,8 @@ export class LocalBackend extends Backend {
       { name: 'Värmeplanen', ok: !!this.plan, state: this.plan ? `Skuggläge · ${getMode(this.p.heatMode).label}` : 'Väntar på priser' },
       { name: 'Värmepumpen', ok: false, state: 'Inte ansluten · egen kurva 37/22' },
       { name: 'SmartThings', ok: this.stInfo.configured && !this.stInfo.error, state: this.stState() },
-      { name: 'Lampor', ok: false, state: 'Simulerade' },
+      { name: 'DEFA-laddaren', ok: this.defaInfo.configured && !this.defaInfo.error, state: this.defaState() },
+      { name: 'Dreame och Nest', ok: (this.p.devices ?? []).some((d) => d.via === 'genvag'), state: 'Kortkommandon på iPaden' },
       { name: 'Larm', ok: !!this.cfg.alarmCodeHash, state: this.cfg.alarmCodeHash ? 'Kod vald · ingen siren' : 'Ingen kod vald' },
       { name: 'Lagring', ok: true, state: 'Bara på den här enheten' },
     ];
@@ -592,17 +608,24 @@ export class LocalBackend extends Backend {
   // ---- maskiner och föremål ---------------------------------------------------
   private reading(d: Device, now: Date): DeviceReading {
     if (d.via === 'smartthings') {
-      if (!d.stId) return { state: 'Inte kopplad', note: this.stInfo.configured ? 'Välj enheten i SmartThings under Ändra' : 'Logga in på SmartThings här under Maskiner', warn: false, running: false, doneAt: null, controls: [] };
-      if (!this.stInfo.configured) return { state: 'SmartThings ej inloggat', note: 'Logga in till höger', warn: false, running: false, doneAt: null, controls: [] };
+      if (!d.stId) return { state: 'Inte kopplad', note: this.stInfo.configured ? 'Välj enheten i SmartThings under Ändra' : 'Logga in på SmartThings under Kopplingar', warn: false, running: false, doneAt: null, controls: [] };
+      if (!this.stInfo.configured) return { state: 'SmartThings ej inloggat', note: 'Logga in under Kopplingar', warn: false, running: false, doneAt: null, controls: [] };
       const st = this.stStatus[d.stId];
       if (!st) return { state: this.stInfo.error ? 'Ingen kontakt' : 'Hämtar …', note: this.stInfo.error, warn: !!this.stInfo.error, running: false, doneAt: null, controls: [] };
       return readSmartThings(d.kind, st, now);
     }
+    if (d.via === 'defa') {
+      if (!this.defaInfo.configured) return { state: 'DEFA ej inloggat', note: 'Logga in under Kopplingar', warn: false, running: false, doneAt: null, controls: [] };
+      const c = d.defaId ? this.defaStatus[d.defaId] : undefined;
+      if (!c) return { state: this.defaInfo.error ? 'Ingen kontakt' : 'Hämtar …', note: this.defaInfo.error, warn: !!this.defaInfo.error, running: false, doneAt: null, controls: [] };
+      return readDefa(c);
+    }
     if (d.via === 'genvag') {
       return {
-        state: 'Styrs med kortkommandon',
-        note: d.brand ? `${d.brand} · status syns i ${d.brand === 'Google' ? 'Google Home' : d.brand === 'Dreame' ? 'Dreamehome' : 'tillverkarens app'}` : '',
+        state: '',
+        note: `Läget syns i ${d.brand === 'Google' ? 'Google Home' : d.brand === 'Dreame' ? 'Dreamehome' : 'tillverkarens app'}`,
         warn: false, running: false, doneAt: null,
+        limits: `${d.brand || 'Tillverkaren'} har inget öppet gränssnitt som panelen kan läsa, så läget syns inte här. Knapparna kör kortkommandon i appen Genvägar på iPaden – de måste finnas där med exakt samma namn (Ändra visar namnen).`,
         controls: d.shortcuts.filter((x) => x.name.trim()).map((x, i) => ({ key: `sc:${i}`, label: x.label || x.name, href: shortcutUrl(x.name), primary: i === 0 })),
       };
     }
@@ -622,18 +645,21 @@ export class LocalBackend extends Backend {
         note: r.note,
         warn: r.warn,
         running: r.running,
+        active: !!(r.active ?? r.running),
         controls: r.controls,
         service: serviceLine(d, today),
         serviceDue: left !== null && left <= 0,
+        limits: r.limits ?? '',
       };
     });
   }
 
   private deviceIssues(devices: DeviceView[]) {
     const out: { id: string; text: string; action: string }[] = [];
-    if (this.stInfo.error && devices.some((d) => d.via === 'smartthings' && d.stId)) out.push({ id: 'st', text: `SmartThings: ${this.stInfo.error}`, action: 'Maskiner' });
-    for (const d of devices.filter((x) => x.serviceDue && x.lastService)) out.push({ id: 'svc-' + d.id, text: `${d.name}: ${d.service}`, action: 'Maskiner' });
-    for (const d of devices.filter((x) => x.warn && x.via === 'smartthings' && x.stId)) out.push({ id: 'dev-' + d.id, text: `${d.name}: ${d.state.toLowerCase()}`, action: 'Maskiner' });
+    if (this.stInfo.error && devices.some((d) => d.via === 'smartthings' && d.stId)) out.push({ id: 'st', text: `SmartThings: ${this.stInfo.error}`, action: 'Kopplingar' });
+    if (this.defaInfo.error && this.defaInfo.configured) out.push({ id: 'defa', text: `DEFA: ${this.defaInfo.error}`, action: 'Kopplingar' });
+    for (const d of devices.filter((x) => x.serviceDue && x.lastService)) out.push({ id: 'svc-' + d.id, text: `${d.name}: ${d.service}`, action: 'Hemmet' });
+    for (const d of devices.filter((x) => x.warn && x.via === 'smartthings' && x.stId)) out.push({ id: 'dev-' + d.id, text: `${d.name}: ${d.state.toLowerCase()}`, action: 'Hemmet' });
     return out;
   }
 
@@ -681,7 +707,7 @@ export class LocalBackend extends Backend {
           this.stInfo = { configured: false, kind: null, oauth: false, expires: null, available: !missing, error: missing ? '' : stFriendly(err) };
         }
       }
-      if (this.stInfo.configured) await this.autoLink();
+      if (this.stInfo.configured) await this.autoLink(checkServer);
       const linked = (this.p.devices ?? []).filter((d) => d.via === 'smartthings' && d.stId);
       if (this.stInfo.configured && linked.length) {
         const res = await Promise.allSettled(linked.map((d) => this.st.deviceStatus(d.stId!)));
@@ -691,7 +717,7 @@ export class LocalBackend extends Backend {
           else err = stFriendly(r.reason);
         });
         this.stInfo.error = err;
-        this.noticeFinished(linked);
+        this.noticeFinished(linked.filter((d) => ['tvatt', 'tork', 'disk', 'dammsugare', 'grasklippare'].includes(d.kind)));
       }
     } finally {
       this.stBusy = false;
@@ -700,15 +726,16 @@ export class LocalBackend extends Backend {
   }
 
   private autoLinkedAt = 0;
+  private stRooms: Record<string, string> = {};
 
   /**
-   * Koppla SmartThings-enheter i listan som inte är kopplade än, när det bara finns
-   * en enhet av samma typ i SmartThings (en tvättmaskin → Tvättmaskinen).
+   * Håll Hemmet i takt med SmartThings: koppla enheter i listan som inte är kopplade
+   * (när det bara finns en av samma typ), och lägg in alla andra enheter som finns
+   * i SmartThings – tv:n, lampor, uttag – så att inget behöver läggas till för hand.
+   * Enheter som familjen tagit bort läggs inte in igen.
    */
-  private async autoLink(): Promise<void> {
-    const mine = this.p.devices ?? [];
-    const open = mine.filter((d) => d.via === 'smartthings' && !d.stId);
-    if (!open.length || Date.now() - this.autoLinkedAt < 10 * 60_000) return;
+  private async autoLink(force = false): Promise<void> {
+    if (!force && Date.now() - this.autoLinkedAt < 10 * 60_000) return;
     this.autoLinkedAt = Date.now();
     let list;
     try {
@@ -716,9 +743,11 @@ export class LocalBackend extends Backend {
     } catch {
       return;
     }
+    const mine = (this.p.devices ??= []);
+    const ignored = new Set(this.p.stIgnored ?? []);
     const taken = new Set(mine.map((d) => d.stId).filter(Boolean));
     let changed = false;
-    for (const d of open) {
+    for (const d of mine.filter((x) => x.via === 'smartthings' && !x.stId)) {
       const same = list.filter((x) => !taken.has(x.deviceId) && kindFromCapabilities(stCapabilities(x), x.label || x.name || '') === d.kind);
       if (same.length !== 1) continue;
       d.stId = same[0].deviceId;
@@ -726,21 +755,107 @@ export class LocalBackend extends Backend {
       this.log(`${d.name} kopplades till SmartThings (”${same[0].label || same[0].name}”).`, 'SmartThings');
       changed = true;
     }
+    const fresh = list.filter((x) => !taken.has(x.deviceId) && !ignored.has(x.deviceId) && importable(x));
+    if (fresh.length) {
+      await this.loadRooms(list.map((x) => x.locationId).filter((x): x is string => !!x));
+      const names: string[] = [];
+      for (const x of fresh) {
+        const label = (x.label || x.name || 'Enhet').trim();
+        const kind = kindFromCapabilities(stCapabilities(x), label);
+        mine.push({
+          id: id(), name: label[0].toUpperCase() + label.slice(1), kind, brand: brandOf(x),
+          room: (x.roomId && this.stRooms[x.roomId]) || DEFAULT_ROOM[kind] || '', via: 'smartthings', stId: x.deviceId,
+          shortcuts: [], notes: '', serviceDays: KINDS[kind].service?.[0] ?? 0, serviceText: KINDS[kind].service?.[1] ?? '', lastService: '',
+        });
+        names.push(label);
+      }
+      this.log(`${names.join(', ')} hämtades från SmartThings till Hemmet.`, 'SmartThings');
+      changed = true;
+    }
     if (changed) this.save();
   }
 
-  /** Säg till när en maskin som gick har stannat (tvätten är klar). */
+  /** Rumsnamn från SmartThings, om inloggningen får läsa dem. */
+  private async loadRooms(locations: string[]): Promise<void> {
+    for (const loc of new Set(locations)) {
+      try {
+        for (const r of await this.st.rooms(loc)) this.stRooms[r.roomId] = r.name;
+      } catch {
+        /* personlig token utan r:locations: rummen gissas från typen */
+      }
+    }
+  }
+
+  // ---- DEFA-laddaren ---------------------------------------------------------
+  private defaState(): string {
+    const i = this.defaInfo;
+    if (!i.available) return 'Bara på den publicerade panelen';
+    if (!i.configured) return i.pending ? 'Väntar på sms-koden' : 'Inte inloggat';
+    if (i.error) return i.error;
+    const n = Object.keys(this.defaStatus).length;
+    return n ? `${n === 1 ? 'En laddare' : n + ' laddare'} · ${i.phone ?? ''}` : 'Inloggat · inga laddare hittade';
+  }
+
+  private async pollDefa(checkServer = false): Promise<void> {
+    if (this.defaBusy) return;
+    this.defaBusy = true;
+    this.defaPolledAt = Date.now();
+    try {
+      if (checkServer || !this.defaInfo.configured || Date.now() - this.defaCheckedAt > 10 * 60_000) {
+        this.defaCheckedAt = Date.now();
+        try {
+          const s = await this.defa.status();
+          this.defaInfo = { ...this.defaInfo, ...s, available: true, error: '' };
+        } catch (err) {
+          const missing = err instanceof DefaError && err.status === 404;
+          this.defaInfo = { ...this.defaInfo, configured: false, available: !missing, error: missing ? '' : (err as Error).message };
+        }
+      }
+      if (!this.defaInfo.configured) return;
+      let list: DefaConnector[];
+      try {
+        list = await this.defa.connectors();
+        this.defaInfo.error = '';
+      } catch (err) {
+        this.defaInfo.error = (err as Error).message;
+        if (err instanceof DefaError && err.status === 401) this.defaInfo.configured = false;
+        return;
+      }
+      this.defaStatus = Object.fromEntries(list.map((c) => [c.id, c]));
+      const mine = (this.p.devices ??= []);
+      const ignored = new Set(this.p.defaIgnored ?? []);
+      let changed = false;
+      for (const c of list) {
+        if (mine.some((d) => d.defaId === c.id) || ignored.has(c.id)) continue;
+        const name = list.length === 1 ? 'Elbilsladdaren' : c.name;
+        mine.push({
+          id: id(), name, kind: 'laddare', brand: 'DEFA', room: DEFAULT_ROOM.laddare ?? '', via: 'defa', defaId: c.id,
+          shortcuts: [], notes: '', serviceDays: 0, serviceText: '', lastService: '',
+        });
+        this.log(`${name} hämtades från DEFA till Hemmet.`, 'DEFA');
+        changed = true;
+      }
+      if (changed) this.save();
+      this.noticeFinished(mine.filter((d) => d.via === 'defa' && d.defaId && this.defaStatus[d.defaId]));
+    } finally {
+      this.defaBusy = false;
+      this.refreshState();
+    }
+  }
+
+  /** Säg till när en maskin som gick har stannat (tvätten är klar, bilen är laddad). */
   private noticeFinished(linked: Device[]): void {
     const now = new Date();
     const running = (this.p.running ??= {});
     let changed = false;
     for (const d of linked) {
-      const r = readSmartThings(d.kind, this.stStatus[d.stId!] ?? null, now);
+      const r = d.via === 'defa' ? readDefa(this.defaStatus[d.defaId!] ?? null) : readSmartThings(d.kind, this.stStatus[d.stId!] ?? null, now);
       const was = running[d.id];
       if (was && !r.running && r.state !== 'Pausad') {
-        this.log(`${d.name} är klar.`, 'SmartThings');
+        const text = d.kind === 'laddare' ? `${d.name}: laddningen är klar.` : `${d.name} är klar.`;
+        this.log(text, d.via === 'defa' ? 'DEFA' : 'SmartThings');
         if (this.cfg.sound) chime();
-        notify(`${d.name} är klar`, d.kind === 'tvatt' ? 'Dags att hänga eller tumla tvätten.' : '');
+        notify(text.replace(/\.$/, ''), d.kind === 'tvatt' ? 'Dags att hänga eller tumla tvätten.' : '');
         changed = true;
       }
       if (was !== r.running) changed = true;
@@ -759,6 +874,20 @@ export class LocalBackend extends Backend {
       // Själva kortkommandot öppnas av panelen (länken); här loggas det bara.
       this.mut(() => this.log(`Kortkommandot ”${d.shortcuts[Number(key.slice(3))]?.name ?? ctl.label}” kördes för ${d.name}.`, who));
       return null;
+    }
+    if (d.via === 'defa') {
+      const dc = defaCommand(key);
+      if (!dc || !d.defaId) return 'Knappen fungerar inte.';
+      try {
+        await this.defa.command(d.defaId, dc.action, dc.value);
+        this.mut(() => this.log(`${d.name}: ${dc.action === 'current' ? `laddströmmen sattes till ${dc.value} A` : ctl.label.toLowerCase()}.`, who));
+        window.setTimeout(() => void this.pollDefa(), 3000);
+        return null;
+      } catch (err) {
+        const msg = (err as Error).message;
+        this.mut(() => this.log(`${d.name}: ${ctl.label.toLowerCase()} gick inte – ${msg}`, who));
+        return msg;
+      }
     }
     const cmd = commandFromKey(key);
     if (!cmd || !d.stId) return 'Knappen fungerar inte.';
@@ -798,8 +927,10 @@ export class LocalBackend extends Backend {
     const items = this.timers(now)
       .slice(0, 2)
       .map((t) => ({ name: t.name, value: t.remaining <= 0 ? 'Klar' : `${pad(Math.floor(t.remaining / 60))}:${pad(t.remaining % 60)}`, note: t.paused ? 'Pausad' : 'Timer i köket' }));
-    for (const d of this.deviceViews(now).filter((x) => x.running && x.via === 'smartthings').slice(0, 2))
-      items.push({ name: d.name, value: d.note.match(/Klar (\d\d:\d\d)/)?.[1] ?? d.state, note: d.note.startsWith('Klar') ? d.state : d.note || d.state });
+    for (const d of this.deviceViews(now).filter((x) => x.running || x.active).sort((a, b) => Number(b.running) - Number(a.running)).slice(0, 3)) {
+      const done = d.note.match(/Klar (\d\d:\d\d)/)?.[1];
+      items.push(done ? { name: d.name, value: done, note: d.state } : { name: d.name, value: d.state.split(' · ')[0], note: [d.state.split(' · ').slice(1).join(' · '), d.note].filter(Boolean).join(' · ') });
+    }
     const p = this.today?.[now.getHours()];
     const cls = this.plan?.hours[0]?.priceClass;
     if (p !== undefined) items.push({ name: 'Elpriset', value: krStr(p), note: `Spot exkl. moms · ${cls ?? ''}` });
@@ -867,9 +998,9 @@ export class LocalBackend extends Backend {
       `Kalender i dag: ${s.calendar.today.map((e) => `${e.time} ${e.title}`).join('; ') || 'inget'}. I morgon: ${s.calendar.tomorrow.map((e) => `${e.time} ${e.title}`).join('; ') || 'inget'}.`,
       `Inköpslistan: ${this.p.shopping.filter((x) => !x.done).map((x) => x.name).join(', ') || 'tom'}.`,
       `Timers: ${s.timers.map((t) => `${t.name} ${Math.ceil(t.remaining / 60)} min`).join(', ') || 'inga'}.`,
-      `Lampor (simulerade): ${Object.entries(this.p.lights).map(([k, v]) => `${k} ${v}%`).join(', ')}. Hemläge: ${this.p.scene ?? 'inget'}.`,
+      `Lampor: ${this.lamps().map((d) => `${d.name} (${d.room}) ${d.state}`).join(', ') || 'inga anslutna (hemlägen finns inte än)'}.`,
       `Larm: ${this.p.alarm}.`,
-      `Maskiner och föremål (styr med styr_enhet; knapparna som finns står inom hakparentes): ${this.deviceViews(now).map((d) => `${d.name} (${d.kindLabel}, ${d.room || 'okänt rum'}, ${d.viaLabel}): ${d.state}${d.note ? ', ' + d.note : ''}${d.service ? ', underhåll: ' + d.service : ''} [${d.controls.map((c) => c.label).join(', ')}]`).join('; ') || 'inga'}.`,
+      `Hemmets enheter (styr med styr_enhet; knapparna som finns står inom hakparentes): ${this.deviceViews(now).map((d) => `${d.name} (${d.kindLabel}, ${d.room || 'okänt rum'}, ${d.viaLabel}): ${d.state}${d.note ? ', ' + d.note : ''}${d.service ? ', underhåll: ' + d.service : ''} [${d.controls.map((c) => c.label).join(', ')}]`).join('; ') || 'inga'}.`,
     ].join('\n');
   }
 
@@ -931,20 +1062,21 @@ export class LocalBackend extends Backend {
         const entry = this.log(`Värmeläget ändrades till ${m.label}.`, who, { kind: 'heatMode', prev });
         return { ok: true, result: `Läget är ${m.label}.`, entry };
       }
-      case 'valj_hemlage': {
-        const name = String(i.lage);
-        if (!SCENES[name]) return { ok: false, result: 'Okänt hemläge.' };
-        const entry = this.applyScene(name, who);
-        return { ok: true, result: 'Klart.', entry };
-      }
+      case 'valj_hemlage':
+        return { ok: false, result: 'Hemlägen finns inte i panelen än – de kommer när lamporna är kopplade. Säg det rakt ut.' };
       case 'tand_slack': {
-        const prev = { ...this.p.lights };
         const lvl = Math.max(0, Math.min(100, Number(i.niva) || 0));
         const rum = String(i.rum);
-        if (rum === 'alla') for (const k of Object.keys(this.p.lights)) this.p.lights[k] = lvl;
-        else this.p.lights[rum] = lvl;
-        const entry = this.log(lvl ? `Ljuset i ${rum === 'alla' ? 'hela huset' : rum} tändes på ${lvl} % (simulerat).` : `Ljuset ${rum === 'alla' ? 'i hela huset' : 'i ' + rum} släcktes (simulerat).`, who, { kind: 'lights', prev });
-        return { ok: true, result: 'Klart (simulerat).', entry };
+        const match: Record<string, RegExp> = { kok: /kök/i, vardagsrum: /vardagsrum/i, sovrum: /sovrum/i, barnens_rum: /barn/i, kallare: /källar/i, ute: /ute|uppfart|trädgård|entré|altan/i };
+        const lamps = this.lamps().filter((d) => rum === 'alla' || match[rum]?.test(d.room) || match[rum]?.test(d.name));
+        if (!lamps.length) return { ok: false, result: this.lamps().length ? `Ingen lampa i SmartThings ligger i ${rum}. Lampor: ${this.lamps().map((d) => `${d.name} (${d.room})`).join(', ')}.` : 'Inga lampor är kopplade till panelen än. Säg det rakt ut.' };
+        const errs: string[] = [];
+        for (const d of lamps) {
+          const err = await this.control(d.id, lvl ? 'switch.on' : 'switch.off', who);
+          if (err) errs.push(`${d.name}: ${err}`);
+        }
+        if (errs.length) return { ok: false, result: errs.join(' ') };
+        return { ok: true, result: `${lamps.map((d) => d.name).join(', ')}: ${lvl ? 'tänt' : 'släckt'}.`, entry: this.p.journal[this.p.journal.length - 1]?.id };
       }
       case 'styr_enhet': {
         const views = this.deviceViews(new Date());
@@ -953,7 +1085,7 @@ export class LocalBackend extends Backend {
         const want = String(i.knapp ?? '').toLowerCase();
         const ctl = d.controls.find((c) => c.label.toLowerCase() === want) ?? d.controls.find((c) => c.label.toLowerCase().includes(want) || want.includes(c.label.toLowerCase()));
         if (!ctl) return { ok: false, result: `${d.name} har inte knappen ”${String(i.knapp)}” just nu. Knappar: ${d.controls.map((c) => c.label).join(', ') || 'inga'}.` };
-        if (ctl.href) return { ok: false, result: `${d.name} styrs med kortkommando på iPaden. Be dem trycka på ”${ctl.label}” under Maskiner; det kan inte startas härifrån.` };
+        if (ctl.href) return { ok: false, result: `${d.name} styrs med kortkommando på iPaden. Be dem trycka på ”${ctl.label}” i Hemmet; det kan inte startas härifrån.` };
         const err = await this.control(d.id, ctl.key, who);
         if (err) return { ok: false, result: err };
         return { ok: true, result: `${d.name}: ${ctl.label} skickat.`, entry: this.p.journal[this.p.journal.length - 1]?.id };
@@ -968,12 +1100,17 @@ export class LocalBackend extends Backend {
           serviceText: KINDS[kind].service?.[1] ?? '', lastService: '',
         };
         (this.p.devices ??= []).push(dev);
-        const entry = this.log(`${dev.name} lades till under Maskiner.`, who, { kind: 'device', id: dev.id });
-        return { ok: true, result: `Tillagd. Koppla den till SmartThings eller kortkommandon under Maskiner → Ändra.`, entry };
+        const entry = this.log(`${dev.name} lades till i Hemmet.`, who, { kind: 'device', id: dev.id });
+        return { ok: true, result: `Tillagd. Koppla den till SmartThings eller kortkommandon i Hemmet → Ändra.`, entry };
       }
       default:
         return { ok: false, result: 'Okänt verktyg.' };
     }
+  }
+
+  /** Riktiga lampor (SmartThings) i Hemmet. */
+  private lamps(): DeviceView[] {
+    return this.deviceViews(new Date()).filter((d) => d.kind === 'lampa' && d.via === 'smartthings' && d.stId);
   }
 
   private newTimer(name: string, seconds: number): StoredTimer {
@@ -1322,6 +1459,7 @@ export class LocalBackend extends Backend {
         ...rest,
         name: name[0].toUpperCase() + name.slice(1),
         stId: rest.via === 'smartthings' ? rest.stId || undefined : undefined,
+        defaId: rest.via === 'defa' ? rest.defaId || undefined : undefined,
         shortcuts: rest.via === 'genvag' ? rest.shortcuts.filter((x) => x.label.trim() || x.name.trim()) : rest.shortcuts,
         serviceDays: Math.max(0, Math.round(Number(rest.serviceDays) || 0)),
       };
@@ -1331,11 +1469,11 @@ export class LocalBackend extends Backend {
         const cur = existing ? list.find((d) => d.id === existing) : undefined;
         if (cur) {
           Object.assign(cur, clean);
-          this.log(`${cur.name} ändrades under Maskiner.`, 'I panelen');
+          this.log(`${cur.name} ändrades i Hemmet.`, 'I panelen');
         } else {
           did = id();
           list.push({ id: did, ...clean });
-          this.log(`${clean.name} lades till under Maskiner.`, 'I panelen', { kind: 'device', id: did });
+          this.log(`${clean.name} lades till i Hemmet.`, 'I panelen', { kind: 'device', id: did });
         }
       });
       if (clean.via === 'smartthings' && clean.stId) void this.pollSmartThings();
@@ -1346,8 +1484,10 @@ export class LocalBackend extends Backend {
         const d = (p.devices ?? []).find((x) => x.id === did);
         if (!d) return;
         p.devices = (p.devices ?? []).filter((x) => x.id !== did);
+        if (d.stId) p.stIgnored = [...new Set([...(p.stIgnored ?? []), d.stId])];
+        if (d.defaId) p.defaIgnored = [...new Set([...(p.defaIgnored ?? []), d.defaId])];
         if (p.running) delete p.running[did];
-        this.log(`${d.name} togs bort från Maskiner.`, 'I panelen');
+        this.log(`${d.name} togs bort från Hemmet.`, 'I panelen');
       }),
     deviceControl: (did, key) => this.control(did, key, 'I panelen'),
     markServiced: (did) =>
@@ -1389,6 +1529,37 @@ export class LocalBackend extends Backend {
       await this.pollSmartThings(true);
     },
     refreshSmartThings: () => void this.pollSmartThings(true),
+    defaSendCode: async (phone) => {
+      try {
+        await this.defa.sendCode(phone);
+        this.defaInfo.pending = true;
+        this.refreshState();
+        return 'DEFA skickar en sms-kod till numret.';
+      } catch (err) {
+        return '!' + (err as Error).message;
+      }
+    },
+    defaLogin: async (code) => {
+      try {
+        const r = await this.defa.login(code);
+        this.log('DEFA-laddaren kopplades till panelen.', 'I panelen');
+        this.save();
+        await this.pollDefa(true);
+        return r.connectors ? `Klart. ${r.connectors === 1 ? 'Laddaren' : r.connectors + ' laddare'} finns nu i Hemmet.` : 'Inloggat, men DEFA visar ingen laddare på kontot.';
+      } catch (err) {
+        return '!' + (err as Error).message;
+      }
+    },
+    defaLogout: async () => {
+      try {
+        await this.defa.logout();
+      } catch {
+        /* redan utloggat */
+      }
+      this.defaStatus = {};
+      this.log('DEFA kopplades från.', 'I panelen');
+      await this.pollDefa(true);
+    },
     setupSmartThingsOAuth: async (manual) => {
       try {
         if (manual) await this.st.saveClient(manual.id, manual.secret);

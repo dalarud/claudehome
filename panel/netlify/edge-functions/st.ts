@@ -211,7 +211,7 @@ export default async (request: Request, _context: Ctx) => {
   }
 
   if (path === '/st/oauth/callback') {
-    const back = (msg: string) => Response.redirect(`${url.origin}/#/maskiner?st=${encodeURIComponent(msg)}`, 302);
+    const back = (msg: string) => Response.redirect(`${url.origin}/#/kopplingar?st=${encodeURIComponent(msg)}`, 302);
     if (!c) return back('ingen-app');
     const code = url.searchParams.get('code');
     const state = url.searchParams.get('state');

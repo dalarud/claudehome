@@ -36,14 +36,50 @@ const washerStatus = () => ({
   },
 });
 
+const tvStatus = () => ({
+  components: {
+    main: {
+      switch: { switch: { value: 'on' } },
+      audioVolume: { volume: { value: 8 } },
+      audioMute: { mute: { value: 'unmuted' } },
+      tvChannel: { tvChannelName: { value: 'Real Madrid TV' } },
+      'samsungvd.mediaInputSource': { inputSource: { value: 'dtv' } },
+      mediaPlayback: { playbackStatus: { value: null } },
+    },
+  },
+});
+
+// DEFA bakom panelens server (/defa).
+const defa = { configured: true, state: 'Charging', commands: [] as unknown[] };
+const connector = () => ({
+  id: 'c1', alias: 'ABC123', name: 'Laddbox', chargingState: defa.state, status: defa.state === 'Charging' ? 'Charging' : 'Preparing',
+  power: defa.state === 'Charging' ? 7.2 : 0, session: 12.4, maxCurrent: 16, currents: [6, 10, 16, 20], eco: false, error: 'NoError',
+});
+
 function fakeFetch(calls: string[]): typeof fetch {
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     calls.push(url);
     if (url === '/st/status') return new Response(JSON.stringify({ configured: true, kind: 'pat', oauth: false, expires: null }), { status: 200 });
     if (url === '/st/api/devices')
-      return new Response(JSON.stringify({ items: [{ deviceId: 'w1', label: 'Tvätt', components: [{ id: 'main', capabilities: [{ id: 'washerOperatingState' }, { id: 'switch' }] }] }] }), { status: 200 });
+      return new Response(JSON.stringify({ items: [
+        { deviceId: 'w1', label: 'Tvätt', components: [{ id: 'main', capabilities: [{ id: 'washerOperatingState' }, { id: 'switch' }] }] },
+        { deviceId: 'tv1', label: 'Samsung The Frame 50', manufacturerName: 'Samsung Electronics', locationId: 'L', roomId: 'R1', components: [{ id: 'main', capabilities: [{ id: 'switch' }, { id: 'audioVolume' }, { id: 'audioMute' }, { id: 'tvChannel' }, { id: 'mediaPlayback' }] }] },
+        { deviceId: 'p1', label: 'iPhone', components: [{ id: 'main', capabilities: [{ id: 'presenceSensor' }] }] },
+      ] }), { status: 200 });
+    if (url === '/st/api/locations/L/rooms') return new Response(JSON.stringify({ error: 'forbidden' }), { status: 403 });
     if (url === '/st/api/devices/w1/status') return new Response(JSON.stringify(washerStatus()), { status: 200 });
+    if (url === '/st/api/devices/tv1/status') return new Response(JSON.stringify(tvStatus()), { status: 200 });
+    if (url === '/st/api/devices/tv1/commands') {
+      st.commands.push(JSON.parse(String(init?.body)));
+      return new Response('{}', { status: 200 });
+    }
+    if (url === '/defa/status') return new Response(JSON.stringify({ configured: defa.configured, phone: '+46 … 67', pending: false }), { status: 200 });
+    if (url === '/defa/chargers') return new Response(JSON.stringify({ connectors: [connector()] }), { status: 200 });
+    if (url === '/defa/command') {
+      defa.commands.push(JSON.parse(String(init?.body)));
+      return new Response('{"ok":true}', { status: 200 });
+    }
     if (url === '/st/api/devices/w1/commands') {
       st.commands.push(JSON.parse(String(init?.body)));
       return new Response('{}', { status: 200 });
@@ -199,7 +235,7 @@ describe('fristående läge', () => {
     st.commands = [];
     const { b } = await boot();
     const choices = await b.actions.smartThingsDevices!();
-    expect(choices[0]).toMatchObject({ id: 'w1', kind: 'tvatt', kindLabel: 'Tvättmaskin' });
+    expect(choices.find((c) => c.id === 'w1')).toMatchObject({ id: 'w1', kind: 'tvatt', kindLabel: 'Tvättmaskin' });
     const washer = b.state.devices![0];
     b.actions.saveDevice!({ ...washer, stId: 'w1' });
     await flush();
@@ -263,6 +299,49 @@ describe('fristående läge', () => {
     expect(washer.state).toBe('Sköljer');
     expect(dryer.stId).toBeUndefined(); // ingen torktumlare i SmartThings här
     expect(b.state.journal.some((e) => e.text === 'Tvättmaskinen kopplades till SmartThings (”Tvätt”).')).toBe(true);
+    b.stop();
+  });
+
+  it('hämtar tv:n från SmartThings och visar ärligt vad som går att se', async () => {
+    st.commands = [];
+    const { b } = await boot();
+    await vi.advanceTimersByTimeAsync(10);
+    const tv = b.state.devices!.find((x) => x.stId === 'tv1')!;
+    expect(tv).toMatchObject({ name: 'Samsung The Frame 50', kind: 'tv', room: 'Vardagsrummet', brand: 'Samsung', state: 'På · Real Madrid TV', note: 'Volym 8', active: true, running: false });
+    expect(tv.controls.map((c) => c.label)).toEqual(['Stäng av', 'Volym −', 'Volym +', 'Ljud av', 'Spela']);
+    expect(tv.limits).toMatch(/vilken app eller låt/);
+    expect(b.state.devices!.some((x) => x.stId === 'p1')).toBe(false); // mobilen hoppas över
+    expect(await b.actions.deviceControl!(tv.id, 'audioMute.mute')).toBeNull();
+    expect(st.commands.at(-1)).toEqual({ commands: [{ component: 'main', capability: 'audioMute', command: 'mute' }] });
+    // Borttagen kommer inte tillbaka.
+    b.actions.removeDevice!(tv.id);
+    b.actions.refreshSmartThings!();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(b.state.devices!.some((x) => x.stId === 'tv1')).toBe(false);
+    expect(b.state.homeLights).toEqual([]);
+    expect(b.state.scenes).toEqual([]);
+    b.stop();
+  });
+
+  it('DEFA-laddaren: läge, styrning och klar-signal', async () => {
+    defa.state = 'Charging';
+    defa.commands = [];
+    const { b } = await boot();
+    await vi.advanceTimersByTimeAsync(10);
+    const ch = b.state.devices!.find((x) => x.kind === 'laddare')!;
+    expect(ch).toMatchObject({ name: 'Elbilsladdaren', via: 'defa', state: 'Laddar 7,2 kW', running: true, active: true });
+    expect(ch.note).toBe('12,4 kWh den här laddningen · max 16 A');
+    expect(ch.controls.map((c) => c.label)).toEqual(['Stoppa', '10 A', '20 A', 'Eco på']);
+    expect(b.state.defa).toMatchObject({ configured: true, connectors: 1 });
+    expect(await b.actions.deviceControl!(ch.id, 'defa:current:10')).toBeNull();
+    expect(defa.commands.at(-1)).toEqual({ id: 'c1', action: 'current', value: 10 });
+    expect(b.state.journal.at(-1)!.text).toBe('Elbilsladdaren: laddströmmen sattes till 10 A.');
+    const run = (b as unknown as { run(c: unknown): Promise<{ ok: boolean }> }).run.bind(b);
+    expect((await run({ id: '1', name: 'styr_enhet', input: { enhet: 'laddaren', knapp: 'Stoppa' } })).ok).toBe(true);
+    expect(defa.commands.at(-1)).toEqual({ id: 'c1', action: 'stop' });
+    defa.state = 'SuspendedEV';
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(b.state.journal.some((e) => e.text === 'Elbilsladdaren: laddningen är klar.')).toBe(true);
     b.stop();
   });
 });

@@ -6,7 +6,7 @@ import { shared, tokens } from '../styles';
 
 export const TABS: [string, string][] = [
   ['hem', 'Hem'],
-  ['rum', 'Rum'],
+  ['hemmet', 'Hemmet'],
   ['varme', 'Värme'],
   ['familjen', 'Familjen'],
   ['trygghet', 'Trygghet'],
@@ -76,7 +76,7 @@ export class ChHeader extends LitElement {
         <span class="time">${clock(this.now)}</span>
         <span class="date">${shortDate(this.now)} · ${deg(this.outdoor)} ute</span>
         <a class="chip ${alarmClass}" href="#/trygghet">${ALARM_LABEL[this.alarm]}</a>
-        ${this.demo || this.badge ? html`<a class="chip demo" href="#/enheter">${this.badge || 'Demo'}</a>` : null}
+        ${this.demo || this.badge ? html`<a class="chip demo" href="#/kopplingar">${this.badge || 'Demo'}</a>` : null}
         ${!this.connected ? html`<span class="chip alert">Ingen kontakt med huset</span>` : null}
       </div>
       <div class="right">
@@ -85,8 +85,7 @@ export class ChHeader extends LitElement {
             ([k, l]) => html`<a href="#/${k}" aria-current=${this.active === k ? 'page' : 'false'}>${l}</a>`,
           )}
         </nav>
-        <a class="icon" href="#/enheter" aria-label="Enheter och inställningar"
-          aria-current=${this.active === 'enheter' ? 'page' : 'false'}>${sliders}</a>
+        <a class="icon" href="#/kopplingar" aria-label="Kopplingar och inställningar" aria-current=${this.active === 'kopplingar' ? 'page' : 'false'}>${sliders}</a>
         <a class="claude" href="#/samtal" aria-label="Prata med Claude">${spark(20, '#1C1B19')}</a>
       </div>
     </header>`;
