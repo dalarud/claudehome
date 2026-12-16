@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<title>Claude Home – Vila</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400&family=Inter:wght@200;300;400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0;font-family:Inter,system-ui,sans-serif;background:#141312;color:#F3EFE6}
+a{color:#F3EFE6;text-decoration:none}
+</style>
+</helmet>
+<a href="Main.dc.html" aria-label="Väck skärmen" style="width: 1280px; height: 800px; box-sizing: border-box; position: relative; overflow: hidden; background: #141312; color: #F3EFE6; padding: 64px 96px; display: flex; flex-direction: column; justify-content: flex-end; gap: 28px; font-family: Inter, system-ui, sans-serif">
+  <sc-if value="{{photo}}" hint-placeholder-val="{{ false }}">
+    <div data-picture-slot style="position: absolute; inset: 0; background: #2A2926; display: flex; align-items: center; justify-content: center; font-size: 14px; color: #8E897F">Familjens foton</div>
+    <div style="position: absolute; left: 0; right: 0; bottom: 0; height: 460px; background: #141312; opacity: 0.7"></div>
+  </sc-if>
+  <div style="position: relative; font-size: 18px; color: {{dim}}">Lördag 12 december · −2° ute</div>
+  <div style="position: relative; font-family: Inter, system-ui, sans-serif; font-weight: 200; font-size: 180px; line-height: 0.9; letter-spacing: -0.02em; color: {{clock}}">06:45</div>
+  <div style="position: relative; display: flex; align-items: flex-start; gap: 16px; max-width: 760px">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#D97757" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" style="flex-shrink: 0; margin-top: 8px"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg>
+    <span style="font-family: 'Source Serif 4', Georgia, serif; font-size: 28px; line-height: 1.4; color: {{dim}}">Det har blivit kallt i källaren. Jag berättar mer när ni vaknat.</span>
+  </div>
+  <div style="position: absolute; top: 40px; right: 96px; display: flex; align-items: center; gap: 8px; font-size: 16px; color: #A39E93">
+    <span style="width: 8px; height: 8px; border-radius: 4px; background: #8E897F"></span>Mikrofonen lyssnar bara efter ”Hej Claude”
+  </div>
+</a>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"photo":{"editor":"boolean","default":false},"night":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const night = this.props.night ?? false;
+    return {
+      photo: this.props.photo ?? false,
+      clock: night ? '#B5745C' : '#F3EFE6',
+      dim: night ? '#8E6A5C' : '#B7B2A6'
+    };
+  }
+}
+</script>
+</body>
+</html>

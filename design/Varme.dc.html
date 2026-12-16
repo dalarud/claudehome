@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<title>Claude Home – Värme och elpris</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0;font-family:Inter,system-ui,sans-serif;background:#1C1B19;color:#F3EFE6}
+a{color:#F3EFE6;text-decoration:none}a:hover{color:#FFFFFF}
+button{font-family:inherit}
+</style>
+</helmet>
+<div style="width: 1280px; height: 800px; box-sizing: border-box; background: #1C1B19; color: #F3EFE6; padding: 28px 48px 32px 56px; display: flex; flex-direction: column; gap: 24px; font-family: Inter, system-ui, sans-serif">
+  <header style="display: flex; justify-content: space-between; align-items: center">
+    <div style="display: flex; align-items: center; gap: 16px">
+      <span style="font-size: 24px; font-weight: 500; font-variant-numeric: tabular-nums">07:20</span>
+      <span style="font-size: 16px; color: #C9C4B8">Lör 12 dec · −2° ute</span>
+      <span style="padding: 5px 12px; border-radius: 10px; background: #252422; font-size: 15px; color: #C9C4B8">Larm av</span>
+    </div>
+    <div style="display: flex; align-items: center; gap: 6px">
+      <nav aria-label="Huvudmeny" style="display: flex"><a href="Main.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #C9C4B8">Hem</a><a href="Hemmet.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #C9C4B8">Rum</a><a href="Varme.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #F3EFE6; border-bottom: 2px solid #D97757">Värme</a><a href="Familj.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #C9C4B8">Familjen</a><a href="Trygghet.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #C9C4B8">Trygghet</a><a href="Dagbok.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #C9C4B8">Dagboken</a></nav>
+      <a href="Enheter.dc.html" aria-label="Enheter och inställningar" style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; color: #C9C4B8"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h10M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></a>
+      <a href="Samtal.dc.html" aria-label="Prata med Claude" style="width: 48px; height: 48px; margin-left: 6px; border-radius: 24px; background: #D97757; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1C1B19" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" style="flex-shrink: 0"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg></a>
+    </div>
+  </header>
+  <div style="flex-grow: 1; display: flex; gap: 28px; min-height: 0">
+    <main style="flex-grow: 1; display: flex; flex-direction: column; gap: 14px; min-width: 0">
+      <section aria-label="Claudes plan för i dag" style="background: #252422; border-radius: 22px; padding: 20px 22px; display: flex; flex-direction: column; gap: 14px">
+        <div style="display: flex; gap: 14px; align-items: flex-start">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#D97757" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" style="flex-shrink: 0"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg>
+          <p style="margin: 0; font-family: 'Source Serif 4', Georgia, serif; font-size: 22px; line-height: 1.42">{{plan.text}}</p>
+        </div>
+        <div style="display: flex; gap: 10px; padding-left: 38px">
+          <button onClick="{{approve}}" style="min-height: 52px; padding: 0 22px; border-radius: 14px; border: none; background: #F3EFE6; color: #1C1B19; font-size: 16px; font-weight: 500; cursor: pointer">{{approveLabel}}</button>
+          <a href="Dagbok.dc.html" style="min-height: 52px; padding: 0 20px; border-radius: 14px; border: 1px solid #3D3B37; background: transparent; color: #F3EFE6; font-size: 16px; cursor: pointer; display: flex; align-items: center">Hur räknar du?</a>
+        </div>
+      </section>
+
+      <section aria-label="Elpris och värmeplan i dag" style="background: #252422; border-radius: 22px; padding: 20px 22px; display: flex; flex-direction: column; gap: 8px">
+        <div style="display: flex; justify-content: space-between; align-items: baseline">
+          <span style="font-size: 15px; font-weight: 500; color: #A39E93">Elpris i dag, öre/kWh</span>
+          <span style="font-size: 15px; color: #C9C4B8">Nu {{nowPrice}} öre · dyrast 18–19</span>
+        </div>
+        <div style="height: 130px; display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); gap: 4px; align-items: end; margin-top: 6px">
+          <sc-for list="{{bars}}" as="b" hint-placeholder-count="24">
+            <div style="height: {{b.h}}px; border-radius: 4px 4px 0 0; background: {{b.color}}; outline: {{b.ring}}; outline-offset: 2px"></div>
+          </sc-for>
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); font-size: 14px; color: #A39E93"><span>00</span><span>06</span><span>12</span><span>18</span></div>
+        <div role="img" aria-label="{{planAria}}" style="display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); gap: 4px; margin-top: 4px">
+          <sc-for list="{{cells}}" as="c" hint-placeholder-count="24">
+            <div style="height: 22px; border-radius: 4px; background: {{c.color}}"></div>
+          </sc-for>
+        </div>
+        <div style="display: flex; gap: 20px; flex-wrap: wrap; font-size: 15px; color: #C9C4B8; margin-top: 4px">
+          <span style="display: flex; align-items: center; gap: 8px"><span style="width: 14px; height: 14px; border-radius: 3px; background: #D97757"></span>Förvärmer</span>
+          <span style="display: flex; align-items: center; gap: 8px"><span style="width: 14px; height: 14px; border-radius: 3px; background: #7E9CC4"></span>Sparar</span>
+          <span style="display: flex; align-items: center; gap: 8px"><span style="width: 14px; height: 14px; border-radius: 3px; background: #E8D9B0"></span>Varmvatten</span>
+          <span style="display: flex; align-items: center; gap: 8px"><span style="width: 14px; height: 14px; border-radius: 3px; background: #4A4743"></span>Vanlig drift</span>
+          <span style="margin-left: auto">Vardagsrum lägst {{plan.low}}</span>
+        </div>
+      </section>
+
+      <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px">
+        <div style="background: #252422; border-radius: 22px; padding: 20px 22px; display: flex; flex-direction: column; padding: 16px 20px; gap: 2px"><span style="font-size: 15px; font-weight: 500; color: #A39E93">Kostnad i dag</span><span style="font-size: 28px; font-weight: 300">{{plan.cost}} kr</span></div>
+        <div style="background: #252422; border-radius: 22px; padding: 20px 22px; display: flex; flex-direction: column; padding: 16px 20px; gap: 2px"><span style="font-size: 15px; font-weight: 500; color: #A39E93">Utan smart styrning</span><span style="font-size: 28px; font-weight: 300; color: #C9C4B8">64 kr</span></div>
+        <div style="background: #252422; border-radius: 22px; padding: 20px 22px; display: flex; flex-direction: column; padding: 16px 20px; gap: 2px"><span style="font-size: 15px; font-weight: 500; color: #A39E93">Sparat i december</span><span style="font-size: 28px; font-weight: 300; color: #8FD1A8">186 kr</span></div>
+      </div>
+    </main>
+
+    <aside style="width: 380px; flex-shrink: 0; display: flex; flex-direction: column; gap: 18px">
+      <section style="display: flex; flex-direction: column; gap: 8px">
+        <span style="font-size: 15px; font-weight: 500; color: #A39E93; margin-bottom: 2px">Hur mycket får det svalna?</span>
+        <sc-for list="{{modes}}" as="m" hint-placeholder-count="3">
+          <button onClick="{{m.pick}}" style="min-height: 64px; padding: 0 18px; border-radius: 16px; border: 1px solid {{m.border}}; background: {{m.bg}}; color: {{m.ink}}; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 2px; text-align: left; cursor: pointer">
+            <span style="font-size: 18px; font-weight: 500">{{m.label}}</span>
+            <span style="font-size: 15px; color: {{m.sub}}">{{m.hint}}</span>
+          </button>
+        </sc-for>
+      </section>
+
+      <section style="display: flex; flex-direction: column">
+        <span style="font-size: 15px; font-weight: 500; color: #A39E93; margin-bottom: 8px">Rum och gränser</span>
+        <sc-for list="{{rooms}}" as="r" hint-placeholder-count="4">
+          <div style="min-height: 60px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid #34322F">
+            <span style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 17px">{{r.name}}</span><span style="font-size: 15px; color: #A39E93">{{r.rule}}</span></span>
+            <span style="font-size: 22px; font-weight: 300; color: {{r.tone}}">{{r.now}}</span>
+          </div>
+        </sc-for>
+      </section>
+
+      <div style="flex-grow: 1"></div>
+      <div style="display: flex; gap: 12px; align-items: flex-start; border-top: 1px solid #34322F; padding-top: 14px">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#D97757" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" style="flex-shrink: 0"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg>
+        <span style="font-family: 'Source Serif 4', Georgia, serif; font-size: 18px; line-height: 1.45">I morgon 08–12 är hantverkaren här. Då håller jag vardagsrummet på 21° oavsett pris.</span>
+      </div>
+    </aside>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { mode: 1, ok: false }; }
+  renderVals() {
+    const prices = [42, 38, 35, 34, 36, 52, 118, 186, 174, 132, 108, 96, 90, 88, 94, 120, 210, 318, 342, 296, 184, 122, 86, 64];
+    const now = 11, max = 342;
+    const plans = [
+      { label: 'Komfort', hint: 'Aldrig svalare än inställt', code: 'nnvvvnnnnnnnnnnpppnnnnnnn'.slice(0, 24), low: '21,0°', cost: 58,
+        text: 'Jag håller 21° hela dagen och flyttar bara varmvattnet till natten, då elen är billigast. Det sparar ungefär 6 kr i dag.' },
+      { label: 'Balans', hint: 'Högst 1° svalare, högst 3 timmar', code: 'nnvvvpnssnnnnppppsssnnnn', low: '20,0° kl 19', cost: 49,
+        text: 'Elen kostar över 3 kr/kWh i kväll 17–20. Jag värmer upp huset i eftermiddag och låter det svalna till 20° under toppen. Barnens rum hålls på 20° hela tiden.' },
+      { label: 'Sparsam', hint: 'Högst 2° svalare, högst 4 timmar', code: 'nnvvvpsssnnnnppppssssnnn', low: '19,0° kl 20', cost: 44,
+        text: 'Elen är dyr i kväll. Jag värmer upp i eftermiddag och låter vardagsrummet gå ner till 19° mellan 17 och 21. Barnens rum och sovrummen påverkas inte.' }
+    ];
+    const col = { n: '#4A4743', p: '#D97757', s: '#7E9CC4', v: '#E8D9B0' };
+    const name = { n: 'vanlig drift', p: 'förvärmer', s: 'sparar', v: 'varmvatten' };
+    const mi = this.state.mode, pl = plans[mi], ok = this.state.ok;
+    const code = pl.code.padEnd(24, 'n');
+    const segs = [];
+    for (let h = 0; h < 24; h++) { const c = code[h]; if (!segs.length || segs[segs.length - 1].c !== c) segs.push({ c, from: h, to: h + 1 }); else segs[segs.length - 1].to = h + 1; }
+    return {
+      nowPrice: prices[now],
+      bars: prices.map((p, h) => ({ h: Math.max(4, Math.round(p / max * 130)),
+        color: p >= 200 ? '#E8946A' : (p < 80 ? '#7FA08A' : '#6E6A62'),
+        ring: h === now ? '2px solid #F3EFE6' : 'none' })),
+      cells: code.split('').map((c) => ({ color: col[c] })),
+      planAria: 'Värmeplan: ' + segs.map((s) => s.from + '–' + s.to + ' ' + name[s.c]).join(', '),
+      plan: { text: pl.text, low: pl.low, cost: pl.cost },
+      approveLabel: ok ? 'Planen gäller i dag' : 'Kör den här planen',
+      approve: () => this.setState({ ok: true }),
+      modes: plans.map((m, i) => ({ label: m.label, hint: m.hint,
+        bg: i === mi ? '#F3EFE6' : 'transparent', ink: i === mi ? '#1C1B19' : '#F3EFE6',
+        sub: i === mi ? '#4A4743' : '#A39E93', border: i === mi ? '#F3EFE6' : '#3D3B37',
+        pick: () => this.setState({ mode: i, ok: false }) })),
+      rooms: [
+        { name: 'Kök och vardagsrum', rule: mi === 0 ? 'Mål 21°' : (mi === 1 ? 'Mål 21°, lägst 20°' : 'Mål 21°, lägst 19°'), now: '21°', tone: '#F3EFE6' },
+        { name: 'Sovrum', rule: 'Mål 19° på natten', now: '18°', tone: '#E8946A' },
+        { name: 'Barnens rum', rule: 'Aldrig under 20°', now: '20°', tone: '#F3EFE6' },
+        { name: 'Källare', rule: 'Elelement bara billiga timmar', now: '17°', tone: '#E8946A' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

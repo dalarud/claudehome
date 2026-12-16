@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<title>Claude Home – Dagboken</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0;font-family:Inter,system-ui,sans-serif;background:#1C1B19;color:#F3EFE6}
+a{color:#F3EFE6;text-decoration:none}a:hover{color:#FFFFFF}
+button{font-family:inherit}
+</style>
+</helmet>
+<div style="width: 1280px; height: 800px; box-sizing: border-box; background: #1C1B19; color: #F3EFE6; padding: 28px 48px 32px 56px; display: flex; flex-direction: column; gap: 24px; font-family: Inter, system-ui, sans-serif">
+  <header style="display: flex; justify-content: space-between; align-items: center">
+    <div style="display: flex; align-items: center; gap: 16px">
+      <span style="font-size: 24px; font-weight: 500; font-variant-numeric: tabular-nums">07:20</span>
+      <span style="font-size: 16px; color: #C9C4B8">Lör 12 dec · −2° ute</span>
+      <span style="padding: 5px 12px; border-radius: 10px; background: #252422; font-size: 15px; color: #C9C4B8">Larm av</span>
+    </div>
+    <div style="display: flex; align-items: center; gap: 6px">
+      <nav aria-label="Huvudmeny" style="display: flex"><a href="Main.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #C9C4B8">Hem</a><a href="Hemmet.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #C9C4B8">Rum</a><a href="Varme.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #C9C4B8">Värme</a><a href="Familj.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #C9C4B8">Familjen</a><a href="Trygghet.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #C9C4B8">Trygghet</a><a href="Dagbok.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #F3EFE6; border-bottom: 2px solid #D97757">Dagboken</a></nav>
+      <a href="Enheter.dc.html" aria-label="Enheter och inställningar" style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; color: #C9C4B8"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h10M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></a>
+      <a href="Samtal.dc.html" aria-label="Prata med Claude" style="width: 48px; height: 48px; margin-left: 6px; border-radius: 24px; background: #D97757; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1C1B19" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" style="flex-shrink: 0"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg></a>
+    </div>
+  </header>
+  <div style="flex-grow: 1; display: flex; gap: 48px; min-height: 0">
+    <main style="flex-grow: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0">
+      <h1 style="margin: 0 0 12px; font-size: 32px; font-weight: 500">I dag</h1>
+      <sc-for list="{{entries}}" as="e" hint-placeholder-count="5">
+        <div style="min-height: 64px; display: flex; gap: 22px; align-items: center; border-top: 1px solid #34322F; padding: 8px 0">
+          <span style="width: 56px; flex-shrink: 0; font-size: 16px; color: #A39E93; font-variant-numeric: tabular-nums">{{e.t}}</span>
+          <span style="flex-grow: 1; display: flex; flex-direction: column; gap: 3px"><span style="font-size: 18px; line-height: 1.4">{{e.text}}</span><span style="font-size: 15px; color: #A39E93">{{e.who}}</span></span>
+          <sc-if value="{{e.canUndo}}" hint-placeholder-val="{{ false }}"><button style="min-height: 52px; padding: 0 20px; border-radius: 14px; border: 1px solid #3D3B37; background: transparent; color: #F3EFE6; font-size: 16px; cursor: pointer">Ångra</button></sc-if>
+        </div>
+      </sc-for>
+    </main>
+
+    <aside style="width: 380px; flex-shrink: 0; display: flex; flex-direction: column; gap: 24px">
+      <section style="background: #252422; border-radius: 22px; padding: 20px 22px; display: flex; flex-direction: column; gap: 14px">
+        <div style="display: flex; align-items: center; gap: 10px"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#D97757" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" style="flex-shrink: 0"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg><span style="font-size: 15px; font-weight: 500; color: #A39E93">Claude har märkt</span></div>
+        <p style="margin: 0; font-family: 'Source Serif 4', Georgia, serif; font-size: 21px; line-height: 1.45">{{lesson.text}}</p>
+        <div style="display: flex; gap: 10px">
+          <button onClick="{{next}}" style="min-height: 52px; padding: 0 22px; border-radius: 14px; border: none; background: #F3EFE6; color: #1C1B19; font-size: 16px; font-weight: 500; cursor: pointer">{{lesson.yes}}</button>
+          <button onClick="{{next}}" style="min-height: 52px; padding: 0 20px; border-radius: 14px; border: 1px solid #3D3B37; background: transparent; color: #F3EFE6; font-size: 16px; cursor: pointer">Nej tack</button>
+        </div>
+      </section>
+      <section style="display: flex; flex-direction: column">
+        <span style="font-size: 15px; font-weight: 500; color: #A39E93; margin-bottom: 8px">Claude gör själv</span>
+        <sc-for list="{{perms}}" as="p" hint-placeholder-count="4">
+          <button onClick="{{p.toggle}}" style="min-height: 58px; padding: 0; border: none; border-top: 1px solid #34322F; background: transparent; display: flex; justify-content: space-between; align-items: center; gap: 12px; text-align: left; font-size: 17px; color: #F3EFE6; cursor: pointer">
+            <span>{{p.name}}</span>
+            <span style="width: 50px; height: 30px; flex-shrink: 0; border-radius: 15px; background: {{p.track}}; display: flex; align-items: center; padding: 3px; box-sizing: border-box; justify-content: {{p.align}}"><span style="width: 24px; height: 24px; border-radius: 12px; background: #F3EFE6"></span></span>
+          </button>
+        </sc-for>
+        <span style="font-size: 15px; color: #A39E93; margin-top: 10px">Allt annat frågar Claude om först.</span>
+      </section>
+    </aside>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { lesson: 0, on: { 0: true, 1: true } }; }
+  renderVals() {
+    const lessons = [
+      { text: 'Tvätten blir ofta liggande i maskinen. Ska jag säga till i rummet där ni är när den är klar?', yes: 'Ja, säg till' },
+      { text: 'Ni släcker i vardagsrummet runt 23 nästan varje kväll. Ska jag göra det om ingen är kvar där?', yes: 'Ja, gör det' },
+      { text: 'Inget nytt just nu. Jag säger till när jag ser ett mönster.', yes: 'Okej' }
+    ];
+    const li = Math.min(this.state.lesson, lessons.length - 1);
+    const perms = ['Köra maskiner när elen är billig', 'Ladda varmvatten nattetid', 'Ändra värmekurvan', 'Slå på elelementet'];
+    return {
+      entries: [
+        { t: '02:00', text: 'Diskmaskinen startade.', who: 'Claude · billigaste timmen', canUndo: false },
+        { t: '06:15', text: 'Gryningsljuset tändes i sovrummet.', who: 'Väckningen', canUndo: false },
+        { t: '06:50', text: 'Värmekurvan sänktes från 39 till 37.', who: 'Erik, på värmepumpen', canUndo: true },
+        { t: '07:02', text: 'Ytterdörren låstes upp och låstes igen.', who: 'Erik, med telefonen', canUndo: false },
+        { t: '07:16', text: 'Sovrummet och källaren mätte 16°. Förslag: kurva 39 i tre dygn.', who: 'Claude · väntar på svar', canUndo: false }
+      ],
+      lesson: lessons[li], next: () => this.setState({ lesson: li + 1 }),
+      perms: perms.map((name, i) => { const on = !!this.state.on[i];
+        return { name, track: on ? '#C6613F' : '#3D3B37', align: on ? 'flex-end' : 'flex-start',
+          toggle: () => this.setState({ on: { ...this.state.on, [i]: !on } }) }; })
+    };
+  }
+}
+</script>
+</body>
+</html>

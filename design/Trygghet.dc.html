@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<title>Claude Home – Trygghet</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0;font-family:Inter,system-ui,sans-serif;background:#1C1B19;color:#F3EFE6}
+a{color:#F3EFE6;text-decoration:none}a:hover{color:#FFFFFF}
+button{font-family:inherit}
+</style>
+</helmet>
+<div style="width: 1280px; height: 800px; box-sizing: border-box; background: #1C1B19; color: #F3EFE6; padding: 28px 48px 32px 56px; display: flex; flex-direction: column; gap: 24px; font-family: Inter, system-ui, sans-serif">
+  <header style="display: flex; justify-content: space-between; align-items: center">
+    <div style="display: flex; align-items: center; gap: 16px">
+      <span style="font-size: 24px; font-weight: 500; font-variant-numeric: tabular-nums">07:20</span>
+      <span style="font-size: 16px; color: #C9C4B8">Lör 12 dec · −2° ute</span>
+      <span style="padding: 5px 12px; border-radius: 10px; background: #252422; font-size: 15px; color: #C9C4B8">Larm av</span>
+    </div>
+    <div style="display: flex; align-items: center; gap: 6px">
+      <nav aria-label="Huvudmeny" style="display: flex"><a href="Main.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #C9C4B8">Hem</a><a href="Hemmet.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #C9C4B8">Rum</a><a href="Varme.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #C9C4B8">Värme</a><a href="Familj.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #C9C4B8">Familjen</a><a href="Trygghet.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #F3EFE6; border-bottom: 2px solid #D97757">Trygghet</a><a href="Dagbok.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #C9C4B8">Dagboken</a></nav>
+      <a href="Enheter.dc.html" aria-label="Enheter och inställningar" style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; color: #C9C4B8"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h10M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></a>
+      <a href="Samtal.dc.html" aria-label="Prata med Claude" style="width: 48px; height: 48px; margin-left: 6px; border-radius: 24px; background: #D97757; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1C1B19" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" style="flex-shrink: 0"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg></a>
+    </div>
+  </header>
+  <div style="flex-grow: 1; display: flex; gap: 28px; min-height: 0">
+    <div style="flex-grow: 1; display: flex; flex-direction: column; gap: 16px; min-width: 0">
+      <div role="group" aria-label="Larmläge" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px">
+        <sc-for list="{{modes}}" as="m" hint-placeholder-count="3">
+          <button onClick="{{m.pick}}" style="min-height: 80px; border-radius: 18px; border: 1px solid {{m.border}}; background: {{m.bg}}; color: {{m.ink}}; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; cursor: pointer">
+            <span style="font-size: 20px; font-weight: 500">{{m.label}}</span>
+            <span style="font-size: 15px; color: {{m.sub}}">{{m.hint}}</span>
+          </button>
+        </sc-for>
+      </div>
+      <span style="font-size: 15px; color: #A39E93">Avlarmning och upplåsning kräver kod eller telefon, aldrig bara rösten.</span>
+
+      <section aria-label="Claude kontrollerar huset" style="background: #252422; border-radius: 22px; padding: 20px 22px; display: flex; flex-direction: column; gap: 4px">
+        <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 8px"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#D97757" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" style="flex-shrink: 0"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg><span style="font-family: 'Source Serif 4', Georgia, serif; font-size: 22px">{{checkTitle}}</span></div>
+        <sc-for list="{{checks}}" as="c" hint-placeholder-count="3">
+          <div style="min-height: 60px; display: flex; align-items: center; gap: 14px; border-top: 1px solid #34322F">
+            <span style="width: 12px; height: 12px; border-radius: 6px; background: {{c.dot}}; flex-shrink: 0"></span>
+            <span style="flex-grow: 1; font-size: 18px">{{c.text}}</span>
+            <sc-if value="{{c.hasFix}}" hint-placeholder-val="{{ true }}"><button onClick="{{c.fix}}" style="min-height: 52px; padding: 0 20px; border-radius: 14px; border: 1px solid #3D3B37; background: transparent; color: #F3EFE6; font-size: 16px; cursor: pointer">{{c.action}}</button></sc-if>
+          </div>
+        </sc-for>
+      </section>
+
+      <section style="background: #252422; border-radius: 22px; padding: 20px 22px; display: flex; flex-direction: column; flex-direction: row; align-items: center; gap: 16px">
+        <span style="flex-grow: 1; display: flex; flex-direction: column; gap: 4px">
+          <span style="font-size: 15px; font-weight: 500; color: #A39E93">Gästkod</span>
+          <span style="font-size: 18px">Hantverkaren · i morgon 08–12</span>
+          <span style="font-size: 15px; color: #A39E93">Skapad med rösten från kalenderhändelsen</span>
+        </span>
+        <button style="min-height: 52px; padding: 0 20px; border-radius: 14px; border: 1px solid #3D3B37; background: transparent; color: #F3EFE6; font-size: 16px; cursor: pointer">Ändra</button>
+      </section>
+    </div>
+
+    <aside style="width: 380px; flex-shrink: 0; display: flex; flex-direction: column; gap: 6px">
+      <sc-for list="{{groups}}" as="g" hint-placeholder-count="7">
+        <div style="min-height: 66px; padding: 0 18px; border-radius: 16px; background: #252422; display: flex; flex-direction: column; justify-content: center; gap: 3px">
+          <span style="font-size: 15px; font-weight: 500; color: #A39E93">{{g.label}}</span>
+          <span style="font-size: 17px; color: {{g.tone}}">{{g.value}}</span>
+        </div>
+      </sc-for>
+      <div style="flex-grow: 1"></div>
+      <a href="Larm.dc.html" style="min-height: 48px; padding: 0 8px; display: flex; align-items: center; justify-content: space-between; font-size: 16px; color: #C9C4B8">Så hanterar Claude ett larm <span style="color: #D97757">→</span></a>
+    </aside>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { mode: 0, fixed: {} }; }
+  renderVals() {
+    const mi = this.state.mode, f = this.state.fixed;
+    const modes = [['Av', 'Vi är hemma'], ['Natt', 'Dörrar och fönster'], ['Borta', 'Hela huset']];
+    const items = [
+      { id: 'w', text: f.w ? 'Sovrumsfönstret är stängt' : 'Sovrumsfönstret står på glänt', action: 'Påminn mig', ok: !!f.w },
+      { id: 'd', text: f.d ? 'Altandörren är låst' : 'Altandörren är olåst', action: 'Lås', ok: !!f.d },
+      { id: 'o', text: 'Spisen och ugnen är av', ok: true }
+    ];
+    const open = items.filter((x) => !x.ok).length;
+    return {
+      modes: modes.map((m, i) => ({ label: m[0], hint: m[1],
+        bg: i === mi ? '#F3EFE6' : 'transparent', ink: i === mi ? '#1C1B19' : '#F3EFE6',
+        sub: i === mi ? '#4A4743' : '#A39E93', border: i === mi ? '#F3EFE6' : '#3D3B37',
+        pick: () => this.setState({ mode: i }) })),
+      checkTitle: open === 0 ? 'Allt är stängt och låst. Ni kan larma.' : (open === 1 ? 'En sak att se över innan ni larmar.' : 'Två saker att se över innan ni larmar.'),
+      checks: items.map((x) => ({ text: x.text, action: x.action || '', hasFix: !x.ok, dot: x.ok ? '#8FD1A8' : '#E8946A',
+        fix: () => this.setState({ fixed: { ...f, [x.id]: true } }) })),
+      groups: [
+        { label: 'Ytterdörr', value: 'Låst · av Erik 07:02', tone: '#F3EFE6' },
+        { label: 'Altandörr', value: f.d ? 'Låst' : 'Stängd, olåst', tone: f.d ? '#F3EFE6' : '#E8946A' },
+        { label: 'Fönster', value: f.w ? 'Alla 11 stängda' : '10 stängda · sovrum på glänt', tone: f.w ? '#F3EFE6' : '#E8946A' },
+        { label: 'Rörelse', value: 'Köket just nu', tone: '#F3EFE6' },
+        { label: 'Rök och kolmonoxid', value: 'Alla fungerar · ett batteri lågt', tone: '#F3EFE6' },
+        { label: 'Vattenläckage', value: 'Torrt', tone: '#F3EFE6' },
+        { label: 'Dörrklocka', value: 'Ingen vid dörren', tone: '#F3EFE6' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

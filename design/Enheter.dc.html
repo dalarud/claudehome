@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<title>Claude Home – Enheter och husets hälsa</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0;font-family:Inter,system-ui,sans-serif;background:#1C1B19;color:#F3EFE6}
+a{color:#F3EFE6;text-decoration:none}a:hover{color:#FFFFFF}
+button{font-family:inherit}
+</style>
+</helmet>
+<div style="width: 1280px; height: 800px; box-sizing: border-box; background: #1C1B19; color: #F3EFE6; padding: 28px 48px 32px 56px; display: flex; flex-direction: column; gap: 24px; font-family: Inter, system-ui, sans-serif">
+  <header style="display: flex; justify-content: space-between; align-items: center">
+    <div style="display: flex; align-items: center; gap: 16px">
+      <span style="font-size: 24px; font-weight: 500; font-variant-numeric: tabular-nums">07:20</span>
+      <span style="font-size: 16px; color: #C9C4B8">Lör 12 dec · −2° ute</span>
+      <span style="padding: 5px 12px; border-radius: 10px; background: #252422; font-size: 15px; color: #C9C4B8">Larm av</span>
+    </div>
+    <div style="display: flex; align-items: center; gap: 6px">
+      <nav aria-label="Huvudmeny" style="display: flex"><a href="Main.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #C9C4B8">Hem</a><a href="Hemmet.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #C9C4B8">Rum</a><a href="Varme.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #C9C4B8">Värme</a><a href="Familj.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #C9C4B8">Familjen</a><a href="Trygghet.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #C9C4B8">Trygghet</a><a href="Dagbok.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #C9C4B8">Dagboken</a></nav>
+      <a href="Enheter.dc.html" aria-label="Enheter och inställningar" style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; color: #F3EFE6; border-bottom: 2px solid #D97757"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h10M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></a>
+      <a href="Samtal.dc.html" aria-label="Prata med Claude" style="width: 48px; height: 48px; margin-left: 6px; border-radius: 24px; background: #D97757; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1C1B19" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" style="flex-shrink: 0"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg></a>
+    </div>
+  </header>
+  <div style="flex-grow: 1; display: flex; gap: 28px; min-height: 0">
+    <main style="flex-grow: 1; display: flex; flex-direction: column; gap: 14px; min-width: 0">
+      <section aria-label="Husets hälsa" style="background: #252422; border-radius: 22px; padding: 20px 22px; display: flex; flex-direction: column; gap: 2px; border: 1px solid #4A3A32">
+        <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 6px"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#D97757" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" style="flex-shrink: 0"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg><span style="font-family: 'Source Serif 4', Georgia, serif; font-size: 21px">Två saker behöver dig. Resten fungerar.</span></div>
+        <div style="min-height: 52px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid #34322F; font-size: 17px"><span>Rökdetektorn i hallen har lite batteri</span><button style="min-height: 52px; padding: 0 20px; border-radius: 14px; border: 1px solid #3D3B37; background: transparent; color: #F3EFE6; font-size: 16px; cursor: pointer">Lägg på listan</button></div>
+        <div style="min-height: 52px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid #34322F; font-size: 17px"><span>Fönstersensorn i källaren svarar inte</span><button style="min-height: 52px; padding: 0 20px; border-radius: 14px; border: 1px solid #3D3B37; background: transparent; color: #F3EFE6; font-size: 16px; cursor: pointer">Visa hur</button></div>
+      </section>
+      <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px">
+        <sc-for list="{{cats}}" as="c" hint-placeholder-count="12">
+          <div style="min-height: 64px; padding: 0 16px; border-radius: 14px; background: #252422; display: flex; flex-direction: column; justify-content: center; gap: 2px">
+            <span style="font-size: 17px">{{c.name}}</span>
+            <span style="font-size: 15px; color: #A39E93">{{c.state}}</span>
+          </div>
+        </sc-for>
+      </div>
+      <button style="min-height: 60px; border-radius: 16px; border: 1px dashed #5A5752; background: transparent; color: #F3EFE6; font-size: 17px; display: flex; align-items: center; justify-content: center; gap: 10px; cursor: pointer"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#D97757" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Lägg till enhet – säg vad det är, eller håll upp förpackningen</button>
+    </main>
+
+    <aside style="width: 360px; flex-shrink: 0; display: flex; flex-direction: column; gap: 22px">
+      <section style="display: flex; flex-direction: column">
+        <span style="font-size: 15px; font-weight: 500; color: #A39E93; margin-bottom: 8px">Integritet</span>
+        <sc-for list="{{privacy}}" as="p" hint-placeholder-count="4">
+          <div style="min-height: 52px; display: flex; align-items: center; gap: 12px; border-top: 1px solid #34322F; font-size: 16px">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#8FD1A8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink: 0"><path d="M5 12l5 5 9-10"/></svg>{{p.text}}
+          </div>
+        </sc-for>
+      </section>
+      <section style="display: flex; flex-direction: column; gap: 8px">
+        <span style="font-size: 15px; font-weight: 500; color: #A39E93">Familjen</span>
+        <span style="font-size: 16px; line-height: 1.5">Vuxna och barn har egna profiler. Barn får enklare svar och kan inte låsa upp, larma av eller ändra värmen.</span>
+      </section>
+      <section style="display: flex; flex-direction: column; gap: 8px">
+        <span style="font-size: 15px; font-weight: 500; color: #A39E93">Anslutning</span>
+        <span style="font-size: 16px; line-height: 1.5">Matter, Thread, Zigbee, wifi och Bluetooth är inbyggt. Fungerar med Google Home, Apple Hem och Alexa.</span>
+      </section>
+    </aside>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const cats = [
+      ['Ljus', '14 lampor'], ['Lås', '2 dörrar'], ['Dörrar och fönster', '13 sensorer'],
+      ['Larm', 'Siren och knappsats'], ['Rörelse', '5 sensorer'], ['Rök och kolmonoxid', '4 larm'],
+      ['Vattenläckage', '2 sensorer'], ['Klimat', 'Bergvärme, 6 givare'], ['Musik och tv', '3 högtalare, 1 tv'],
+      ['Vitvaror', 'Tvätt, tork, disk'], ['Energi', 'Elmätare, spotpris'], ['Dörrklocka', 'Entrén']
+    ];
+    return {
+      cats: cats.map((c) => ({ name: c[0], state: c[1] })),
+      privacy: [
+        { text: 'Huset fungerar utan internet' },
+        { text: 'Ljud sparas aldrig' },
+        { text: 'Ingen kamera i hubben' },
+        { text: 'Ingen reklam, ingen dataförsäljning' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

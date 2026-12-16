@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<title>Claude Home – Rum</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0;font-family:Inter,system-ui,sans-serif;background:#1C1B19;color:#F3EFE6}
+a{color:#F3EFE6;text-decoration:none}a:hover{color:#FFFFFF}
+button{font-family:inherit}
+</style>
+</helmet>
+<div style="width: 1280px; height: 800px; box-sizing: border-box; background: #1C1B19; color: #F3EFE6; padding: 28px 48px 32px 56px; display: flex; flex-direction: column; gap: 24px; font-family: Inter, system-ui, sans-serif">
+  <header style="display: flex; justify-content: space-between; align-items: center">
+    <div style="display: flex; align-items: center; gap: 16px">
+      <span style="font-size: 24px; font-weight: 500; font-variant-numeric: tabular-nums">07:20</span>
+      <span style="font-size: 16px; color: #C9C4B8">Lör 12 dec · −2° ute</span>
+      <span style="padding: 5px 12px; border-radius: 10px; background: #252422; font-size: 15px; color: #C9C4B8">Larm av</span>
+    </div>
+    <div style="display: flex; align-items: center; gap: 6px">
+      <nav aria-label="Huvudmeny" style="display: flex"><a href="Main.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #C9C4B8">Hem</a><a href="Hemmet.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #F3EFE6; border-bottom: 2px solid #D97757">Rum</a><a href="Varme.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #C9C4B8">Värme</a><a href="Familj.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #C9C4B8">Familjen</a><a href="Trygghet.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #C9C4B8">Trygghet</a><a href="Dagbok.dc.html" style="min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: #C9C4B8">Dagboken</a></nav>
+      <a href="Enheter.dc.html" aria-label="Enheter och inställningar" style="width: 48px; height: 48px; display: flex; align-items: center; justify-content: center; color: #C9C4B8"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h10M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg></a>
+      <a href="Samtal.dc.html" aria-label="Prata med Claude" style="width: 48px; height: 48px; margin-left: 6px; border-radius: 24px; background: #D97757; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1C1B19" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" style="flex-shrink: 0"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg></a>
+    </div>
+  </header>
+  <div style="flex-grow: 1; display: flex; gap: 28px; min-height: 0">
+    <div style="width: 300px; flex-shrink: 0; display: flex; flex-direction: column; gap: 4px">
+      <sc-for list="{{rooms}}" as="r" hint-placeholder-count="7">
+        <button onClick="{{r.pick}}" style="min-height: 64px; padding: 0 18px; border-radius: 16px; border: none; background: {{r.bg}}; display: flex; justify-content: space-between; align-items: center; gap: 10px; text-align: left; color: #F3EFE6; cursor: pointer">
+          <span style="font-size: 18px">{{r.name}}</span>
+          <span style="font-size: 16px; color: {{r.tone}}">{{r.sum}}</span>
+        </button>
+      </sc-for>
+    </div>
+
+    <main style="flex-grow: 1; background: #252422; border-radius: 24px; padding: 26px 28px; display: flex; flex-direction: column; gap: 18px; min-width: 0">
+      <div style="display: flex; justify-content: space-between; align-items: baseline">
+        <h1 style="margin: 0; font-size: 32px; font-weight: 500">{{room.name}}</h1>
+        <span style="font-size: 16px; color: #C9C4B8">{{room.status}}</span>
+      </div>
+
+      <sc-if value="{{isRoom}}" hint-placeholder-val="{{ true }}">
+        <div style="display: flex; flex-direction: column; gap: 10px">
+          <div style="display: flex; justify-content: space-between"><span style="font-size: 15px; font-weight: 500; color: #A39E93">Ljus</span><span style="font-size: 15px; color: #A39E93">{{room.lamps}}</span></div>
+          <div role="group" aria-label="Ljusnivå" style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px">
+            <sc-for list="{{levels}}" as="l" hint-placeholder-count="4">
+              <button onClick="{{l.pick}}" style="min-height: 60px; border-radius: 14px; border: 1px solid {{l.border}}; background: {{l.bg}}; color: {{l.ink}}; font-size: 18px; cursor: pointer">{{l.label}}</button>
+            </sc-for>
+          </div>
+        </div>
+        <div style="min-height: 84px; padding: 0 20px; border-radius: 18px; background: #2E2D2A; display: flex; align-items: center; gap: 16px">
+          <span style="flex-grow: 1; display: flex; flex-direction: column; gap: 4px"><span style="font-size: 15px; font-weight: 500; color: #A39E93">Klimat</span><span style="font-size: 17px">{{room.climate}}</span></span>
+          <button onClick="{{down}}" aria-label="Sänk önskad temperatur" style="width: 52px; height: 52px; border-radius: 26px; border: 1px solid #3D3B37; background: transparent; color: #F3EFE6; font-size: 24px; cursor: pointer">−</button>
+          <span style="min-width: 84px; text-align: center; display: flex; flex-direction: column"><span style="font-size: 34px; font-weight: 300; color: {{room.tone}}">{{room.temp}}</span><span style="font-size: 15px; color: #A39E93">önskat {{target}}°</span></span>
+          <button onClick="{{up}}" aria-label="Höj önskad temperatur" style="width: 52px; height: 52px; border-radius: 26px; border: 1px solid #3D3B37; background: transparent; color: #F3EFE6; font-size: 24px; cursor: pointer">+</button>
+        </div>
+        <div style="min-height: 84px; padding: 0 20px; border-radius: 18px; background: #2E2D2A; display: flex; align-items: center; gap: 16px">
+          <span style="flex-grow: 1; display: flex; flex-direction: column; gap: 4px"><span style="font-size: 15px; font-weight: 500; color: #A39E93">Musik och tv</span><span style="font-size: 17px">{{room.media}}</span></span>
+          <button onClick="{{togglePlay}}" style="min-height: 52px; padding: 0 20px; border-radius: 14px; border: 1px solid #3D3B37; background: transparent; color: #F3EFE6; font-size: 16px; cursor: pointer">{{playLabel}}</button>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{isMachines}}" hint-placeholder-val="{{ false }}">
+        <sc-for list="{{machines}}" as="m" hint-placeholder-count="4">
+          <div style="min-height: 76px; padding: 0 20px; border-radius: 18px; background: #2E2D2A; display: flex; align-items: center; gap: 16px">
+            <span style="flex-grow: 1; display: flex; flex-direction: column; gap: 4px"><span style="font-size: 15px; font-weight: 500; color: #A39E93">{{m.name}}</span><span style="font-size: 18px">{{m.state}}</span></span>
+            <span style="font-size: 15px; color: #A39E93; text-align: right; max-width: 260px">{{m.note}}</span>
+          </div>
+        </sc-for>
+      </sc-if>
+
+      <div style="flex-grow: 1"></div>
+      <sc-if value="{{room.hasHint}}" hint-placeholder-val="{{ false }}">
+        <div style="display: flex; gap: 14px; align-items: center; border-top: 1px solid #34322F; padding-top: 16px">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#D97757" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" style="flex-shrink: 0"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg>
+          <span style="flex-grow: 1; font-family: 'Source Serif 4', Georgia, serif; font-size: 20px; line-height: 1.4">{{room.hint}}</span>
+          <a href="Dagbok.dc.html" style="min-height: 52px; padding: 0 20px; border-radius: 14px; border: 1px solid #3D3B37; background: transparent; color: #F3EFE6; font-size: 16px; cursor: pointer; display: flex; align-items: center">Varför?</a>
+        </div>
+      </sc-if>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { room: 2, level: { 0: 2, 1: 0, 2: 0, 3: 0, 4: 0, 5: 1 }, target: { 0: 21, 1: 21, 2: 19, 3: 20, 4: 18, 5: 0 }, playing: true }; }
+  renderVals() {
+    const warm = '#E8946A', soft = '#C9C4B8';
+    const rooms = [
+      { name: 'Kök', sum: '21° · tänt', lamps: 'Tak, bänk, matbord', media: 'P2 · låg volym', climate: 'Golvvärme och element', temp: '21°', status: 'Någon är här' },
+      { name: 'Vardagsrum', sum: '21°', lamps: 'Taklampa, golvlampa', media: 'Frame-tv · konstläge', climate: 'Element', temp: '21°', status: 'Tomt' },
+      { name: 'Sovrum', sum: '16°', warm: true, lamps: 'Taklampa, sänglampor', media: 'Inget spelas', climate: 'Element · övervåningen', temp: '16°', status: 'Väckning 06:15', hint: 'Kallast på morgonen. Lufta elementet här först, luft samlas högst upp.' },
+      { name: 'Barnens rum', sum: '20°', lamps: 'Taklampa, nattlampa', media: 'Sagor kan startas härifrån', climate: 'Element', temp: '20°', status: 'Tomt' },
+      { name: 'Källare', sum: '16°', warm: true, lamps: 'Taklampa', media: 'Ingen högtalare', climate: 'Element och elelement · fukt 58 %', temp: '16°', status: 'Tomt', hint: 'Elementet räcker inte här. Ska elelementet hålla 18° när någon är i källaren?' },
+      { name: 'Ute', sum: '−2°', lamps: 'Entré och uppfart', media: 'Dörrklocka · ingen rörelse', climate: 'Värmepumpens utegivare', temp: '−2°', status: 'Mörkt till 08:30' },
+      { name: 'Maskiner', sum: 'Tvätt 42 min', machines: true, status: 'Går när elen är billig', hint: 'Disken startar 02:00, då är elen billigast i natt.' }
+    ];
+    const ri = this.state.room, r = rooms[ri], lv = this.state.level[ri] ?? 0, p = this.state.playing;
+    const tg = this.state.target[ri] ?? 20;
+    const setT = (v) => this.setState({ target: { ...this.state.target, [ri]: v } });
+    return {
+      rooms: rooms.map((x, i) => ({ name: x.name, sum: x.sum, tone: x.warm ? warm : soft,
+        bg: i === ri ? '#252422' : 'transparent', pick: () => this.setState({ room: i }) })),
+      room: { name: r.name, status: r.status, lamps: r.lamps || '', media: r.media || '', climate: r.climate || '', temp: r.temp || '', tone: r.warm ? warm : '#F3EFE6', hint: r.hint || '', hasHint: !!r.hint },
+      isRoom: !r.machines, isMachines: !!r.machines,
+      target: tg, up: () => setT(tg + 1), down: () => setT(tg - 1),
+      levels: ['Av', '30 %', '70 %', '100 %'].map((label, i) => ({ label,
+        bg: i === lv ? '#F3EFE6' : 'transparent', ink: i === lv ? '#1C1B19' : '#F3EFE6',
+        border: i === lv ? '#F3EFE6' : '#3D3B37',
+        pick: () => this.setState({ level: { ...this.state.level, [ri]: i } }) })),
+      playLabel: p ? 'Pausa' : 'Spela', togglePlay: () => this.setState({ playing: !p }),
+      machines: [
+        { name: 'Tvättmaskinen', state: '42 minuter kvar', note: 'Säger till i rummet där ni är' },
+        { name: 'Torktumlaren', state: 'Väntar på tvätten', note: 'Startar när tvätten är klar' },
+        { name: 'Diskmaskinen', state: 'Fylld', note: 'Startar 02:00, billigast i natt' },
+        { name: 'Bergvärmen', state: 'Går som den ska', note: 'Kurva 37 · varmvatten 56°' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

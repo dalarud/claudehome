@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<title>Claude Home – När larmet går</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400;8..60,500&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0;font-family:Inter,system-ui,sans-serif;background:#1C1B19;color:#F3EFE6}
+a{color:#F3EFE6;text-decoration:none}
+button{font-family:inherit}
+</style>
+</helmet>
+<div style="width: 1280px; height: 800px; box-sizing: border-box; background: #1C1B19; color: #F3EFE6; border: 3px solid #D97757; border-radius: 28px; padding: 32px 56px 36px 72px; display: flex; flex-direction: column; gap: 26px; font-family: Inter, system-ui, sans-serif">
+
+  <header style="display: flex; justify-content: space-between; align-items: center">
+    <div style="display: flex; align-items: center; gap: 12px; font-size: 15px; font-weight: 500; color: #E8946A; letter-spacing: 0.06em">
+      <span style="width: 12px; height: 12px; border-radius: 6px; background: #D97757"></span>LARM · NATTLÄGE
+    </div>
+    <span style="font-size: 15px; color: #B7B2A6">{{status}}</span>
+  </header>
+
+  <div style="flex-grow: 1; display: flex; gap: 56px; min-height: 0">
+    <div style="flex-grow: 1; display: flex; flex-direction: column; gap: 22px; min-width: 0">
+      <h1 style="margin: 0; font-size: 44px; font-weight: 500; line-height: 1.15">Altandörren öppnades 02:14.</h1>
+      <div style="display: flex; gap: 14px; align-items: flex-start">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#D97757" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" style="flex-shrink: 0; margin-top: 6px"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></svg>
+        <p style="margin: 0; font-family: 'Source Serif 4', Georgia, serif; font-size: 23px; line-height: 1.5">Ingen har låst upp med kod eller telefon. Dörren var olåst när ni gick och la er, och rörelsesensorn i vardagsrummet har inte reagerat. Jag kan inte avgöra om det är någon i familjen. Därför har jag inte startat sirenen än.</p>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 0; margin-top: 6px">
+        <sc-for list="{{facts}}" as="f" hint-placeholder-count="4">
+          <div style="min-height: 46px; display: flex; align-items: center; gap: 20px; border-top: 1px solid #34322F; font-size: 16px">
+            <span style="width: 64px; color: #8E897F; font-variant-numeric: tabular-nums">{{f.t}}</span>
+            <span style="color: {{f.tone}}">{{f.text}}</span>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+
+    <aside style="width: 400px; flex-shrink: 0; display: flex; flex-direction: column; gap: 10px">
+      <sc-if value="{{waiting}}" hint-placeholder-val="{{ true }}">
+        <div style="font-family: 'Source Serif 4', Georgia, serif; font-size: 22px; margin-bottom: 6px">Sirenen startar om 0:45 om ingen svarar.</div>
+        <button onClick="{{itsMe}}" style="min-height: 72px; padding: 0 22px; border-radius: 16px; border: none; background: #F3EFE6; color: #1C1B19; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 2px; cursor: pointer">
+          <span style="font-size: 18px; font-weight: 500">Det är vi, stäng av</span>
+          <span style="font-size: 15px; color: #4A4743">Kräver kod eller telefon</span>
+        </button>
+        <button style="min-height: 64px; padding: 0 22px; border-radius: 16px; border: 1px solid #3D3B37; background: transparent; color: #F3EFE6; font-size: 17px; text-align: left; cursor: pointer">Väck bara de vuxna</button>
+        <button style="min-height: 64px; padding: 0 22px; border-radius: 16px; border: 1px solid #3D3B37; background: transparent; color: #F3EFE6; font-size: 17px; text-align: left; cursor: pointer">Starta sirenen nu</button>
+        <button style="min-height: 64px; padding: 0 22px; border-radius: 16px; border: 1px solid #D97757; background: transparent; color: #E8946A; font-size: 17px; font-weight: 500; text-align: left; cursor: pointer">Ring 112</button>
+      </sc-if>
+      <sc-if value="{{coding}}" hint-placeholder-val="{{ false }}">
+        <div style="font-family: 'Source Serif 4', Georgia, serif; font-size: 22px; line-height: 1.4">Ange koden med ratten, eller godkänn i din telefon.</div>
+        <div style="display: flex; gap: 14px; margin: 18px 0">
+          <span style="width: 18px; height: 18px; border-radius: 9px; border: 2px solid #F3EFE6"></span>
+          <span style="width: 18px; height: 18px; border-radius: 9px; border: 2px solid #F3EFE6"></span>
+          <span style="width: 18px; height: 18px; border-radius: 9px; border: 2px solid #F3EFE6"></span>
+          <span style="width: 18px; height: 18px; border-radius: 9px; border: 2px solid #F3EFE6"></span>
+        </div>
+        <button onClick="{{back}}" style="min-height: 52px; padding: 0 20px; border-radius: 14px; border: 1px solid #3D3B37; background: transparent; color: #F3EFE6; font-size: 16px; cursor: pointer; align-self: flex-start">Tillbaka</button>
+      </sc-if>
+      <div style="flex-grow: 1"></div>
+      <a href="Trygghet.dc.html" style="font-size: 16px; color: #A39E93">Larmet kan inte stängas av med rösten. Allt sparas i dagboken.</a>
+    </aside>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":800}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { code: false }; }
+  renderVals() {
+    const c = this.state.code;
+    return {
+      waiting: !c, coding: c,
+      status: c ? 'Väntar på kod' : 'Mobilerna har fått en notis',
+      itsMe: () => this.setState({ code: true }),
+      back: () => this.setState({ code: false }),
+      facts: [
+        { t: '22:41', text: 'Nattläge på. Altandörren stängd men olåst.', tone: '#B7B2A6' },
+        { t: '02:14', text: 'Altandörren öppnades inifrån eller utifrån.', tone: '#E8946A' },
+        { t: '02:14', text: 'Dörrklockan och entrén: ingen rörelse.', tone: '#B7B2A6' },
+        { t: '02:15', text: 'Vardagsrummet: ingen rörelse än.', tone: '#B7B2A6' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>
