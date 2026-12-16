@@ -192,8 +192,9 @@ async function handle(request: Request): Promise<Response> {
     await s.setJSON('auth', saved);
     await s.delete('pending');
     await s.delete('cps');
-    const list = await chargepoints(saved, true).catch(() => []);
-    return json({ ok: true, connectors: list.length });
+    // Laddarna hämtas i bakgrunden så att inloggningen svarar direkt.
+    const list = await Promise.race([chargepoints(saved, true).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 4000))]);
+    return json({ ok: true, connectors: list ? list.length : undefined });
   }
 
   if (path === '/login' && request.method === 'DELETE') {

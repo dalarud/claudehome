@@ -44,7 +44,7 @@ export class DefaClient {
     await this.call('/login/start', { method: 'POST', body: JSON.stringify({ phone }) });
   }
 
-  login(code: string): Promise<{ ok: boolean; connectors: number }> {
+  login(code: string): Promise<{ ok: boolean; connectors?: number }> {
     return this.call('/login/finish', { method: 'POST', body: JSON.stringify({ code }) });
   }
 

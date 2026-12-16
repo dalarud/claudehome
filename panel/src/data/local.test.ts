@@ -75,6 +75,10 @@ function fakeFetch(calls: string[]): typeof fetch {
       return new Response('{}', { status: 200 });
     }
     if (url === '/defa/status') return new Response(JSON.stringify({ configured: defa.configured, phone: '+46 … 67', pending: false }), { status: 200 });
+    if (url === '/defa/login/finish') {
+      defa.configured = true;
+      return new Response(JSON.stringify({ ok: true, connectors: 1 }), { status: 200 });
+    }
     if (url === '/defa/chargers') return new Response(JSON.stringify({ connectors: [connector()] }), { status: 200 });
     if (url === '/defa/command') {
       defa.commands.push(JSON.parse(String(init?.body)));
@@ -342,6 +346,23 @@ describe('fristående läge', () => {
     defa.state = 'SuspendedEV';
     await vi.advanceTimersByTimeAsync(61_000);
     expect(b.state.journal.some((e) => e.text === 'Elbilsladdaren: laddningen är klar.')).toBe(true);
+    b.stop();
+  });
+
+  it('laddaren syns direkt efter inloggning, även om en hämtning redan pågår', async () => {
+    defa.configured = false;
+    defa.state = 'Charging';
+    const { b } = await boot();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(b.state.devices!.some((x) => x.kind === 'laddare')).toBe(false);
+    const poll = (b as unknown as { pollDefa(c?: boolean): Promise<void> }).pollDefa.bind(b);
+    const running = poll(true); // klockans hämtning pågår när koden skrivs
+    const msg = await b.actions.defaLogin!('123456');
+    await running;
+    await vi.advanceTimersByTimeAsync(10);
+    expect(msg).toMatch(/^Klart/);
+    expect(b.state.devices!.find((x) => x.kind === 'laddare')?.state).toBe('Laddar 7,2 kW');
+    defa.configured = true;
     b.stop();
   });
 });

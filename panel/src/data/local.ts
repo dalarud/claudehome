@@ -692,8 +692,13 @@ export class LocalBackend extends Backend {
   }
 
   /** Läs serverns SmartThings-läge och status för kopplade enheter. */
+  private stAgain = false;
+
   private async pollSmartThings(checkServer = false): Promise<void> {
-    if (this.stBusy) return;
+    if (this.stBusy) {
+      if (checkServer) this.stAgain = true;
+      return;
+    }
     this.stBusy = true;
     this.stPolledAt = Date.now();
     try {
@@ -722,6 +727,10 @@ export class LocalBackend extends Backend {
     } finally {
       this.stBusy = false;
       this.refreshState();
+      if (this.stAgain) {
+        this.stAgain = false;
+        void this.pollSmartThings(true);
+      }
     }
   }
 
@@ -796,8 +805,15 @@ export class LocalBackend extends Backend {
     return n ? `${n === 1 ? 'En laddare' : n + ' laddare'} · ${i.phone ?? ''}` : 'Inloggat · inga laddare hittade';
   }
 
+  private defaAgain = false;
+
   private async pollDefa(checkServer = false): Promise<void> {
-    if (this.defaBusy) return;
+    if (this.defaBusy) {
+      // En hämtning pågår redan (t.ex. från klockan). Kör en ny direkt efteråt,
+      // så att en inloggning som just gjorts syns med en gång.
+      if (checkServer) this.defaAgain = true;
+      return;
+    }
     this.defaBusy = true;
     this.defaPolledAt = Date.now();
     try {
@@ -840,6 +856,10 @@ export class LocalBackend extends Backend {
     } finally {
       this.defaBusy = false;
       this.refreshState();
+      if (this.defaAgain) {
+        this.defaAgain = false;
+        void this.pollDefa(true);
+      }
     }
   }
 
@@ -1542,10 +1562,12 @@ export class LocalBackend extends Backend {
     defaLogin: async (code) => {
       try {
         const r = await this.defa.login(code);
+        this.defaInfo = { ...this.defaInfo, configured: true, pending: false, error: '' };
+        this.defaCheckedAt = 0;
         this.log('DEFA-laddaren kopplades till panelen.', 'I panelen');
         this.save();
         await this.pollDefa(true);
-        return r.connectors ? `Klart. ${r.connectors === 1 ? 'Laddaren' : r.connectors + ' laddare'} finns nu i Hemmet.` : 'Inloggat, men DEFA visar ingen laddare på kontot.';
+        return r.connectors === undefined ? 'Inloggat. Laddaren dyker upp i Hemmet om en stund.' : r.connectors ? `Klart. ${r.connectors === 1 ? 'Laddaren' : r.connectors + ' laddare'} finns nu i Hemmet.` : 'Inloggat, men DEFA visar ingen laddare på kontot.';
       } catch (err) {
         return '!' + (err as Error).message;
       }
