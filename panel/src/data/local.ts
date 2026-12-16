@@ -681,6 +681,7 @@ export class LocalBackend extends Backend {
           this.stInfo = { configured: false, kind: null, oauth: false, expires: null, available: !missing, error: missing ? '' : stFriendly(err) };
         }
       }
+      if (this.stInfo.configured) await this.autoLink();
       const linked = (this.p.devices ?? []).filter((d) => d.via === 'smartthings' && d.stId);
       if (this.stInfo.configured && linked.length) {
         const res = await Promise.allSettled(linked.map((d) => this.st.deviceStatus(d.stId!)));
@@ -696,6 +697,36 @@ export class LocalBackend extends Backend {
       this.stBusy = false;
       this.refreshState();
     }
+  }
+
+  private autoLinkedAt = 0;
+
+  /**
+   * Koppla SmartThings-enheter i listan som inte är kopplade än, när det bara finns
+   * en enhet av samma typ i SmartThings (en tvättmaskin → Tvättmaskinen).
+   */
+  private async autoLink(): Promise<void> {
+    const mine = this.p.devices ?? [];
+    const open = mine.filter((d) => d.via === 'smartthings' && !d.stId);
+    if (!open.length || Date.now() - this.autoLinkedAt < 10 * 60_000) return;
+    this.autoLinkedAt = Date.now();
+    let list;
+    try {
+      list = await this.st.devices();
+    } catch {
+      return;
+    }
+    const taken = new Set(mine.map((d) => d.stId).filter(Boolean));
+    let changed = false;
+    for (const d of open) {
+      const same = list.filter((x) => !taken.has(x.deviceId) && kindFromCapabilities(stCapabilities(x), x.label || x.name || '') === d.kind);
+      if (same.length !== 1) continue;
+      d.stId = same[0].deviceId;
+      taken.add(d.stId);
+      this.log(`${d.name} kopplades till SmartThings (”${same[0].label || same[0].name}”).`, 'SmartThings');
+      changed = true;
+    }
+    if (changed) this.save();
   }
 
   /** Säg till när en maskin som gick har stannat (tvätten är klar). */
@@ -1358,6 +1389,17 @@ export class LocalBackend extends Backend {
       await this.pollSmartThings(true);
     },
     refreshSmartThings: () => void this.pollSmartThings(true),
+    setupSmartThingsOAuth: async (manual) => {
+      try {
+        if (manual) await this.st.saveClient(manual.id, manual.secret);
+        else await this.st.setupOAuth();
+        this.log('SmartThings-appen för permanent inloggning är klar.', 'I panelen');
+        this.save();
+        return 'ok';
+      } catch (err) {
+        return '!' + (err instanceof SmartThingsError ? err.message : stFriendly(err));
+      }
+    },
     setAlarmCode: async (oldCode, newCode) => {
       if (!/^\d{4,8}$/.test(newCode)) return false;
       if (this.cfg.alarmCodeHash && !(await checkCode(oldCode, this.cfg.alarmCodeHash))) return false;

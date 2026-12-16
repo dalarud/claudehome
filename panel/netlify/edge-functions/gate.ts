@@ -54,7 +54,11 @@ function page(fel: boolean, status: number, next = '/'): Response {
   <input type="hidden" name="next" value="${safeNext}">
   <input type="password" name="losenord" inputmode="numeric" pattern="[0-9]*" autocomplete="current-password" autofocus required aria-label="Kod">
   <button type="submit">Öppna</button>
-</form></body></html>`;
+</form>
+<script>
+  // Adressens #-del (t.ex. #/maskiner) skickas inte till servern; lägg till den så att man hamnar rätt.
+  document.querySelector('[name=next]').value += location.hash;
+</script></body></html>`;
   return new Response(html, {
     status,
     headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },

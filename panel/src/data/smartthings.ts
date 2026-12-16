@@ -67,6 +67,15 @@ export class SmartThingsClient {
     return this.call('/token', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token }) });
   }
 
+  /** Skapa en egen OAuth-app i SmartThings (med den sparade token) så att inloggningen kan förnyas. */
+  async setupOAuth(): Promise<void> {
+    await this.call('/oauth/setup', { method: 'POST' });
+  }
+
+  async saveClient(id: string, secret: string): Promise<void> {
+    await this.call('/oauth/client', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, secret }) });
+  }
+
   async disconnect(): Promise<void> {
     await this.call('/token', { method: 'DELETE' });
   }

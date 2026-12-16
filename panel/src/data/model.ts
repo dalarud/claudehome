@@ -289,5 +289,7 @@ export interface Actions {
   /** Spara en personlig SmartThings-token på panelens server. Returnerar meddelande; "!" först = fel. */
   connectSmartThings?(token: string): Promise<string>;
   disconnectSmartThings?(): Promise<void>;
+  /** Gör SmartThings-kopplingen permanent. Returnerar meddelande; "!" först = fel. Lyckas den ska panelen gå till /st/oauth/start. */
+  setupSmartThingsOAuth?(manual?: { id: string; secret: string }): Promise<string>;
   refreshSmartThings?(): void;
 }

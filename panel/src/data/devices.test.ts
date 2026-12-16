@@ -28,7 +28,7 @@ describe('enhetsregistret', () => {
       components: { main: { washerOperatingState: { machineState: { value: 'stop' } }, remoteControlStatus: { remoteControlEnabled: { value: 'false' } } } },
     }, now);
     expect(r.controls).toHaveLength(0);
-    expect(r.note).toMatch(/Fjärrstart är av/);
+    expect(r.note).toMatch(/Fjärrstyrning är av/);
   });
 
   it('robot, högtalare och strömbrytare', () => {

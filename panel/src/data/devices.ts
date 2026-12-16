@@ -219,7 +219,7 @@ export function readSmartThings(_kind: DeviceKind, status: StStatus | null, now 
     else state = job === 'finish' || job === 'finished' ? 'Klar' : 'Står still';
     const remote = v('remoteControlStatus', 'remoteControlEnabled');
     const remoteOk = remote === undefined || remote === true || remote === 'true';
-    if (!remoteOk && !running) note = note || 'Fjärrstart är av – tryck på fjärrknappen på maskinen';
+    if (!remoteOk) note = running ? [note, 'fjärrstyrning av'].filter(Boolean).join(' · ') : 'Fjärrstyrning är av – tryck på fjärrknappen (Smart Control) på maskinen';
     if (remoteOk) {
       if (running) controls.push({ key: `${opCap}.setMachineState:pause`, label: 'Pausa' });
       else controls.push({ key: `${opCap}.setMachineState:run`, label: machine === 'pause' ? 'Fortsätt' : 'Starta', primary: true });

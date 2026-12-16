@@ -253,4 +253,16 @@ describe('fristående läge', () => {
     expect((b as unknown as { p: { devices: { name: string }[] } }).p.devices.at(-1)!.name).toBe('Diskmaskinen');
     b.stop();
   });
+
+  it('kopplar tvättmaskinen till SmartThings av sig själv när det bara finns en', async () => {
+    st.machine = 'run';
+    const { b } = await boot();
+    await vi.advanceTimersByTimeAsync(10);
+    const [washer, dryer] = b.state.devices!;
+    expect(washer.stId).toBe('w1');
+    expect(washer.state).toBe('Sköljer');
+    expect(dryer.stId).toBeUndefined(); // ingen torktumlare i SmartThings här
+    expect(b.state.journal.some((e) => e.text === 'Tvättmaskinen kopplades till SmartThings (”Tvätt”).')).toBe(true);
+    b.stop();
+  });
 });

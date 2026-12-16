@@ -44,11 +44,15 @@ Två sätt att logga in:
 
 - *Personlig token*: skapa på account.smartthings.com/tokens med behörighet att läsa
   och styra enheter, klistra in under Maskiner. Samsung låter nya token gälla i 24 timmar.
-- *Logga in med SmartThings* (OAuth, förnyas automatiskt): skapa en OAuth-app med
-  SmartThings CLI (`smartthings apps:create`, typ OAuth-In, redirect
-  `https://claude-home-panel.netlify.app/st/oauth/callback`, scopes `r:devices:*`
-  `x:devices:*` `r:locations:*`) och lägg `ST_CLIENT_ID` och `ST_CLIENT_SECRET` som
-  miljövariabler hos Netlify. Knappen visas då automatiskt.
+- *Gör permanent* (OAuth, förnyas automatiskt): när en token är inkopplad skapar knappen
+  en egen app (API Access) i SmartThings-kontot via `POST /v1/apps`, sparar klient-id och
+  hemlighet i Blobs och skickar dig till Samsungs inloggning en gång. Sedan förnyar servern
+  token själv. Går det inte (token utan behörighet för appar, eller kontot tillåter det inte)
+  kan man skapa ett API Access-projekt på developer.smartthings.com/workspace och klistra in
+  klient-id och hemlighet. `ST_CLIENT_ID`/`ST_CLIENT_SECRET` hos Netlify fungerar också.
+
+Maskiner i listan som ska gå via SmartThings kopplas automatiskt när det bara finns en
+enhet av samma typ i SmartThings-kontot.
 
 Dreame och Google har inget öppet gränssnitt som en webbsida kan nå. När Home Assistant
 finns på plats tar dess Dreame- och Cast-integrationer över.

@@ -26,7 +26,13 @@ export class ChMaskiner extends View {
     stMsg: { state: true },
     token: { state: true },
     confirmRemove: { state: true },
+    manual: { state: true },
+    clientId: { state: true },
+    clientSecret: { state: true },
   };
+  manual = false;
+  clientId = '';
+  clientSecret = '';
   edit: DeviceInput | null = null;
   errors: Record<string, string> = {};
   busy = '';
@@ -265,6 +271,36 @@ export class ChMaskiner extends View {
     }
   }
 
+  private async makePermanent(manual = false) {
+    const st = this.state.smartthings;
+    if (st?.oauth && !manual) {
+      location.href = '/st/oauth/start';
+      return;
+    }
+    this.busy = 'oauth';
+    const r = await this.actions.setupSmartThingsOAuth?.(manual ? { id: this.clientId, secret: this.clientSecret } : undefined);
+    this.busy = '';
+    if (r === 'ok') {
+      location.href = '/st/oauth/start';
+      return;
+    }
+    this.stMsg = r ?? '!Går inte här.';
+    this.manual = true;
+  }
+
+  private permanent() {
+    return html`<div style="display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--divider);padding-top:10px">
+      <span class="txt"><b>Gör kopplingen permanent.</b> Panelen skapar en egen app i ditt SmartThings-konto, sedan loggar du in med ditt Samsung-konto en gång. Därefter förnyas inloggningen av sig själv så länge panelen används minst en gång i månaden.</span>
+      <button class="btn1" ?disabled=${this.busy === 'oauth'} @click=${() => this.makePermanent()}>${this.busy === 'oauth' ? 'Skapar …' : 'Gör permanent'}</button>
+      ${this.manual
+        ? html`<span class="txt">Går det inte automatiskt: skapa ett projekt av typen API Access på developer.smartthings.com/workspace med redirect-adressen <b>${location.origin}/st/oauth/callback</b> och behörigheterna r:devices:*, x:devices:* och r:locations:*. Klistra in klient-id och hemlighet här.</span>
+            <label>Klient-id<input autocomplete="off" .value=${this.clientId} @input=${(ev: Event) => (this.clientId = (ev.target as HTMLInputElement).value)} /></label>
+            <label>Klienthemlighet<input type="password" autocomplete="off" .value=${this.clientSecret} @input=${(ev: Event) => (this.clientSecret = (ev.target as HTMLInputElement).value)} /></label>
+            <button class="btn2" ?disabled=${!this.clientId.trim() || !this.clientSecret.trim() || this.busy === 'oauth'} @click=${() => this.makePermanent(true)}>Spara och logga in</button>`
+        : nothing}
+    </div>`;
+  }
+
   private addFromSt(c: StChoice) {
     const d = blank(c.kind);
     this.actions.saveDevice?.({ ...d, name: c.label, via: 'smartthings', stId: c.id, brand: 'Samsung SmartThings' });
@@ -289,7 +325,8 @@ export class ChMaskiner extends View {
             <div class="ctl">
               <button class="btn2 small" ?disabled=${this.busy === 'choices'} @click=${() => this.loadChoices()}>${this.busy === 'choices' ? 'Hämtar …' : 'Visa enheter'}</button>
               <button class="btn2 small danger" @click=${() => this.actions.disconnectSmartThings?.()}>Koppla från</button>
-            </div>`
+            </div>
+            ${st.kind === 'pat' ? this.permanent() : nothing}`
         : html`<span class="txt">Tvättmaskinen och torktumlaren styrs via SmartThings. ${st.oauth ? 'Logga in med ditt Samsung-konto, eller' : ''} Skapa en personlig token på account.smartthings.com/tokens (kryssa i Devices: läsa och styra) och klistra in den här.</span>
             ${st.oauth ? html`<a class="btn1" href="/st/oauth/start">Logga in med SmartThings</a>` : nothing}
             <label>Personlig token<input type="password" autocomplete="off" .value=${this.token} @input=${(ev: Event) => (this.token = (ev.target as HTMLInputElement).value)} /></label>
