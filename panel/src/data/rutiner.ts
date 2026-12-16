@@ -404,7 +404,7 @@ export function forslag(o: {
       out.push({
         id: 'ladda-billigt',
         rubrik: 'Laddaren laddar när elen är dyr',
-        sag: `Laddaren laddar nu${kw ? ` med ${String(kw).replace('.', ',')} kW` : ''} och elen kostar ${ore(p)}. Billigast i natt är ${hh(night.hour)} för ${ore(night.price)}${perH ? ` – ungefär ${String(perH).replace('.', ',')} kr billigare per timme` : ''}.`,
+        sag: `Laddaren laddar nu${kw ? ` med ${(Math.round(kw * 10) / 10).toString().replace('.', ',')} kW` : ''} och elen kostar ${ore(p)}. Billigast i natt är ${hh(night.hour)} för ${ore(night.price)}${perH ? ` – ungefär ${String(perH).replace('.', ',')} kr billigare per timme` : ''}.`,
         forslag: finns
           ? `Pausa nu? Rutinen ”${finns.namn}” startar laddningen igen ${hh(night.hour)}.`
           : kanPausa
