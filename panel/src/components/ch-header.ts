@@ -1,0 +1,93 @@
+import { LitElement, css, html } from 'lit';
+import { clock, shortDate, deg } from '../data/format';
+import type { AlarmState } from '../data/model';
+import { sliders, spark } from '../icons';
+import { shared, tokens } from '../styles';
+
+export const TABS: [string, string][] = [
+  ['hem', 'Hem'],
+  ['rum', 'Rum'],
+  ['varme', 'Värme'],
+  ['familjen', 'Familjen'],
+  ['trygghet', 'Trygghet'],
+  ['dagboken', 'Dagboken'],
+];
+
+export const ALARM_LABEL: Record<AlarmState, string> = {
+  disarmed: 'Larm av',
+  armed_night: 'Nattlarm',
+  armed_away: 'Bortalarm',
+  arming: 'Larmar…',
+  pending: 'Larmet går',
+  triggered: 'Larmet går',
+  unknown: 'Larm okänt',
+};
+
+/** Samma lugna header på varje vy. */
+export class ChHeader extends LitElement {
+  static properties = {
+    active: {},
+    now: { attribute: false },
+    outdoor: { attribute: false },
+    alarm: {},
+    demo: { type: Boolean },
+    connected: { type: Boolean },
+  };
+  active = 'hem';
+  now = new Date();
+  outdoor: number | null = null;
+  alarm: AlarmState = 'disarmed';
+  demo = false;
+  connected = true;
+
+  static styles = [
+    tokens,
+    shared,
+    css`
+      header { display: flex; justify-content: space-between; align-items: center; }
+      .left { display: flex; align-items: center; gap: 16px; }
+      .time { font-size: 24px; font-weight: 500; font-variant-numeric: tabular-nums; }
+      .date { font-size: 16px; color: var(--text2); }
+      .chip { padding: 5px 12px; border-radius: 10px; background: var(--surface); font-size: 15px; color: var(--text2); }
+      .chip.on { color: var(--text); }
+      .chip.alert { color: var(--accent-text); }
+      .chip.demo { color: var(--text3); border: 1px dashed var(--line); background: transparent; }
+      .right { display: flex; align-items: center; gap: 6px; }
+      nav { display: flex; }
+      nav a, .icon {
+        min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: var(--text2);
+        border-bottom: 2px solid transparent;
+      }
+      nav a[aria-current='page'], .icon[aria-current='page'] { color: var(--text); border-bottom-color: var(--accent); }
+      .icon { width: 48px; height: 48px; justify-content: center; padding: 0; }
+      .claude {
+        width: 48px; height: 48px; margin-left: 6px; border-radius: 24px; background: var(--accent);
+        display: flex; align-items: center; justify-content: center;
+      }
+    `,
+  ];
+
+  render() {
+    const alarmClass = this.alarm === 'disarmed' ? '' : this.alarm === 'triggered' || this.alarm === 'pending' ? 'alert' : 'on';
+    return html`<header>
+      <div class="left">
+        <span class="time">${clock(this.now)}</span>
+        <span class="date">${shortDate(this.now)} · ${deg(this.outdoor)} ute</span>
+        <a class="chip ${alarmClass}" href="#/trygghet">${ALARM_LABEL[this.alarm]}</a>
+        ${this.demo ? html`<span class="chip demo">Demo</span>` : null}
+        ${!this.connected ? html`<span class="chip alert">Ingen kontakt med huset</span>` : null}
+      </div>
+      <div class="right">
+        <nav aria-label="Huvudmeny">
+          ${TABS.map(
+            ([k, l]) => html`<a href="#/${k}" aria-current=${this.active === k ? 'page' : 'false'}>${l}</a>`,
+          )}
+        </nav>
+        <a class="icon" href="#/enheter" aria-label="Enheter och inställningar"
+          aria-current=${this.active === 'enheter' ? 'page' : 'false'}>${sliders}</a>
+        <a class="claude" href="#/samtal" aria-label="Prata med Claude">${spark(20, '#1C1B19')}</a>
+      </div>
+    </header>`;
+  }
+}
+customElements.define('ch-header', ChHeader);

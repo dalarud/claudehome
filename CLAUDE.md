@@ -19,7 +19,14 @@ Användaren skriver svenska. All text i UI och dokumentation ska vara på svensk
 - **Värmepumpen** nås lokalt via **Modbus TCP** (port 502). Inget moln.
 - **Claude**: Anthropic-integrationen i HA (API-nyckel, betalas per anrop, liten volym, använd en billig modell) för morgonbesked och röst. Längre samtal sker i Claude-appen via HA:s MCP-server och räknas mot användarens prenumeration.
 
-Se `docs/` för detaljer och `PLAN.md` för byggordningen.
+Se `docs/` för detaljer och `PLAN.md` för byggordningen. Hur programvaran hänger ihop: `docs/07-programvara.md`.
+
+## Kodens struktur
+
+- `heatplan/` – värmestyrningen i ren Python utan beroenden. Testas med `python3 -m pytest -q`. Simulator: `python3 -m heatplan.simulate <csv>`.
+- `ha/` – HA-paket (`packages/claude_home.yaml`), AppDaemon-appen som kör `heatplan` varje timme, verktyg.
+- `panel/` – webbappen (Vite + TypeScript + Lit). `npm test`, `npm run build`, `npm run dev` och öppna `?demo`.
+- Styrningen kör i **skuggläge** tills `write.verified: true` i `ha/appdaemon/apps/apps.yaml`. Ändra aldrig det utan att registret är verifierat enligt reglerna nedan.
 
 ## Viktiga fakta om huset
 

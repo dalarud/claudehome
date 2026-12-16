@@ -333,3 +333,14 @@ def test_journal_persists(tmp_path):
     j2 = Journal(p)
     assert j2.get(e.id).text == "Test"
     assert j2.for_day("2026-12-12")[0].as_panel()["t"] == "07:00"
+
+
+def test_controller_publishes_whole_day_and_month(tmp_path):
+    h, c = _setup(hour=17)
+    c.state_path = tmp_path / "s.json"
+    c.tick()
+    attrs = h.entities["sensor.claude_home_varmeplan"][1]
+    assert len(attrs["day_codes"]) == 24 and attrs["day_codes"][17:20] == "sss"
+    assert len(attrs["day_prices"]) == 24
+    assert attrs["month_saved_kr"] > 0
+    assert (tmp_path / "s.json").exists()

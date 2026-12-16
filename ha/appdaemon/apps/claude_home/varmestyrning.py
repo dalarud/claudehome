@@ -60,7 +60,8 @@ class Varmestyrning(hass.Hass):
     def initialize(self):
         cfg = Config.from_dict(self.args.get("config", {}))
         journal = Journal(self.args.get("journal_path", "/config/claude_home/dagbok.json"))
-        self.ctrl = Controller(_Port(self), cfg, journal)
+        state_path = self.args.get("state_path", "/config/claude_home/varmestyrning.json")
+        self.ctrl = Controller(_Port(self), cfg, journal, state_path)
         self._pending = None
 
         # Varje timme, strax efter att timpriset bytts.

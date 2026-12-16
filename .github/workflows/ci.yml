@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  heatplan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pytest pyyaml
+      - run: python -m pytest -q
+      - run: python -m heatplan.simulate data/exempelvecka-syntetisk.csv --mode balans
+      - name: YAML går att läsa
+        run: |
+          python - <<'PY'
+          import yaml
+          class L(yaml.SafeLoader): pass
+          L.add_constructor('!include_dir_named', lambda l, n: None)
+          for f in ['ha/packages/claude_home.yaml', 'ha/appdaemon/apps/apps.yaml']:
+              yaml.load(open(f), Loader=L)
+          PY
+
+  panel:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: panel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: panel/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build

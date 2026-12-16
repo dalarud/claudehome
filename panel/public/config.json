@@ -1,0 +1,55 @@
+{
+  "_kommentar": "Panelens koppling till Home Assistant. Ingen token här: filen ligger under /local och kan läsas utan inloggning. Panelen loggar in med HA:s vanliga inloggning första gången.",
+  "hassUrl": "",
+  "language": "sv",
+  "name": "Erik",
+  "outdoor": "sensor.thermia_outdoor_temperature",
+  "alarm": "alarm_control_panel.hemmet",
+  "plan": "sensor.claude_home_varmeplan",
+  "journal": "sensor.claude_home_dagbok",
+  "brief": "sensor.claude_home_morgonbesked",
+  "heatMode": "input_select.claude_home_varmelage",
+  "sceneSelect": "input_select.claude_home_hemlage",
+  "conversationAgent": "conversation.claude",
+  "calendar": "calendar.familjen",
+  "shopping": "todo.inkopslistan",
+  "permissions": [
+    { "entity": "input_boolean.claude_home_far_kora_maskiner", "name": "Köra maskiner när elen är billig" },
+    { "entity": "input_boolean.claude_home_far_ladda_varmvatten", "name": "Ladda varmvatten nattetid" },
+    { "entity": "input_boolean.claude_home_far_andra_varmen", "name": "Ändra värmen" },
+    { "entity": "input_boolean.claude_home_far_styra_elelement", "name": "Slå på elelementet" }
+  ],
+  "home": {
+    "heatRooms": ["vardagsrum", "sovrum", "kallare"],
+    "lights": ["light.kok", "light.hall", "light.vardagsrum"],
+    "now": [
+      { "entity": "sensor.tvattmaskin_tid_kvar", "name": "Tvätten", "note": "Torktumlaren tar vid sedan" },
+      { "entity": "timer.ugnen", "name": "Ugnen", "note": "Timer i köket" },
+      { "entity": "media_player.kok", "name": "Musik i köket" }
+    ]
+  },
+  "rooms": [
+    { "key": "kok", "name": "Kök", "temperature": "sensor.vardagsrum_temperatur", "lights": ["light.kok"], "media": "media_player.kok", "climate": "Element", "presence": "binary_sensor.kok_rorelse" },
+    { "key": "vardagsrum", "name": "Vardagsrum", "temperature": "sensor.vardagsrum_temperatur", "lights": ["light.vardagsrum"], "media": "media_player.frame", "climate": "Element", "presence": "binary_sensor.vardagsrum_rorelse" },
+    { "key": "sovrum", "name": "Sovrum", "temperature": "sensor.sovrum_temperatur", "lights": ["light.sovrum"], "climate": "Element · övervåningen", "warmBelow": 19 },
+    { "key": "barnens_rum", "name": "Barnens rum", "temperature": "sensor.barnens_rum_temperatur", "lights": ["light.barnens_rum"], "climate": "Element", "warmBelow": 20 },
+    { "key": "kallare", "name": "Källare", "temperature": "sensor.kallare_temperatur", "humidity": "sensor.kallare_luftfuktighet", "lights": ["light.kallare"], "climate": "Element och elelement", "warmBelow": 17, "targetHelper": "input_number.kallare_mal" },
+    { "key": "ute", "name": "Ute", "temperature": "sensor.thermia_outdoor_temperature", "lights": ["light.entre"], "climate": "Värmepumpens utegivare" }
+  ],
+  "machines": [
+    { "entity": "sensor.tvattmaskin_status", "name": "Tvättmaskinen" },
+    { "entity": "sensor.torktumlare_status", "name": "Torktumlaren" },
+    { "entity": "sensor.diskmaskin_status", "name": "Diskmaskinen" }
+  ],
+  "timers": ["timer.ugnen", "timer.agg"],
+  "security": {
+    "locks": [{ "entity": "lock.ytterdorr", "name": "Ytterdörren" }, { "entity": "lock.altandorr", "name": "Altandörren" }],
+    "windows": ["binary_sensor.sovrum_fonster", "binary_sensor.kallare_fonster"],
+    "doors": ["binary_sensor.altandorr"],
+    "motion": ["binary_sensor.kok_rorelse", "binary_sensor.vardagsrum_rorelse"],
+    "smoke": ["binary_sensor.hall_rok"],
+    "leak": ["binary_sensor.vp_lackage"],
+    "doorbell": "binary_sensor.dorrklocka",
+    "stove": "binary_sensor.spis"
+  }
+}

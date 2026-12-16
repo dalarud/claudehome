@@ -1,0 +1,206 @@
+// Panelens datamodell. Både demoläget och Home Assistant-läget fyller i samma form,
+// så vyerna vet inte varifrån datan kommer.
+
+export type AlarmMode = 'disarmed' | 'armed_night' | 'armed_away';
+export type AlarmState = AlarmMode | 'arming' | 'pending' | 'triggered' | 'unknown';
+
+export interface Light {
+  id: string;
+  name: string;
+  on: boolean;
+  level: number; // 0–100
+}
+
+export interface Room {
+  key: string;
+  name: string;
+  temp: number | null;
+  target: number | null;
+  warm: boolean; // kallare än det ska vara → accentfärg
+  lamps: string;
+  lightIds: string[];
+  level: number; // 0, 30, 70, 100 (närmaste)
+  media: string;
+  playing: boolean;
+  hasMedia: boolean;
+  climate: string;
+  status: string;
+  hint?: string;
+  summary: string;
+  isMachines?: boolean;
+}
+
+export interface Machine {
+  name: string;
+  state: string;
+  note: string;
+}
+
+export interface NowItem {
+  name: string;
+  value: string;
+  note: string;
+}
+
+export interface Check {
+  id: string;
+  text: string;
+  ok: boolean;
+  action?: string;
+}
+
+export interface SecurityGroup {
+  label: string;
+  value: string;
+  warn: boolean;
+}
+
+export interface HeatMode {
+  key: string;
+  label: string;
+  hint: string;
+}
+
+export interface HeatRoom {
+  name: string;
+  rule: string;
+  now: string;
+  warm: boolean;
+}
+
+export interface HeatPlan {
+  mode: string;
+  modes: HeatMode[];
+  codes: string; // 24 tecken: n p s v, timme 0–23
+  prices: (number | null)[]; // 24 st, öre/kWh
+  nowHour: number;
+  text: string;
+  aria: string;
+  low: string;
+  cost: number | null;
+  baseline: number | null;
+  savedMonth: number | null;
+  status: string; // aktiv | väntar | av | ångrad | skuggläge
+  approved: boolean;
+  shadow: boolean;
+  rooms: HeatRoom[];
+  note?: string;
+}
+
+export interface CalEvent {
+  time: string;
+  title: string;
+}
+
+export interface Timer {
+  id: string;
+  name: string;
+  remaining: number; // sekunder
+  paused: boolean;
+}
+
+export interface ShopItem {
+  id: string;
+  name: string;
+  done: boolean;
+}
+
+export interface JournalEntry {
+  id: string;
+  t: string;
+  text: string;
+  who: string;
+  canUndo: boolean;
+}
+
+export interface Permission {
+  id: string;
+  name: string;
+  on: boolean;
+}
+
+export interface Lesson {
+  text: string;
+  yes: string;
+}
+
+export interface HealthIssue {
+  id: string;
+  text: string;
+  action: string;
+}
+
+export interface Conversation {
+  status: 'idle' | 'listening' | 'thinking' | 'asking' | 'done' | 'error';
+  question: string;
+  reply: string;
+  steps: string[];
+  where: string;
+}
+
+export interface AlarmEvent {
+  title: string;
+  explanation: string;
+  facts: { t: string; text: string; warn: boolean }[];
+  countdown: number | null; // sekunder till sirenen
+}
+
+export interface HomeState {
+  demo: boolean;
+  connected: boolean;
+  error: string | null;
+  name: string;
+  now: Date;
+  outdoor: number | null;
+  alarm: AlarmState;
+  alarmEvent: AlarmEvent | null;
+  brief: { text: string; proposal: string; answered: '' | 'ja' | 'nej' };
+  scenes: string[];
+  scene: string | null;
+  homeLights: Light[];
+  homeHeat: { main: string; mainLabel: string; rows: { name: string; value: string; warm: boolean }[] };
+  nowItems: NowItem[];
+  rooms: Room[];
+  machines: Machine[];
+  security: {
+    checks: Check[];
+    groups: SecurityGroup[];
+    summaryRows: { name: string; value: string; warn: boolean }[];
+    calm: string;
+    guestCode: { title: string; note: string } | null;
+  };
+  heat: HeatPlan;
+  calendar: { today: CalEvent[]; tomorrow: CalEvent[]; note: string };
+  timers: Timer[];
+  shopping: ShopItem[];
+  journal: JournalEntry[];
+  lesson: Lesson | null;
+  permissions: Permission[];
+  health: { title: string; issues: HealthIssue[] };
+  categories: { name: string; state: string }[];
+  conversation: Conversation;
+}
+
+export interface Actions {
+  pickScene(name: string): void;
+  toggleLight(id: string): void;
+  allLightsOff(): void;
+  setRoomLevel(roomKey: string, level: number): void;
+  setRoomTarget(roomKey: string, target: number): void;
+  toggleMedia(roomKey: string): void;
+  answerBrief(yes: boolean): void;
+  setHeatMode(key: string): void;
+  approvePlan(): void;
+  undo(entryId: string): void;
+  togglePermission(id: string): void;
+  answerLesson(yes: boolean): void;
+  toggleShop(id: string): void;
+  toggleTimer(id: string): void;
+  setAlarm(mode: AlarmMode, code: string): Promise<boolean>;
+  alarmAction(kind: 'siren' | 'adults'): void;
+  fixCheck(id: string): void;
+  ask(text: string): void;
+  confirmConversation(yes: boolean): void;
+  undoConversation(): void;
+  resetConversation(): void;
+}

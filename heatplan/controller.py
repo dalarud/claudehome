@@ -14,8 +14,10 @@ Säkerhetsregler (CLAUDE.md):
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any, Protocol
 
 from .explain import change_text, low_text, plan_aria, plan_text
@@ -173,7 +175,13 @@ def parse_prices(raw: Any, unit: str = "ore") -> list[float]:
 
 
 class Controller:
-    def __init__(self, hass: HassPort, config: Config, journal: Journal | None = None):
+    def __init__(
+        self,
+        hass: HassPort,
+        config: Config,
+        journal: Journal | None = None,
+        state_path: str | Path | None = None,
+    ):
         self.hass = hass
         self.cfg = config
         self.journal = journal or Journal()
@@ -183,6 +191,11 @@ class Controller:
         self.approved_day: str | None = None
         self.heater_on = False
         self.last_plan: Plan | None = None
+        # Dagens plan timme för timme (även passerade timmar) och beräknad besparing per dygn.
+        self.day: str | None = None
+        self.day_codes: list[str] = ["n"] * 24
+        self.state_path = Path(state_path) if state_path else None
+        self.daily_saved: dict[str, float] = self._load_state().get("daily_saved", {})
 
     # ---- indata -------------------------------------------------------
     def _float(self, entity: str | None) -> float | None:
@@ -196,6 +209,10 @@ class Controller:
 
     def _on(self, entity: str | None) -> bool:
         return bool(entity) and self.hass.get_state(entity) == "on"
+
+    def today_prices(self) -> list[float]:
+        attrs = self.hass.get_attributes(self.cfg.price_entity) or {}
+        return parse_prices(attrs.get("today"), self.cfg.price_unit)
 
     def prices_from_now(self) -> tuple[list[float], int]:
         now = self.hass.now()
@@ -242,6 +259,12 @@ class Controller:
             prices, mode, start, self.cfg.settings, current_offset=self.applied_offset, hot_water=hot_water
         )
         self.last_plan = plan
+        today = now.date().isoformat()
+        if self.day != today:
+            self.day = today
+            self.day_codes = ["n"] * 24
+        for h in plan.hours[: 24 - start]:
+            self.day_codes[h.hour] = h.code.value
         readings = self.readings()
         outdoor = self._float(self.cfg.outdoor_entity)
         living = next((r.temperature for r in readings if r.key == self.cfg.rooms[0].rule.key), None)
@@ -274,6 +297,10 @@ class Controller:
             reason = {"av": "styrningen är avstängd", "ångrad": "ångrad av familjen", "väntar": "väntar på godkännande"}[status]
         self._set_offset(offset, reason)
         self._basement(first.price_class.value)
+        if today not in self.daily_saved and status == "aktiv":
+            # Första aktiva planen för dygnet räknas. Beräknat, inte uppmätt.
+            self.daily_saved[today] = round(est.saved_kr, 1)
+            self._save_state()
         self._publish(plan, est, mode, status, decision.reasons)
         return {"offset": offset, "status": status, "codes": plan.codes}
 
@@ -406,6 +433,9 @@ class Controller:
             "offsets": plan.offsets,
             "prices": [round(p, 1) for p in plan.prices],
             "today_prices": [round(p, 1) for p in day_prices],
+            "day_codes": "".join(self.day_codes),
+            "day_prices": [round(p, 1) for p in self.today_prices()][:24],
+            "month_saved_kr": self.month_saved(),
             "hours": [h.as_dict() for h in plan.hours[:24]],
             "text": plan_text(plan, est, self.cfg.base_setpoint),
             "aria": plan_aria(plan),
@@ -423,6 +453,27 @@ class Controller:
             ],
         }
         self.hass.set_entity(self.cfg.plan_entity, f"{self.applied_offset:+.1f}", attrs)
+
+    def month_saved(self) -> float:
+        month = self.hass.now().strftime("%Y-%m")
+        return round(sum(v for k, v in self.daily_saved.items() if k.startswith(month)), 1)
+
+    def _load_state(self) -> dict:
+        if self.state_path and self.state_path.exists():
+            try:
+                return json.loads(self.state_path.read_text(encoding="utf-8"))
+            except ValueError:
+                return {}
+        return {}
+
+    def _save_state(self) -> None:
+        if not self.state_path:
+            return
+        # Behåll bara ett år bakåt.
+        keep = sorted(self.daily_saved)[-400:]
+        self.daily_saved = {k: self.daily_saved[k] for k in keep}
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        self.state_path.write_text(json.dumps({"daily_saved": self.daily_saved}, ensure_ascii=False), encoding="utf-8")
 
     def _publish_empty(self, mode) -> None:
         self.hass.set_entity(

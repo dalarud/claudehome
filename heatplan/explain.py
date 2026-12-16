@@ -17,7 +17,7 @@ def day_part(hour: int) -> str:
         return "i morse" if hour < 9 else "på förmiddagen"
     if hour < 12:
         return "på förmiddagen"
-    if hour < 17:
+    if hour < 16:
         return "i eftermiddag"
     return "i kväll"
 

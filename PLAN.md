@@ -2,34 +2,39 @@
 
 Bocka av i ordning. Varje fas ska fungera på egen hand innan nästa börjar.
 
+**Programvaran är skriven** (se `docs/07-programvara.md`): värmestyrningen med tester och simulator,
+HA-paketet, AppDaemon-appen och panelen. Det som återstår är det som bara kan göras i huset:
+hårdvara, inkoppling och verifiering mot den riktiga pumpen. Punkter märkta *(kod klar)* har
+färdig programvara men behöver göras på plats.
+
 ## Fas 0 – Hårdvara och grund
 - [ ] Köp enligt `docs/02-hardvara.md`.
 - [ ] Installera Home Assistant Green vid routern, skapa konto, uppdatera.
-- [ ] Lägg till Nord Pool (SE3, SEK) och Google Calendar.
+- [ ] Lägg till Nord Pool (SE3, SEK) och Google Calendar. *(kod klar: `sensor.claude_home_elpris` i `ha/packages/claude_home.yaml`)*
 - [ ] Koppla in Connect ZBT-2 (Thread för IKEA TIMMERFLOTTE m.fl.).
 - [ ] Sätt upp sensorer: minst vardagsrum, sovrum, barnens rum, källare.
 
 ## Fas 1 – Värmepumpen in i HA (bara läsning)
 - [ ] Följ `docs/03-thermia-modbus.md`: BMS → Modbus TCP/IP, nätverk, fast IP.
 - [ ] Installera Thermia-integration via HACS. Verifiera att avlästa värden stämmer med pumpens display (framledning, börvärde, utetemp, kompressor, varmvatten, tillsats).
-- [ ] Logga en vecka: el, levererad värme, COP, rumstemperaturer, spotpris.
+- [ ] Logga en vecka: el, levererad värme, COP, rumstemperaturer, spotpris. *(kod klar: `ha/tools/export_history.py`)*
 
 ## Fas 2 – Värmestyrning (skrivning, försiktigt)
 - [ ] Identifiera och verifiera de register som behövs (rumstemp-inställning/offset, ev. varmvattenblockering). En skrivning i taget, med loggning.
-- [ ] Implementera algoritmen i `docs/04-varmestyrning-spec.md` som en HA-integration eller AppDaemon/pyscript-app (välj och motivera).
-- [ ] Simulera först mot loggad data ("vad hade hänt i förra veckan?") innan styrning slås på.
+- [x] Implementera algoritmen i `docs/04-varmestyrning-spec.md` som en HA-integration eller AppDaemon/pyscript-app (välj och motivera). → `heatplan/` + AppDaemon, motivering i `docs/07-programvara.md`.
+- [ ] Simulera först mot loggad data ("vad hade hänt i förra veckan?") innan styrning slås på. *(kod klar: `python -m heatplan.simulate`; skuggläge i HA)*
 - [ ] Slå på i läge Komfort, sedan Balans. Följ upp tillsatsen = 0.
 
 ## Fas 3 – Panelen
-- [ ] Webbapp (förslag: Vite + TypeScript, Lit eller Preact) som serveras från HA (`/local` eller som custom panel).
-- [ ] Anslut via `home-assistant-js-websocket` med långlivad token för en dedikerad panelanvändare.
-- [ ] Bygg vyerna i den ordning designen visar: Hem → Värme → Rum → Familjen → Trygghet → Dagboken → Enheter → Vila.
+- [x] Webbapp (förslag: Vite + TypeScript, Lit eller Preact) som serveras från HA (`/local` eller som custom panel). → `panel/`, Vite + TS + Lit.
+- [x] Anslut via `home-assistant-js-websocket` för en dedikerad panelanvändare. Ändrat: HA:s vanliga inloggning i stället för långlivad token, eftersom filer under `/local` kan läsas utan inloggning.
+- [x] Bygg vyerna i den ordning designen visar: Hem → Värme → Rum → Familjen → Trygghet → Dagboken → Enheter → Vila. (Även Larm och Samtal.)
 - [ ] Kioskläge på skärmen (iPad: guidad åtkomst + 80 %-gräns eller laddning via smart kontakt; Android: Fully Kiosk).
 
 ## Fas 4 – Claude
 - [ ] Anthropic-integration med API-nyckel och utgiftstak i Console.
-- [ ] Morgonbesked: genereras en gång per morgon från fakta i HA (temperaturer, plan, kalender) → visas i serif på Hem.
-- [ ] Förslag kräver godkännande i panelen innan något ändras.
+- [ ] Morgonbesked: genereras en gång per morgon från fakta i HA (temperaturer, plan, kalender) → visas i serif på Hem. *(kod klar: automation `claude_home_morgonbesked`)*
+- [x] Förslag kräver godkännande i panelen innan något ändras.
 - [ ] HA:s MCP-server kopplad till Claude-appen för längre samtal.
 - [ ] Röst (Voice Preview Edition) – valfritt.
 

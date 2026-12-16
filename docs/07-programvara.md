@@ -1,0 +1,51 @@
+# Programvaran – hur delarna hänger ihop
+
+```
+Nord Pool ──► sensor.claude_home_elpris ─┐
+Rumsgivare (TIMMERFLOTTE) ───────────────┤
+Thermia via Modbus (fas 1) ──────────────┤
+                                         ▼
+                AppDaemon: varmestyrning.py  ──►  heatplan/ (planerare, vakt, modell)
+                   │  varje timme + när ett rum med hård gräns ändras
+                   ├─► sensor.claude_home_varmeplan   (plan, text, kostnad, status)
+                   ├─► sensor.claude_home_dagbok      (dagens poster, Ångra)
+                   ├─► modbus.write_register          (bara om verifierat + påslaget)
+                   └─► switch (källarens elelement)   (bara billiga timmar + behörighet)
+
+ai_task (Anthropic) 06:30 ──► sensor.claude_home_morgonbesked (text + förslag)
+
+Panelen (webbläsare) ◄── websocket ──► Home Assistant
+   läser: entiteterna ovan + ljus, lås, larm, kalender, att göra
+   gör:   skript (ångra, godkänn, svar, hemläge), light/lock/alarm-tjänster med kod
+```
+
+## Beslut
+
+**Värmen bestäms utan AI.** `heatplan/` är vanlig Python utan beroenden. Samma indata ger alltid samma plan. Claude formulerar morgonbeskedet och svarar på frågor men fattar inga beslut om värmen.
+
+**AppDaemon i stället för egen integration eller pyscript.** Logiken testas utan HA (`pytest`), appen kör i egen process och kan inte fälla HA, och `terminate()` återställer pumpen.
+
+**Skuggläge först.** Så länge `write.verified` är `false` eller `input_boolean.claude_home_skriv_till_pumpen` är av, räknar styrningen och loggar "Skuggläge: …" men skickar inget. Så kan planen följas i panelen i flera veckor innan något skrivs.
+
+**Panelen loggar in som en vanlig HA-användare.** Ingen token i filer under `/local` (de kan läsas utan inloggning). Panelen anropar skript i stället för att avfyra händelser, eftersom bara administratörer får avfyra händelser.
+
+## Algoritmen (heatplan/planner.py)
+
+1. Klassa timmarna: billig / normal / dyr / topp, med percentiler mot dygnet *och* absoluta trösklar (80 / 200 / 300 öre).
+2. Jämnt dygn (spridning < 40 öre) → ingen avvikelse.
+3. Sparblock: dyraste sammanhängande fönstret i varje dyr period, högst lägets antal timmar, minst 150 öre i snitt, minst 2 timmar mellan blocken.
+4. Förvärmning de 3 timmarna före varje block, om de är minst 20 % billigare.
+5. Varmvatten i nattens billigaste 3 sammanhängande timmar (00–07), om behörigheten är på.
+6. Rampning: förskjutningen får öka högst 0,5° per timme – både vid förvärmning och återgång efter sparblock – så att elpatronen inte startar.
+
+Rumsvakten (`guard.py`) körs på varje timme med faktiska temperaturer och avbryter sänkningen om ett rum med hård gräns är nära gränsen, om dess temperatur saknas eller är gammal, eller om ett rum redan ligger under lägets golv. Förvärmning stoppas om tillsatsen är igång.
+
+## Husmodellen (heatplan/thermal.py)
+
+En enkel modell för prognos ("Vardagsrum lägst 20,0° kl 19") och kronor: värmeförlust 0,19 kW/K, värmekapacitet 7,6 kWh/K (tidskonstant 40 h), pumpen höjer högst 0,7°/h, COP 4. Värdena är uppskattade från mätningen 16 dec. **Kalibrera mot loggad data** innan kronorna tas på allvar.
+
+## Mått
+
+- Prognos: `estimate()` jämför planen med samma dygn utan styrning.
+- Utfall enligt specen: `realized_savings()` – faktisk förbrukning mot samma förbrukning till dygnsmedelpris.
+- Månadens besparing i panelen är summan av dagliga *prognoser* för aktiva dygn.
