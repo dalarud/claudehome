@@ -22,6 +22,21 @@ def day_part(hour: int) -> str:
     return "i kväll"
 
 
+def when(plan: Plan, i: int) -> str:
+    """Dagsdel för timme i planen, med "i morgon" när timmen ligger efter midnatt nästa dygn."""
+    h = plan.hours[i]
+    tomorrow = h.index >= 24 - plan.start_hour
+    if not tomorrow or h.hour < 6:
+        return day_part(h.hour)
+    if h.hour < 10:
+        return "i morgon bitti"
+    if h.hour < 12:
+        return "i morgon förmiddag"
+    if h.hour < 16:
+        return "i morgon eftermiddag"
+    return "i morgon kväll"
+
+
 def _span(plan: Plan, a: int, b: int) -> str:
     return f"{plan.hours[a].hour}–{(plan.hours[b - 1].hour + 1) % 24 or 24}"
 
@@ -42,7 +57,7 @@ def plan_text(plan: Plan, est: Estimate | None = None, base_setpoint: float = 21
         parts = [f"Jag håller {fmt_deg(base_setpoint)} hela dagen"]
         if pre:
             a, b = pre[0]
-            parts.append(f"värmer lite extra {day_part(plan.hours[a].hour)} före de dyraste timmarna")
+            parts.append(f"värmer lite extra {when(plan, a)} före de dyraste timmarna")
         if hw:
             parts.append("flyttar varmvattnet till natten, då elen är billigast")
         text = ", ".join(parts[:-1]) + (" och " if len(parts) > 1 else "") + parts[-1] + "."
@@ -53,11 +68,11 @@ def plan_text(plan: Plan, est: Estimate | None = None, base_setpoint: float = 21
 
     a, b = max(saves, key=lambda r: sum(h.price for h in plan.hours[r[0] : r[1]]))
     peak = max(h.price for h in plan.hours[a:b])
-    when = day_part(plan.hours[a].hour)
+    when_ = when(plan, a)
     price_part = (
-        f"Elen kostar över {fmt_num(int(peak // 100), 0)} kr/kWh {when} {_span(plan, a, b)}."
+        f"Elen kostar över {fmt_num(int(peak // 100), 0)} kr/kWh {when_} {_span(plan, a, b)}."
         if peak >= 100
-        else f"Elen är som dyrast {when} {_span(plan, a, b)}."
+        else f"Elen är som dyrast {when_} {_span(plan, a, b)}."
     )
     low = base_setpoint - plan.mode.max_drop
     if est is not None:
@@ -66,7 +81,7 @@ def plan_text(plan: Plan, est: Estimate | None = None, base_setpoint: float = 21
     if pre:
         pa = [r for r in pre if r[1] <= a]
         if pa:
-            pre_part = f"Jag värmer upp huset {day_part(plan.hours[pa[-1][0]].hour)} och "
+            pre_part = f"Jag värmer upp huset {when(plan, pa[-1][0])} och "
     body = (pre_part or "Jag ") + f"låter det svalna till {fmt_deg(low)} under toppen."
     body = body[0].upper() + body[1:]
     return f"{price_part} {body} Barnens rum hålls på 20° hela tiden."

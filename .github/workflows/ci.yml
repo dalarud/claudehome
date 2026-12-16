@@ -15,6 +15,10 @@ jobs:
       - run: pip install pytest pyyaml
       - run: python -m pytest -q
       - run: python -m heatplan.simulate data/exempelvecka-syntetisk.csv --mode balans
+      - name: Paritetsfixturer för panelens planerare är aktuella
+        run: |
+          python tools/gen_parity_fixtures.py
+          git diff --exit-code panel/src/heat/parity.json
       - name: YAML går att läsa
         run: |
           python - <<'PY'

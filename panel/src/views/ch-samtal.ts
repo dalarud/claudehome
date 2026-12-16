@@ -76,7 +76,7 @@ export class ChSamtal extends View {
           ${c.steps.length
             ? html`<div class="steps">${c.steps.map((t) => html`<div><span class="m">${c.status === 'done' ? '✓' : '·'}</span><span>${t}</span></div>`)}</div>`
             : null}
-          ${c.reply && !(c.status === 'done' && c.steps.length) ? html`<p class="reply">${c.reply}</p>` : null}
+          ${c.reply && !(c.status === 'done' && c.steps.length) ? html`<p class="reply" style=${c.status === 'error' ? 'color:var(--accent-text)' : ''}>${c.reply}</p>` : null}
           ${c.status === 'asking'
             ? html`<div style="display:flex;gap:12px;align-items:center">
                 <button class="btn1" style="min-height:56px;padding:0 32px;border-radius:16px;font-size:18px" @click=${() => a.confirmConversation(true)}>Ja, gör det</button>
@@ -85,7 +85,7 @@ export class ChSamtal extends View {
             : null}
           ${c.status === 'done' && c.steps.length
             ? html`<div style="display:flex;gap:16px;align-items:center">
-                <span class="serif" style="font-size:22px">Klart. Säg ”ångra” om något blev fel.</span>
+                <span class="serif" style="font-size:22px">${c.reply || 'Klart. Säg ”ångra” om något blev fel.'}</span>
                 <button class="btn2" style="min-height:48px" @click=${() => a.undoConversation()}>Ångra</button>
               </div>`
             : null}

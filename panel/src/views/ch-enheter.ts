@@ -24,8 +24,16 @@ export class ChEnheter extends View {
       .priv { min-height: 52px; display: flex; align-items: center; gap: 12px; border-top: 1px solid var(--divider); font-size: 16px; }
       .txt { font-size: 16px; line-height: 1.5; }
       .tools { display: flex; gap: 8px; flex-wrap: wrap; }
+      .dot { width: 8px; height: 8px; border-radius: 4px; background: var(--plain); flex-shrink: 0; }
+      .dot.ok { background: var(--ok); }
     `,
   ];
+
+  private issue(i: { id: string; text: string; action: string }) {
+    if (i.action === 'Inställningar') return html`<div class="row"><span>${i.text}</span><a class="btn2" href="#/installningar">${i.action}</a></div>`;
+    if (i.action === 'Försök igen' && this.actions.refresh) return html`<div class="row"><span>${i.text}</span><button class="btn2" @click=${() => this.actions.refresh?.()}>${i.action}</button></div>`;
+    return html`<div class="row"><span>${i.text}</span><a class="btn2" href="#/samtal" @click=${() => this.actions.ask(i.text)}>${i.action}</a></div>`;
+  }
 
   render() {
     const s = this.state;
@@ -35,10 +43,12 @@ export class ChEnheter extends View {
         <main>
           <section class="tile health" aria-label="Husets hälsa">
             <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">${spark(20)}<span class="serif" style="font-size:21px">${s.health.title}</span></div>
-            ${s.health.issues.map((i) => html`<div class="row"><span>${i.text}</span><a class="btn2" href="#/samtal" @click=${() => this.actions.ask(i.text)}>${i.action}</a></div>`)}
+            ${s.health.issues.map((i) => this.issue(i))}
           </section>
           <div class="cats">
-            ${s.categories.map((c) => html`<div class="cat"><span style="font-size:17px">${c.name}</span><span class="muted">${c.state}</span></div>`)}
+            ${s.sources
+              ? s.sources.map((c) => html`<div class="cat"><span style="font-size:17px;display:flex;align-items:center;gap:8px"><i class="dot ${c.ok ? 'ok' : ''}"></i>${c.name}</span><span class="muted">${c.state}</span></div>`)
+              : s.categories.map((c) => html`<div class="cat"><span style="font-size:17px">${c.name}</span><span class="muted">${c.state}</span></div>`)}
           </div>
           <a class="add" href="#/samtal" @click=${() => this.actions.ask('Jag vill lägga till en ny enhet.')}>${plus}Lägg till enhet – säg vad det är</a>
         </main>
@@ -53,11 +63,15 @@ export class ChEnheter extends View {
           </section>
           <section style="display:flex;flex-direction:column;gap:8px">
             <span class="label">Panelen</span>
-            <span class="txt">${s.demo ? 'Demoläge: ingen koppling till huset.' : s.connected ? 'Ansluten till Home Assistant.' : 'Försöker nå Home Assistant…'}</span>
+            <span class="txt">${s.source === 'local'
+              ? 'Fristående läge: riktiga elpriser, väder och värmeplan. Pumpen, lampor och sensorer är inte anslutna.'
+              : s.demo ? 'Demoläge: ingen koppling till huset.' : s.connected ? 'Ansluten till Home Assistant.' : 'Försöker nå Home Assistant…'}</span>
             <div class="tools">
+              <a class="btn1" href="#/installningar">Inställningar</a>
               <a class="btn2" href="#/vila">Vila</a>
-              ${s.demo ? html`<a class="btn2" href="#/larm" @click=${() => this.dispatchEvent(new CustomEvent('demo-alarm', { bubbles: true, composed: true }))}>Prova larm</a>` : null}
-              <button class="btn2" @click=${() => this.dispatchEvent(new CustomEvent('switch-mode', { bubbles: true, composed: true }))}>${s.demo ? 'Anslut till huset' : 'Visa demo'}</button>
+              ${s.demo || s.source === 'local'
+                ? html`<a class="btn2" href="#/larm" @click=${() => this.dispatchEvent(new CustomEvent('demo-alarm', { bubbles: true, composed: true }))}>${s.demo ? 'Prova larm' : 'Larmövning'}</a>`
+                : null}
             </div>
           </section>
         </aside>

@@ -2,20 +2,49 @@
 
 Väggpanelen: Vite + TypeScript + Lit. Byggd efter designskärmarna i `design/` (1280×800). Ytan skalas till skärmen, så den ser likadan ut på en iPad (1180×820) som på en 10"-Android.
 
+## Tre lägen
+
+| Läge | När | Vad som är riktigt |
+|---|---|---|
+| **Fristående** (standard utanför HA) | Nu, innan HA Green och pumpen är på plats | Spotpris SE3 och väder hämtas live. Värmeplanen räknas med samma algoritm som i HA, varje timme, i **skuggläge** (inget skickas till pumpen). Kostnad och besparing beräknas med husmodellen. Dagbok med Ångra, behörigheter, hemlägen, kalender, timers med ljud, inköpslista, larmkod och Claude med egen API-nyckel. Allt sparas på enheten. |
+| **Home Assistant** | När HA är installerat | Allt läses och styrs via HA (se nedan). |
+| **Demo** (`?demo`) | Visa designen | Designens exempeldata. Larmkod 1234. |
+
+Läget väljs under **Enheter → Inställningar** och sparas på enheten. Utan sparat val startar panelen i HA-läge när den serveras från HA (`/local/…`), annars fristående. `?lokal`, `?ha` och `?demo` i adressen tvingar ett läge.
+
+### Fristående läge i detalj
+
+- **Elpris:** elprisetjustnu.se (Nord Pool, kvartspriser → timmedel, öre/kWh exkl. moms). Morgondagens priser hämtas efter 12. Svaren cachas i `localStorage` i en vecka, så panelen klarar ett nätavbrott.
+- **Väder:** Open-Meteo för Norrahammar (57,70 / 14,10). Utetemperaturen per timme används i husmodellen.
+- **Värmeplanen:** `src/heat/heatplan.ts` är en trogen port av `heatplan/` (Python). `src/heat/parity.json` innehåller 89 fall framräknade av Python-koden och testas mot TypeScript-porten (`npm test`), så de två kan inte glida isär. Ändras Python-planeraren: kör `python3 tools/gen_parity_fixtures.py` från repots rot.
+- **Simulerat och märkt så:** lamporna ("simulerat"), rumstemperaturerna ("ber." = beräknat från husmodellen). Sensorer, lås, media och siren kräver HA.
+- **Larm:** kräver en kod som du väljer under Inställningar (sparas som SHA-256, aldrig i klartext). Larmet är bara ett läge i panelen tills HA och sensorerna finns. "Larmövning" under Enheter visar larmvyn; sirenknappen spelar ett larmljud i plattan.
+- **Claude:** klistra in en API-nyckel från console.anthropic.com under Inställningar. Den sparas bara i webbläsaren och anropen går direkt till Anthropic (SDK med `dangerouslyAllowBrowser`). Standardmodell Haiku 5.5 (billigast); Sonnet 5.5 och Opus 5.5 går att välja. Claude skriver morgonbeskedet och svarar i Samtal. Claude kan lägga till på inköpslistan, starta timers, lägga in händelser, byta värmeläge, välja hemläge och tända/släcka (simulerat) – alltid efter att ni sagt ja – men aldrig röra larm eller lås. Utan nyckel fungerar enkla kommandon ändå: "timer 5 min", "köp mjölk och ägg", "vad kostar elen?".
+- **Lägg aldrig upp en sida publikt med en nyckel inlagd i koden.** Här ligger nyckeln bara i den enskilda webbläsaren, aldrig i filerna.
+
 ## Kör lokalt
 
 ```bash
 cd panel
 npm install
-npm run dev          # http://localhost:5173/?demo
+npm run dev          # http://localhost:5173/  (fristående)   ·  /?demo  (demo)
 ```
-
-`?demo` visar demoläget: designens data, alla knappar fungerar lokalt, ingen koppling till huset. Demokoden för larmet är 1234. "Prova larm" under Enheter visar larmvyn.
 
 ```bash
-npm test             # enhetstester (mappning från HA, format, samtal)
+npm test             # planeraren mot Python (paritet), fristående läget, Claude-anrop, HA-mappning
 npm run build        # typkontroll + bygge till dist/
 ```
+
+## På iPaden utan Home Assistant
+
+Panelen är en installerbar webbapp (manifest, ikon, service worker för start utan nät, Screen Wake Lock så att skärmen hålls tänd). Den behöver serveras över **https** för att allt ska fungera (service worker, wake lock). Två vägar:
+
+1. **Statisk hosting (enklast):** lägg `dist/` på t.ex. Netlify, Cloudflare Pages eller GitHub Pages. Inget hemligt finns i filerna. Öppna adressen i Safari på iPaden → Dela → **Lägg till på hemskärmen**. Öppna appen från hemskärmen, gå till Enheter → Inställningar och lägg in API-nyckel och larmkod.
+2. **I hemnätet från en dator:** `npm run build && npx vite preview --host` och öppna `http://<datorns-ip>:4173` på iPaden. Fungerar, men utan service worker och wake lock (kräver https), och larmkoden hashas då med en enklare funktion.
+
+Kiosk på iPad: Inställningar → Hjälpmedel → Guidad åtkomst. Batteri: Optimerad laddning eller en smart kontakt som laddar till 80 %.
+
+När HA Green är på plats: välj läget Home Assistant under Inställningar, eller installera panelen i HA enligt nedan.
 
 ## Vyer
 
@@ -31,6 +60,7 @@ npm run build        # typkontroll + bygge till dist/
 | `#/dagboken` | 9 · Dagboken | Allt som hänt i dag, med Ångra. Claudes behörigheter. |
 | `#/enheter` | 10 · Enheter | Husets hälsa (svarar inte, lågt batteri), kategorier, integritet |
 | `#/varme` | 11 · Värme och elpris | Dagens plan, elpris, lägen, rum och gränser, kostnad |
+| `#/installningar` | – | Läge, namn, elområde, nätavgift, Claude-nyckel och modell, larmkod, ljud, rensa data |
 
 Skärm 1 · Formen är en produktskiss, inte en vy.
 
@@ -61,6 +91,16 @@ src/
   app.ts               skal: backend, routing, skalning, viloläge
   data/model.ts        datamodellen som vyerna ritar
   data/demo.ts         demoläget (designens data)
+  data/local.ts        fristående läget (riktiga priser, väder, plan, lokal lagring)
+  data/sources.ts      elprisetjustnu.se och Open-Meteo, med cache
+  data/claude.ts       Claude direkt från webbläsaren (egen nyckel), verktyg
+  data/settings.ts     inställningar på enheten, larmkodens hash
+  data/sound.ts        timer- och larmljud (WebAudio), notiser
+  heat/heatplan.ts     värmeplaneraren, port av heatplan/ (Python)
+  heat/parity.json     Python-planerarens svar, testas mot porten
+  pwa.ts               service worker och tänd skärm
+public/
+  manifest.webmanifest, sw.js, icons/   installerbar webbapp
   data/ha.ts           websocket mot HA, åtgärder → tjänster/skript
   data/ha-map.ts       rena funktioner: HA-entiteter → datamodell (testas)
   data/config.ts       public/config.json

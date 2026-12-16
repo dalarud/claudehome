@@ -12,8 +12,12 @@ import './views/ch-samtal';
 import './views/ch-dagbok';
 import './views/ch-enheter';
 import './views/ch-vila';
+import './views/ch-installningar';
+import { getMode, setMode } from './data/settings';
+import { unlockAudio } from './data/sound';
+import { keepAwake } from './pwa';
 
-export const ROUTES = ['hem', 'rum', 'varme', 'familjen', 'trygghet', 'dagboken', 'enheter', 'samtal', 'larm', 'vila'] as const;
+export const ROUTES = ['hem', 'rum', 'varme', 'familjen', 'trygghet', 'dagboken', 'enheter', 'samtal', 'larm', 'vila', 'installningar'] as const;
 export type Route = (typeof ROUTES)[number];
 
 export function parseRoute(hash: string): Route {
@@ -22,7 +26,11 @@ export function parseRoute(hash: string): Route {
 }
 
 const IDLE_MS = 3 * 60 * 1000;
-const MODE_KEY = 'claude-home-mode';
+
+/** Serveras panelen från Home Assistant (under /local eller via HACS)? */
+export function servedByHa(path = location.pathname): boolean {
+  return /^\/(local|hacsfiles|api\/)/.test(path);
+}
 
 /**
  * Appens skal: väljer backend (demo eller Home Assistant), routar, skalar
@@ -55,7 +63,11 @@ export class ChApp extends LitElement {
     window.addEventListener('resize', this.fit);
     for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, this.poke, { passive: true });
     this.addEventListener('switch-mode', this.switchMode);
-    this.addEventListener('demo-alarm', () => (this.backend as DemoBackend | null)?.triggerDemoAlarm?.());
+    this.addEventListener('demo-alarm', () => {
+      const b = this.backend as (Backend & { triggerDemoAlarm?: () => void; triggerDrill?: () => void }) | null;
+      (b?.triggerDemoAlarm ?? b?.triggerDrill)?.call(b);
+    });
+    keepAwake();
     this.fit();
     this.poke();
     void this.boot();
@@ -70,10 +82,20 @@ export class ChApp extends LitElement {
 
   private async boot() {
     const params = new URLSearchParams(location.search);
-    const wanted = params.get('demo') !== null ? 'demo' : params.get('ha') !== null ? 'ha' : localStorage.getItem(MODE_KEY) ?? 'auto';
+    let wanted: string =
+      params.get('demo') !== null ? 'demo' : params.get('ha') !== null ? 'ha' : params.get('lokal') !== null || params.get('local') !== null ? 'local' : getMode();
+    // Utan sparat val: Home Assistant om panelen serveras därifrån, annars fristående.
+    if (wanted === 'auto') wanted = servedByHa() ? 'auto' : 'local';
     let backend: Backend;
     if (wanted === 'demo') {
       backend = new DemoBackend();
+    } else if (wanted === 'local') {
+      const { LocalBackend } = await import('./data/local');
+      const local = new LocalBackend();
+      this.backend = local;
+      this.unsub = this.watch(local);
+      await local.start();
+      return;
     } else {
       const { HaBackend } = await import('./data/ha');
       const ha = new HaBackend();
@@ -91,7 +113,11 @@ export class ChApp extends LitElement {
     }
     if (backend instanceof DemoBackend) await backend.start();
     this.backend = backend;
-    this.unsub = backend.subscribe((s) => {
+    this.unsub = this.watch(backend);
+  }
+
+  private watch(backend: Backend) {
+    return backend.subscribe((s) => {
       const wasAlarm = this.hs && (this.hs.alarm === 'pending' || this.hs.alarm === 'triggered');
       this.hs = s;
       const alarm = s.alarm === 'pending' || s.alarm === 'triggered';
@@ -101,8 +127,7 @@ export class ChApp extends LitElement {
   }
 
   private switchMode = () => {
-    const next = this.hs?.demo ? 'ha' : 'demo';
-    localStorage.setItem(MODE_KEY, next);
+    setMode(this.hs?.demo ? 'ha' : 'demo');
     location.search = '';
     location.reload();
   };
@@ -116,10 +141,11 @@ export class ChApp extends LitElement {
   };
 
   private poke = () => {
+    unlockAudio();
     window.clearTimeout(this.idleTimer);
     this.idleTimer = window.setTimeout(() => {
       const alarm = this.hs && (this.hs.alarm === 'pending' || this.hs.alarm === 'triggered');
-      if (!alarm && this.route !== 'samtal') location.hash = '#/vila';
+      if (!alarm && this.route !== 'samtal' && this.route !== 'installningar') location.hash = '#/vila';
     }, IDLE_MS);
   };
 
@@ -138,6 +164,7 @@ export class ChApp extends LitElement {
         case 'samtal': view = html`<ch-samtal .state=${s} .actions=${a}></ch-samtal>`; break;
         case 'dagboken': view = html`<ch-dagbok .state=${s} .actions=${a}></ch-dagbok>`; break;
         case 'enheter': view = html`<ch-enheter .state=${s} .actions=${a}></ch-enheter>`; break;
+        case 'installningar': view = html`<ch-installningar .state=${s} .actions=${a}></ch-installningar>`; break;
         case 'vila': view = html`<ch-vila .state=${s} .actions=${a}></ch-vila>`; break;
         default: view = html`<ch-hem .state=${s} .actions=${a}></ch-hem>`;
       }

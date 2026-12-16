@@ -1,0 +1,232 @@
+import { css, html } from 'lit';
+import { CLAUDE_MODELS, loadSettings, saveSettings, setMode, wipeLocalData, type LocalSettings, type PanelMode } from '../data/settings';
+import { back } from '../icons';
+import { shared, tokens } from '../styles';
+import { View } from './base';
+
+const MODES: { key: PanelMode; label: string; sub: string }[] = [
+  { key: 'local', label: 'Fristående', sub: 'Riktiga elpriser och väder, ingen pump' },
+  { key: 'ha', label: 'Home Assistant', sub: 'När HA Green och pumpen är på plats' },
+  { key: 'demo', label: 'Demo', sub: 'Designens exempeldata' },
+];
+
+/** Inställningar för panelen (främst det fristående läget). */
+export class ChInstallningar extends View {
+  static properties = {
+    ...View.properties,
+    cfg: { state: true },
+    msg: { state: true },
+    keyDraft: { state: true },
+    codeOld: { state: true },
+    codeNew: { state: true },
+    confirmWipe: { state: true },
+    busy: { state: true },
+  };
+  cfg: LocalSettings = loadSettings();
+  msg: Record<string, string> = {};
+  keyDraft = '';
+  codeOld = '';
+  codeNew = '';
+  confirmWipe = false;
+  busy = false;
+
+  static styles = [
+    tokens,
+    shared,
+    css`
+      .screen { gap: 16px; }
+      .top { display: flex; align-items: center; justify-content: space-between; }
+      .back { min-height: 48px; display: flex; align-items: center; gap: 8px; font-size: 16px; color: var(--text2); }
+      h1 { font-size: 26px; font-weight: 400; margin: 0; }
+      .cols { flex-grow: 1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; min-height: 0; }
+      .tile { gap: 10px; overflow: auto; }
+      h2 { font-size: 19px; font-weight: 500; margin: 0; }
+      .choices { display: flex; flex-direction: column; gap: 8px; }
+      .choice { min-height: 60px; padding: 8px 16px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; text-align: left; gap: 2px; font-size: 17px; cursor: pointer; }
+      .choice .sub { font-size: 14px; }
+      .seg { display: flex; gap: 6px; }
+      .seg .choice { min-height: 48px; flex: 1; align-items: center; }
+      label { display: flex; flex-direction: column; gap: 6px; font-size: 15px; color: var(--text3); }
+      input {
+        min-height: 52px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface2); color: var(--text);
+        font: inherit; font-size: 17px; padding: 0 16px; outline: none; width: 100%; box-sizing: border-box;
+      }
+      input:focus { border-color: var(--accent); }
+      .row2 { display: flex; gap: 8px; align-items: flex-end; }
+      .row2 > :first-child { flex-grow: 1; }
+      .msg { font-size: 15px; color: var(--ok); min-height: 20px; }
+      .msg.err { color: var(--accent-text); }
+      .txt { font-size: 15px; line-height: 1.45; color: var(--text2); }
+      .btn1, .btn2 { min-height: 52px; }
+      .danger { border-color: #6a3b2c; color: var(--accent-text); }
+    `,
+  ];
+
+  private save(patch: Partial<LocalSettings>, key: string, text = 'Sparat.') {
+    this.cfg = saveSettings(patch);
+    this.msg = { ...this.msg, [key]: text };
+  }
+
+  private switchMode(m: PanelMode) {
+    setMode(m);
+    const url = new URL(location.href);
+    url.search = '';
+    url.hash = '#/hem';
+    location.replace(url.toString());
+    location.reload();
+  }
+
+  private async saveKey() {
+    const key = this.keyDraft.trim();
+    if (!key) return;
+    this.save({ apiKey: key }, 'key', 'Nyckeln är sparad på den här enheten.');
+    this.keyDraft = '';
+    await this.testKey();
+  }
+
+  private async testKey() {
+    if (!this.cfg.apiKey) return;
+    this.busy = true;
+    this.msg = { ...this.msg, key: 'Testar …' };
+    const { ClaudeClient, friendlyError } = await import('../data/claude');
+    try {
+      const hello = await new ClaudeClient(this.cfg.apiKey, this.cfg.model).ping();
+      this.msg = { ...this.msg, key: `Fungerar. Claude säger: ”${hello}”` };
+    } catch (err) {
+      this.msg = { ...this.msg, key: '!' + friendlyError(err) };
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async saveCode() {
+    const fn = this.actions.setAlarmCode;
+    if (!fn) {
+      this.msg = { ...this.msg, code: '!Larmkoden väljs i Home Assistant i det läget.' };
+      return;
+    }
+    if (!/^\d{4,8}$/.test(this.codeNew)) {
+      this.msg = { ...this.msg, code: '!Koden ska vara 4–8 siffror.' };
+      return;
+    }
+    const ok = await fn(this.codeOld, this.codeNew);
+    this.cfg = loadSettings();
+    this.msg = { ...this.msg, code: ok ? 'Larmkoden är sparad (hashad).' : '!Fel nuvarande kod.' };
+    if (ok) this.codeOld = this.codeNew = '';
+  }
+
+  private async askNotify() {
+    if (!('Notification' in window)) {
+      this.msg = { ...this.msg, notify: '!Notiser finns bara när panelen är tillagd på hemskärmen.' };
+      return;
+    }
+    const r = await Notification.requestPermission();
+    this.msg = { ...this.msg, notify: r === 'granted' ? 'Notiser är på.' : '!Notiser nekades.' };
+  }
+
+  private m(key: string) {
+    const t = this.msg[key];
+    if (!t) return html`<span class="msg"></span>`;
+    return t.startsWith('!') ? html`<span class="msg err">${t.slice(1)}</span>` : html`<span class="msg">${t}</span>`;
+  }
+
+  render() {
+    const s = this.state;
+    const c = this.cfg;
+    const current: PanelMode = s.source ?? (s.demo ? 'demo' : 'ha');
+    const local = current === 'local';
+    return html`<div class="screen">
+      <div class="top">
+        <a class="back" href="#/enheter">${back}Enheter</a>
+        <h1>Inställningar</h1>
+        <span class="muted">Sparas bara på den här enheten</span>
+      </div>
+      <div class="cols">
+        <section class="tile">
+          <h2>Panelens läge</h2>
+          <div class="choices">
+            ${MODES.map(
+              (m) => html`<button class="choice" aria-pressed=${current === m.key ? 'true' : 'false'} @click=${() => current !== m.key && this.switchMode(m.key)}>
+                ${m.label}<span class="sub">${m.sub}</span>
+              </button>`,
+            )}
+          </div>
+          <label>Namn i hälsningen
+            <input .value=${c.name} @change=${(e: Event) => this.save({ name: (e.target as HTMLInputElement).value.trim() || 'Familjen' }, 'base')} />
+          </label>
+          <span class="label">Elområde</span>
+          <div class="seg">
+            ${(['SE1', 'SE2', 'SE3', 'SE4'] as const).map(
+              (a) => html`<button class="choice" aria-pressed=${c.priceArea === a ? 'true' : 'false'} @click=${() => { this.save({ priceArea: a }, 'base'); this.actions.refresh?.(); }}>${a}</button>`,
+            )}
+          </div>
+          <label>Nätavgift, energiskatt och påslag (öre/kWh inkl. moms)
+            <input type="number" inputmode="decimal" .value=${String(c.extraOrePerKwh)}
+              @change=${(e: Event) => this.save({ extraOrePerKwh: Math.max(0, Number((e.target as HTMLInputElement).value) || 0) }, 'base')} />
+          </label>
+          ${this.m('base')}
+          <span class="txt">Plats för väder: ${c.place} (${c.lat}, ${c.lon}). Påslaget ändrar kronorna, inte planen.</span>
+        </section>
+
+        <section class="tile">
+          <h2>Claude</h2>
+          <span class="txt">${c.apiKey
+            ? html`En API-nyckel är sparad (slutar på ”${c.apiKey.slice(-4)}”).`
+            : html`Skapa en nyckel på console.anthropic.com under API keys och klistra in den här. Den sparas bara på den här enheten och används för morgonbesked och samtal.`}</span>
+          <div class="row2">
+            <label>${c.apiKey ? 'Byt nyckel' : 'API-nyckel'}
+              <input type="password" autocomplete="off" placeholder="sk-ant-…" .value=${this.keyDraft}
+                @input=${(e: InputEvent) => (this.keyDraft = (e.target as HTMLInputElement).value)} />
+            </label>
+            <button class="btn1" ?disabled=${!this.keyDraft.trim() || this.busy} @click=${this.saveKey}>Spara</button>
+          </div>
+          ${this.m('key')}
+          <span class="label">Modell</span>
+          <div class="choices">
+            ${CLAUDE_MODELS.map(
+              (m) => html`<button class="choice" aria-pressed=${c.model === m.id ? 'true' : 'false'} @click=${() => this.save({ model: m.id }, 'key', `Modell: ${m.label}.`)}>
+                ${m.label}<span class="sub">${m.note}</span>
+              </button>`,
+            )}
+          </div>
+          <div class="row2">
+            <button class="btn2" ?disabled=${!c.apiKey || this.busy} @click=${this.testKey}>Testa</button>
+            <button class="btn2 danger" ?disabled=${!c.apiKey} @click=${() => this.save({ apiKey: '' }, 'key', 'Nyckeln är borttagen.')}>Ta bort nyckeln</button>
+          </div>
+          <span class="txt">Varje fråga kostar en liten slant på ert Anthropic-konto. Lägg aldrig upp panelen publikt med en nyckel inlagd.</span>
+        </section>
+
+        <section class="tile">
+          <h2>Larmkod</h2>
+          ${local
+            ? html`<span class="txt">${c.alarmCodeHash ? 'En kod är vald. Ange den för att byta.' : 'Välj en kod på 4–8 siffror. Den krävs för att slå på och stänga av larmet.'}</span>
+                <div class="row2">
+                  ${c.alarmCodeHash
+                    ? html`<label>Nuvarande<input type="password" inputmode="numeric" .value=${this.codeOld} @input=${(e: InputEvent) => (this.codeOld = (e.target as HTMLInputElement).value)} /></label>`
+                    : null}
+                  <label>Ny kod<input type="password" inputmode="numeric" .value=${this.codeNew} @input=${(e: InputEvent) => (this.codeNew = (e.target as HTMLInputElement).value)} /></label>
+                  <button class="btn1" @click=${this.saveCode}>Spara</button>
+                </div>
+                ${this.m('code')}`
+            : html`<span class="txt">I det här läget hanteras larmkoden av ${current === 'demo' ? 'demon (1234)' : 'Home Assistant'}.</span>`}
+          <h2 style="margin-top:8px">Ljud och notiser</h2>
+          <div class="seg">
+            <button class="choice" aria-pressed=${c.sound ? 'true' : 'false'} @click=${() => this.save({ sound: true }, 'notify', 'Ljud på.')}>Ljud på</button>
+            <button class="choice" aria-pressed=${!c.sound ? 'true' : 'false'} @click=${() => this.save({ sound: false }, 'notify', 'Ljud av.')}>Ljud av</button>
+            <button class="choice" @click=${this.askNotify}>Notiser</button>
+          </div>
+          ${this.m('notify')}
+          <h2 style="margin-top:8px">På iPaden</h2>
+          <span class="txt">Öppna sidan i Safari, tryck på Dela och välj ”Lägg till på hemskärmen”. Då startar panelen i helskärm, fungerar utan nät en stund och skärmen hålls tänd medan den visas.</span>
+          <div class="grow"></div>
+          ${this.confirmWipe
+            ? html`<div class="row2"><span class="txt">Radera inställningar, nyckel, dagbok och listor?</span>
+                <button class="btn2 danger" @click=${() => { wipeLocalData(); location.reload(); }}>Ja, radera</button>
+                <button class="btn2" @click=${() => (this.confirmWipe = false)}>Avbryt</button></div>`
+            : html`<button class="btn2 danger" @click=${() => (this.confirmWipe = true)}>Rensa all data på enheten</button>`}
+        </section>
+      </div>
+    </div>`;
+  }
+}
+customElements.define('ch-installningar', ChInstallningar);

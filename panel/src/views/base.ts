@@ -18,6 +18,7 @@ export class View extends LitElement {
       .outdoor=${s.outdoor}
       .alarm=${s.alarm}
       ?demo=${s.demo}
+      .badge=${s.source === 'local' ? 'Fristående' : ''}
       ?connected=${s.connected}
     ></ch-header>`;
   }

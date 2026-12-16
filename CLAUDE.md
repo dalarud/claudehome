@@ -25,7 +25,8 @@ Se `docs/` för detaljer och `PLAN.md` för byggordningen. Hur programvaran hän
 
 - `heatplan/` – värmestyrningen i ren Python utan beroenden. Testas med `python3 -m pytest -q`. Simulator: `python3 -m heatplan.simulate <csv>`.
 - `ha/` – HA-paket (`packages/claude_home.yaml`), AppDaemon-appen som kör `heatplan` varje timme, verktyg.
-- `panel/` – webbappen (Vite + TypeScript + Lit). `npm test`, `npm run build`, `npm run dev` och öppna `?demo`.
+- `panel/` – webbappen (Vite + TypeScript + Lit). `npm test`, `npm run build`, `npm run dev` (fristående läge) eller `?demo`.
+- `panel/src/heat/heatplan.ts` är en port av `heatplan/` för fristående läge. Ändra Python först, porta, kör `python3 tools/gen_parity_fixtures.py` och `npm test` (paritetstest).
 - Styrningen kör i **skuggläge** tills `write.verified: true` i `ha/appdaemon/apps/apps.yaml`. Ändra aldrig det utan att registret är verifierat enligt reglerna nedan.
 
 ## Viktiga fakta om huset

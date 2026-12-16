@@ -29,10 +29,12 @@ färdig programvara men behöver göras på plats.
 - [x] Webbapp (förslag: Vite + TypeScript, Lit eller Preact) som serveras från HA (`/local` eller som custom panel). → `panel/`, Vite + TS + Lit.
 - [x] Anslut via `home-assistant-js-websocket` för en dedikerad panelanvändare. Ändrat: HA:s vanliga inloggning i stället för långlivad token, eftersom filer under `/local` kan läsas utan inloggning.
 - [x] Bygg vyerna i den ordning designen visar: Hem → Värme → Rum → Familjen → Trygghet → Dagboken → Enheter → Vila. (Även Larm och Samtal.)
+- [x] Fristående läge för iPad före HA: riktiga elpriser (SE3) och väder, värmeplanen i skuggläge (TypeScript-port med paritetstest mot Python), dagbok med Ångra, kalender, timers, inköpslista, larmkod, Claude med egen nyckel, installerbar webbapp (manifest, offline, tänd skärm).
+- [ ] Publicera panelen över https (t.ex. Netlify/GitHub Pages) och lägg till på iPadens hemskärm. Lägg in API-nyckel och larmkod under Inställningar.
 - [ ] Kioskläge på skärmen (iPad: guidad åtkomst + 80 %-gräns eller laddning via smart kontakt; Android: Fully Kiosk).
 
 ## Fas 4 – Claude
-- [ ] Anthropic-integration med API-nyckel och utgiftstak i Console.
+- [ ] Anthropic-integration med API-nyckel och utgiftstak i Console. (Fristående: nyckeln läggs in i panelens inställningar; sätt utgiftstak i Console.)
 - [ ] Morgonbesked: genereras en gång per morgon från fakta i HA (temperaturer, plan, kalender) → visas i serif på Hem. *(kod klar: automation `claude_home_morgonbesked`)*
 - [x] Förslag kräver godkännande i panelen innan något ändras.
 - [ ] HA:s MCP-server kopplad till Claude-appen för längre samtal.

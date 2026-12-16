@@ -71,7 +71,7 @@ export class ChLarm extends View {
     return html`<div class="frame">
       <header>
         <div class="tag"><i></i>${live ? `LARM · ${mode}` : 'EXEMPEL · SÅ HANTERAR CLAUDE ETT LARM'}</div>
-        <span style="font-size:15px;color:#B7B2A6">${this.coding ? 'Väntar på kod' : live ? 'Mobilerna har fått en notis' : html`<a href="#/trygghet" style="color:#B7B2A6">Tillbaka till Trygghet</a>`}</span>
+        <span style="font-size:15px;color:#B7B2A6">${this.coding ? 'Väntar på kod' : live ? (s.source === 'local' ? 'Övning · bara den här panelen' : 'Mobilerna har fått en notis') : html`<a href="#/trygghet" style="color:#B7B2A6">Tillbaka till Trygghet</a>`}</span>
       </header>
       <div class="wrap">
         <div class="left">

@@ -19,6 +19,19 @@ Panelen (webbläsare) ◄── websocket ──► Home Assistant
    gör:   skript (ångra, godkänn, svar, hemläge), light/lock/alarm-tjänster med kod
 ```
 
+### Fristående läge (före Home Assistant)
+
+```
+elprisetjustnu.se (SE3) ─┐
+Open-Meteo (väder) ──────┤
+                         ▼
+   Panelen i webbläsaren: src/heat/heatplan.ts (samma algoritm, TypeScript)
+     ├─ plan varje timme, skuggläge (ingen pump)  ├─ dagbok, listor, timers, larmkod
+     └─ Claude direkt (egen API-nyckel, verktyg med ja-steg)   → localStorage på enheten
+```
+
+Panelen kan köras på en iPad utan HA och utan pump. Planen räknas på riktiga priser och väder men skickas ingenstans. Python- och TypeScript-planeraren hålls identiska av ett paritetstest: `tools/gen_parity_fixtures.py` skriver Python-svaren till `panel/src/heat/parity.json` och `npm test` jämför. Se `panel/README.md`.
+
 ## Beslut
 
 **Värmen bestäms utan AI.** `heatplan/` är vanlig Python utan beroenden. Samma indata ger alltid samma plan. Claude formulerar morgonbeskedet och svarar på frågor men fattar inga beslut om värmen.
@@ -26,6 +39,10 @@ Panelen (webbläsare) ◄── websocket ──► Home Assistant
 **AppDaemon i stället för egen integration eller pyscript.** Logiken testas utan HA (`pytest`), appen kör i egen process och kan inte fälla HA, och `terminate()` återställer pumpen.
 
 **Skuggläge först.** Så länge `write.verified` är `false` eller `input_boolean.claude_home_skriv_till_pumpen` är av, räknar styrningen och loggar "Skuggläge: …" men skickar inget. Så kan planen följas i panelen i flera veckor innan något skrivs.
+
+**Samma planerare på två ställen.** I HA körs Python-versionen (dygnet runt, även när skärmen är av). Fristående kör panelen TypeScript-porten. Ändringar görs i Python först, sedan i porten, och paritetstestet måste gå igenom.
+
+**Claude från webbläsaren bara i fristående läge.** Nyckeln matas in på plattan och sparas där, aldrig i filerna. I HA-läget går Claude via Anthropic-integrationen i HA.
 
 **Panelen loggar in som en vanlig HA-användare.** Ingen token i filer under `/local` (de kan läsas utan inloggning). Panelen anropar skript i stället för att avfyra händelser, eftersom bara administratörer får avfyra händelser.
 

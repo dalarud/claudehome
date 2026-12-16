@@ -31,6 +31,7 @@ export class ChHeader extends LitElement {
     outdoor: { attribute: false },
     alarm: {},
     demo: { type: Boolean },
+    badge: {},
     connected: { type: Boolean },
   };
   active = 'hem';
@@ -38,6 +39,7 @@ export class ChHeader extends LitElement {
   outdoor: number | null = null;
   alarm: AlarmState = 'disarmed';
   demo = false;
+  badge = '';
   connected = true;
 
   static styles = [
@@ -74,7 +76,7 @@ export class ChHeader extends LitElement {
         <span class="time">${clock(this.now)}</span>
         <span class="date">${shortDate(this.now)} · ${deg(this.outdoor)} ute</span>
         <a class="chip ${alarmClass}" href="#/trygghet">${ALARM_LABEL[this.alarm]}</a>
-        ${this.demo ? html`<span class="chip demo">Demo</span>` : null}
+        ${this.demo || this.badge ? html`<a class="chip demo" href="#/enheter">${this.badge || 'Demo'}</a>` : null}
         ${!this.connected ? html`<span class="chip alert">Ingen kontakt med huset</span>` : null}
       </div>
       <div class="right">

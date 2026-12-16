@@ -10,7 +10,8 @@ Hemmahubb för huset i Norrahammar: väggpanel, smart bergvärme mot spotpris oc
 | **Simulator** – "vad hade hänt förra veckan?" | `python -m heatplan.simulate` | Klar |
 | **Home Assistant** – elpris från Nord Pool, hjälpare, morgonbesked via Claude, skript för panelen, vakthund | `ha/packages/` | Klar, kräver ifyllda id |
 | **AppDaemon-app** som kör styrningen varje timme | `ha/appdaemon/` | Klar |
-| **Panelen** – alla vyer från designen, demoläge och HA-läge | `panel/` | Klar |
+| **Panelen** – alla vyer från designen, fristående läge (iPad utan HA), demoläge och HA-läge | `panel/` | Klar |
+| **Fristående läge** – riktiga elpriser och väder, värmeplanen i skuggläge, dagbok, listor, timers, larmkod och Claude med egen nyckel; installerbar webbapp | `panel/` | Klar, fungerar utan HA och pump |
 | Thermia Modbus-register för skrivning | `ha/packages/thermia_modbus.yaml.example` | **Ej verifierat** – fas 1/2 på plats |
 
 ## Snabbstart
@@ -20,9 +21,11 @@ Hemmahubb för huset i Norrahammar: väggpanel, smart bergvärme mot spotpris oc
 python3 -m pytest -q
 python3 -m heatplan.simulate data/exempelvecka-syntetisk.csv
 
-# Panelen i demoläge
-cd panel && npm install && npm run dev   # öppna http://localhost:5173/?demo
+# Panelen (fristående: riktiga elpriser och väder, ingen HA behövs)
+cd panel && npm install && npm run dev   # öppna http://localhost:5173/   ·  ?demo för exempeldata
 ```
+
+På iPaden utan Home Assistant: se "På iPaden utan Home Assistant" i `panel/README.md`.
 
 Installation i huset: `ha/README.md` och `panel/README.md`.
 

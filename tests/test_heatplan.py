@@ -344,3 +344,14 @@ def test_controller_publishes_whole_day_and_month(tmp_path):
     assert len(attrs["day_prices"]) == 24
     assert attrs["month_saved_kr"] > 0
     assert (tmp_path / "s.json").exists()
+
+
+def test_plan_text_says_tomorrow_for_tomorrows_peak():
+    from heatplan import MODES, build_plan
+    from heatplan.explain import plan_text
+
+    today = [100.0] * 12  # kl 12–23, jämnt
+    tomorrow = [40.0] * 6 + [100.0] * 10 + [320.0, 340.0, 330.0] + [100.0] * 5
+    plan = build_plan(today + tomorrow, MODES["balans"], start_hour=12)
+    text = plan_text(plan)
+    assert "i morgon kväll 16–19" in text

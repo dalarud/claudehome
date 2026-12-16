@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.21.0",
     "home-assistant-js-websocket": "^9.6.0",
     "lit": "^3.3.0"
   },

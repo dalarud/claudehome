@@ -90,6 +90,7 @@ export interface HeatPlan {
 export interface CalEvent {
   time: string;
   title: string;
+  id?: string;
 }
 
 export interface Timer {
@@ -145,8 +146,20 @@ export interface AlarmEvent {
   countdown: number | null; // sekunder till sirenen
 }
 
+export type Source = 'demo' | 'ha' | 'local';
+
+/** Status för en datakälla i fristående läge (visas under Enheter). */
+export interface SourceStatus {
+  name: string;
+  state: string;
+  ok: boolean;
+}
+
 export interface HomeState {
   demo: boolean;
+  /** Varifrån datan kommer. Saknas = härlett från `demo`. */
+  source?: Source;
+  sources?: SourceStatus[];
   connected: boolean;
   error: string | null;
   name: string;
@@ -203,4 +216,14 @@ export interface Actions {
   confirmConversation(yes: boolean): void;
   undoConversation(): void;
   resetConversation(): void;
+  // Finns bara där backenden kan göra det (fristående läge).
+  addTimer?(name: string, seconds: number): void;
+  removeTimer?(id: string): void;
+  addShop?(name: string): void;
+  clearDoneShop?(): void;
+  addEvent?(date: string, time: string, title: string): void;
+  removeEvent?(id: string): void;
+  refresh?(): void;
+  /** Sätt larmkod första gången (fristående läge). */
+  setAlarmCode?(oldCode: string, newCode: string): Promise<boolean>;
 }
