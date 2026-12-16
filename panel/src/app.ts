@@ -16,11 +16,12 @@ import './views/ch-vila';
 import './views/ch-installningar';
 import './views/ch-hemmet';
 import './views/ch-anpassa';
+import './views/ch-karta';
 import { getMode, setMode } from './data/settings';
 import { unlockAudio } from './data/sound';
 import { keepAwake } from './pwa';
 
-export const ROUTES = ['hem', 'hemmet', 'varme', 'familjen', 'trygghet', 'dagboken', 'kopplingar', 'samtal', 'larm', 'vila', 'installningar', 'anpassa', 'claude'] as const;
+export const ROUTES = ['hem', 'hemmet', 'varme', 'familjen', 'trygghet', 'dagboken', 'kopplingar', 'samtal', 'larm', 'vila', 'installningar', 'anpassa', 'claude', 'karta'] as const;
 export type Route = (typeof ROUTES)[number];
 
 /** Gamla adresser som fortfarande ska fungera (bokmärken, Samsungs inloggning). */
@@ -152,7 +153,7 @@ export class ChApp extends LitElement {
     window.clearTimeout(this.idleTimer);
     this.idleTimer = window.setTimeout(() => {
       const alarm = this.hs && (this.hs.alarm === 'pending' || this.hs.alarm === 'triggered');
-      if (!alarm && this.route !== 'samtal' && this.route !== 'installningar' && this.route !== 'kopplingar' && this.route !== 'anpassa' && this.route !== 'claude') location.hash = '#/vila';
+      if (!alarm && this.route !== 'samtal' && this.route !== 'installningar' && this.route !== 'kopplingar' && this.route !== 'anpassa' && this.route !== 'claude' && this.route !== 'karta') location.hash = '#/vila';
     }, IDLE_MS);
   };
 
@@ -172,6 +173,7 @@ export class ChApp extends LitElement {
         case 'trygghet': view = html`<ch-trygghet .state=${s} .actions=${a}></ch-trygghet>`; break;
         case 'larm': view = html`<ch-larm .state=${s} .actions=${a}></ch-larm>`; break;
         case 'samtal': view = html`<ch-samtal .state=${s} .actions=${a}></ch-samtal>`; break;
+        case 'karta': view = html`<ch-karta .state=${s} .actions=${a}></ch-karta>`; break;
         case 'claude': view = html`<ch-claude .state=${s} .actions=${a}></ch-claude>`; break;
         case 'dagboken': view = html`<ch-dagbok .state=${s} .actions=${a}></ch-dagbok>`; break;
         case 'anpassa': view = html`<ch-anpassa .state=${s} .actions=${a}></ch-anpassa>`; break;

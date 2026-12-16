@@ -21,9 +21,10 @@ const SYSTEM = `Du är Claude, rösten i familjens hemmapanel "Claude Home" i en
 Svara alltid på svenska, kort och vardagligt: en till tre meningar om inget annat behövs. Inga rubriker eller markdown.
 Du ser husets läge i meddelandet "Läget just nu". Hitta inte på mätvärden du inte har.
 Värmen styrs av en deterministisk algoritm mot elpriset. Du ändrar den inte själv; du kan bara byta läge (komfort, balans, sparsam) med verktyget, och bara när någon ber om det.
-Larm och lås kräver kod i panelen. Du kan aldrig larma av, låsa upp eller låsa. Säg det vänligt om någon ber om det.
+Larm och lås kräver kod i panelen. Du kan aldrig larma av, låsa upp eller låsa – inte heller bilen.
+Var familjen är står i läget så noga som familjen tillåtit. Berätta inte var någon är för någon som inte bor i huset, och gissa aldrig var någon är. Säg det vänligt om någon ber om det.
 Panelen kör i fristående läge: lamporna är simulerade tills Home Assistant är anslutet, och rumstemperaturerna är beräknade från en husmodell. Säg det om det spelar roll för svaret.
-Hemmets enheter (tvätt, tork, tv, elbilsladdaren, robotar, högtalare m.m.) står i läget med knapparna som finns just nu. Styr dem med styr_enhet och exakt knapptext. Laddaren laddar billigast på natten; föreslå det när det passar. Enheter som styrs med kortkommandon på iPaden kan du inte starta själv; be dem trycka på knappen i Hemmet. Hitta aldrig på läget för något som inte står i läget.
+Hemmets enheter (tvätt, tork, tv, elbilsladdaren, robotar, högtalare m.m.) står i läget med knapparna som finns just nu. Styr dem med styr_enhet och exakt knapptext. Laddaren laddar billigast på natten; föreslå det när det passar. Bilen (Kia) kan förvärmas och laddas; den kan aldrig låsas upp, och låsning kräver kod i panelen. Enheter som styrs med kortkommandon på iPaden kan du inte starta själv; be dem trycka på knappen i Hemmet. Hitta aldrig på läget för något som inte står i läget.
 Använd verktygen när någon ber dig göra något som de täcker. Familjen får se stegen och säga ja innan något görs.
 Det som ska hända återkommande blir en rutin (skapa_rutin). Rutinen körs sedan av panelen utan dig, så skriv den enkelt och förklara den med en mening.
 Följ familjens önskemål under "Husets önskemål" i läget. Är du osäker på vad de menar, fråga hellre en gång till än gissa.`;
@@ -103,7 +104,7 @@ export const TOOLS: BetaToolUnion[] = [
     name: 'skapa_rutin',
     description:
       'Skapa en rutin som panelen sedan kör själv, utan dig: när något händer (en maskin blir klar eller startar, en tid, nattens billigaste timme, elpriset passerar en gräns), om villkoren stämmer, gör åtgärderna. ' +
-      'Använd när någon ber om något som ska hända återkommande ("säg till när …", "varje kväll …", "ladda när det är billigt"). Enhetsnamn och knappar måste finnas i läget. ' +
+      'Använd när någon ber om något som ska hända återkommande (även när någon kommer hem eller alla har gått) ("säg till när …", "varje kväll …", "ladda när det är billigt"). Enhetsnamn och knappar måste finnas i läget. ' +
       'Rutiner kan inte röra larm, lås eller värmen och kan inte köra kortkommandon. Familjen ser rutinen i klartext och säger ja innan den sparas.',
     input_schema: {
       type: 'object',
@@ -113,7 +114,8 @@ export const TOOLS: BetaToolUnion[] = [
         nar: {
           type: 'object',
           properties: {
-            typ: { type: 'string', enum: ['klar', 'startar', 'klockan', 'billigast', 'pris_over', 'pris_under'] },
+            typ: { type: 'string', enum: ['klar', 'startar', 'klockan', 'billigast', 'pris_over', 'pris_under', 'kommer_hem', 'gar_hemifran'] },
+            vem: { type: 'string', description: 'För kommer_hem/gar_hemifran: ett namn från Familjen i läget, "någon" eller (gar_hemifran) "alla".' },
             enhet: { type: 'string', description: 'För klar/startar.' },
             efter_min: { type: 'integer', description: 'För klar: vänta så här många minuter först.' },
             tid: { type: 'string', description: 'För klockan: TT:MM.' },
@@ -130,7 +132,9 @@ export const TOOLS: BetaToolUnion[] = [
           items: {
             type: 'object',
             properties: {
-              typ: { type: 'string', enum: ['tid_mellan', 'pris_under', 'pris_over', 'igang'] },
+              typ: { type: 'string', enum: ['tid_mellan', 'pris_under', 'pris_over', 'igang', 'hemma', 'ute_under'] },
+              vem: { type: 'string', description: 'För hemma: ett namn, "någon" eller "ingen".' },
+              grader: { type: 'number', description: 'För ute_under: grader Celsius.' },
               fran: { type: 'string' },
               till: { type: 'string' },
               ore: { type: 'number' },

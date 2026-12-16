@@ -48,6 +48,8 @@ export interface DeviceControl {
   /** Kortkommando: öppnas som länk direkt på tryck. */
   href?: string;
   primary?: boolean;
+  /** Kräver panelens kod (lås). Rutiner och Claude kan aldrig trycka på den. */
+  code?: boolean;
 }
 
 /** En maskin eller ett föremål i registret, färdigt att visa. */
@@ -68,6 +70,8 @@ export interface DeviceView extends Device {
   meter: { value: number | null; label: string } | null;
   /** Visas bland favoriterna på Hem. */
   favorite?: boolean;
+  /** Var enheten står, för sådant som rör sig (bilen). */
+  geo?: { lat: number; lon: number; at: number | null; text: string } | null;
 }
 
 export interface DefaInfo {
@@ -260,7 +264,44 @@ export interface ClaudeHub {
   notice: { text: string; t: string; who: string } | null;
 }
 
+export interface PersonView {
+  id: string;
+  name: string;
+  initial: string;
+  color: string;
+  where: 'hemma' | 'borta' | 'okant';
+  /** "Hemma", "Borta · 3,2 km bort", "Delar inte sin plats än". */
+  text: string;
+  /** "för 12 min sedan", eller null om ingen position finns. */
+  age: string | null;
+  batt: number | null;
+  pos: { lat: number; lon: number; acc: number | null } | null;
+  /** Hemma/borta kommer från SmartThings-appen. */
+  presence: boolean;
+  /** Kopplad närvaroenhet i SmartThings. */
+  stId: string | null;
+}
+
+export interface PlatsInfo {
+  available: boolean;
+  error: string;
+  home: { lat: number; lon: number };
+  /** Om Claude får se exakta avstånd (annars bara hemma/borta). */
+  claudeSees: boolean;
+}
+
+export interface KiaInfo {
+  configured: boolean;
+  email: string | null;
+  error: string;
+  available: boolean;
+  vehicles: number;
+}
+
 export interface HomeState {
+  kia?: KiaInfo;
+  people?: PersonView[];
+  plats?: PlatsInfo;
   claude?: ClaudeHub;
   demo: boolean;
   /** Varifrån datan kommer. Saknas = härlett från `demo`. */
@@ -366,4 +407,19 @@ export interface Actions {
   dismissNotice?(): void;
   /** Exakt den text som skickas till Claude som "Läget just nu". */
   claudeContext?(): string;
+  // Platser (fristående läge)
+  addPerson?(name: string, color: string): Promise<{ id: string; url: string } | string>;
+  /** Rapportadressen för personens telefon. */
+  personUrl?(id: string): Promise<string>;
+  linkPresence?(id: string, stId: string | null): Promise<string | null>;
+  removePerson?(id: string): Promise<void>;
+  forgetPosition?(id: string): Promise<void>;
+  setHome?(lat: number, lon: number): void;
+  setClaudeSeesPlaces?(on: boolean): void;
+  presenceChoices?(): { id: string; label: string }[];
+  /** Tryck på en knapp som kräver kod (bilens lås). Returnerar fel eller null. */
+  deviceControlWithCode?(id: string, key: string, code: string): Promise<string | null>;
+  /** Kia: logga in med appens e-post, lösenord och pinkod. Returnerar meddelande; "!" först = fel. */
+  kiaLogin?(email: string, password: string, pin: string): Promise<string>;
+  kiaLogout?(): Promise<void>;
 }

@@ -80,6 +80,7 @@ export class ChHem extends View {
     const c = d.controls.find((x) => x.primary) ?? d.controls[0];
     if (!c) return nothing;
     if (c.href) return html`<a class="btn2" href=${c.href} @click=${() => void this.actions.deviceControl?.(d.id, c.key)}>${c.label}</a>`;
+    if (c.code) return html`<a class="btn2" href=${`#/hemmet?enhet=${d.id}`}>${c.label}</a>`;
     const busy = this.busy === d.id + c.key;
     return html`<button class="btn2" ?disabled=${busy} @click=${() => this.press(d, c.key)}>${busy ? '…' : c.label}</button>`;
   }
@@ -225,6 +226,30 @@ export class ChHem extends View {
     </a>`;
   }
 
+  private folk() {
+    const s = this.state;
+    const people = s.people ?? [];
+    const car = s.devices?.find((d) => d.kind === 'bil');
+    const home = people.filter((p) => p.where === 'hemma').length;
+    const right = people.length ? html`<span class="muted">${home === people.length ? 'Alla hemma' : home ? `${home} hemma` : 'Ingen hemma'}</span>` : nothing;
+    return html`<a href="#/karta" class="tile" aria-label="Var är alla">
+      <div class="head"><span class="label">Var är alla</span>${right}</div>
+      ${people.slice(0, 4).map(
+        (p) => html`<div class="dev">
+          <span class="ico" style="border-radius:20px;background:${p.color};color:#1a1714;display:grid;place-items:center;font-weight:600;font-size:17px">${p.initial}</span>
+          <span class="txt"><span class="nm">${p.name}</span><span class="st ${p.where === 'hemma' ? 'on' : ''}">${p.text}${p.age && p.where !== 'hemma' ? ` · ${p.age}` : ''}</span></span>
+        </div>`,
+      )}
+      ${car
+        ? html`<div class="dev">
+            <span class="ico" style="display:grid;place-items:center">${kindIcon('bil', 26)}</span>
+            <span class="txt"><span class="nm">${car.name}</span><span class="st ${car.active ? 'on' : ''}">${car.state}${car.geo ? ` · ${car.geo.text}` : ''}</span></span>
+          </div>`
+        : nothing}
+      ${!people.length && !car ? html`<span class="empty">Lägg till familjen och bilen under Kopplingar, så syns här vem som är hemma och var bilen står.</span>` : nothing}
+    </a>`;
+  }
+
   private familjen() {
     const s = this.state;
     const left = s.shopping.filter((x) => !x.done).length;
@@ -251,6 +276,7 @@ export class ChHem extends View {
     switch (k) {
       case 'huset': return this.huset();
       case 'claude': return this.claude();
+      case 'folk': return this.folk();
       case 'varme': return this.varme();
       case 'elpris': return this.elpris();
       case 'pagar': return this.pagar();

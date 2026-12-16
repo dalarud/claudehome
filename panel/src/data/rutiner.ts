@@ -17,13 +17,18 @@ export type Trigger =
   | { typ: 'klockan'; tid: string; dagar?: number[] }
   | { typ: 'billigast'; fran: string; till: string }
   | { typ: 'pris_over'; ore: number }
-  | { typ: 'pris_under'; ore: number };
+  | { typ: 'pris_under'; ore: number }
+  | { typ: 'kommer_hem'; vem: string }
+  | { typ: 'gar_hemifran'; vem: string };
 
+/** "någon" och "alla" fungerar som vem; annars ett namn. */
 export type Villkor =
   | { typ: 'tid_mellan'; fran: string; till: string }
   | { typ: 'pris_under'; ore: number }
   | { typ: 'pris_over'; ore: number }
-  | { typ: 'igang'; enhet: string; ja: boolean };
+  | { typ: 'igang'; enhet: string; ja: boolean }
+  | { typ: 'hemma'; vem: string; ja: boolean }
+  | { typ: 'ute_under'; grader: number };
 
 export type Atgard =
   | { typ: 'saga'; text: string }
@@ -111,6 +116,10 @@ export function triggerText(t: Trigger): string {
       return `När elen går över ${ore(t.ore)}`;
     case 'pris_under':
       return `När elen går under ${ore(t.ore)}`;
+    case 'kommer_hem':
+      return t.vem === 'någon' ? 'När någon kommer hem' : `När ${t.vem} kommer hem`;
+    case 'gar_hemifran':
+      return t.vem === 'alla' ? 'När alla har gått hemifrån' : t.vem === 'någon' ? 'När någon går hemifrån' : `När ${t.vem} går hemifrån`;
   }
 }
 
@@ -124,6 +133,12 @@ export function villkorText(v: Villkor): string {
       return `elen kostar över ${ore(v.ore)}`;
     case 'igang':
       return `${lower(v.enhet)} ${v.ja ? 'går' : 'inte går'}`;
+    case 'hemma':
+      if (v.vem === 'ingen') return v.ja ? 'ingen är hemma' : 'någon är hemma';
+      if (v.vem === 'någon') return v.ja ? 'någon är hemma' : 'ingen är hemma';
+      return `${v.vem} ${v.ja ? 'är hemma' : 'inte är hemma'}`;
+    case 'ute_under':
+      return `det är under ${v.grader}° ute`;
   }
 }
 
@@ -173,7 +188,18 @@ function tid(v: unknown): string | null {
  * Gör om ett verktygsanrop (skapa_rutin) till en rutin, eller ett fel på
  * svenska som Claude får tillbaka. Enheter måste finnas i Hemmet.
  */
-export function rutinFromInput(input: Record<string, unknown>, enheter: EnhetRef[], find: (q: string) => EnhetRef | undefined): RutinUtkast | string {
+export function rutinFromInput(
+  input: Record<string, unknown>,
+  enheter: EnhetRef[],
+  find: (q: string) => EnhetRef | undefined,
+  personer: string[] = [],
+): RutinUtkast | string {
+  const vem = (v: unknown, extra: string[]): string | null => {
+    const q = String(v ?? '').trim().toLowerCase();
+    if (extra.includes(q)) return q;
+    return personer.find((p) => p.toLowerCase() === q) ?? personer.find((p) => p.toLowerCase().startsWith(q) && q.length >= 2) ?? null;
+  };
+  const vemFel = `Okänd person. Finns: ${personer.join(', ') || 'ingen än (lägg till under Kopplingar → Platser)'}.`;
   const namn = String(input.namn ?? '').trim();
   if (!namn) return 'Rutinen behöver ett kort namn.';
   const enhet = (q: unknown): EnhetRef | string => {
@@ -211,8 +237,15 @@ export function rutinFromInput(input: Record<string, unknown>, enheter: EnhetRef
       nar = { typ: n.typ, ore: Math.round(o) };
       break;
     }
+    case 'kommer_hem':
+    case 'gar_hemifran': {
+      const w = vem(n.vem ?? 'någon', n.typ === 'gar_hemifran' ? ['någon', 'alla'] : ['någon']);
+      if (!w) return vemFel;
+      nar = { typ: n.typ, vem: w };
+      break;
+    }
     default:
-      return 'Okänd sorts start. Välj klar, startar, klockan, billigast, pris_over eller pris_under.';
+      return 'Okänd sorts start. Välj klar, startar, klockan, billigast, pris_over, pris_under, kommer_hem eller gar_hemifran.';
   }
   const om: Villkor[] = [];
   for (const raw of (Array.isArray(input.om) ? input.om : []) as Record<string, unknown>[]) {
@@ -229,6 +262,14 @@ export function rutinFromInput(input: Record<string, unknown>, enheter: EnhetRef
       const d = enhet(raw.enhet);
       if (typeof d === 'string') return d;
       om.push({ typ: 'igang', enhet: d.name, ja: raw.ja !== false });
+    } else if (raw.typ === 'hemma') {
+      const w = vem(raw.vem ?? 'någon', ['någon', 'ingen']);
+      if (!w) return vemFel;
+      om.push({ typ: 'hemma', vem: w, ja: raw.ja !== false });
+    } else if (raw.typ === 'ute_under') {
+      const g = Number(raw.grader);
+      if (!Number.isFinite(g)) return 'Ange gradtalet.';
+      om.push({ typ: 'ute_under', grader: Math.round(g) });
     } else return `Okänt villkor: ${String(raw.typ)}.`;
   }
   const gor: Atgard[] = [];
@@ -303,6 +344,10 @@ export interface Lage {
   priceNow: number | null;
   /** Enhetens namn → går den just nu. */
   running: (enhet: string) => boolean | null;
+  /** Personens namn → hemma (null = vet inte). */
+  hemma?: (vem: string) => boolean | null;
+  personer?: string[];
+  ute?: number | null;
 }
 
 export function villkorOk(v: Villkor, l: Lage): boolean {
@@ -317,6 +362,20 @@ export function villkorOk(v: Villkor, l: Lage): boolean {
       const r = l.running(v.enhet);
       return r === null ? false : r === v.ja;
     }
+    case 'hemma': {
+      const ps = l.personer ?? [];
+      if (!l.hemma || !ps.length) return false;
+      const vals = ps.map((p) => l.hemma!(p));
+      if (v.vem === 'någon' || v.vem === 'ingen') {
+        if (vals.some((x) => x === null) && !vals.some((x) => x === true)) return false;
+        const any = vals.some((x) => x === true);
+        return (v.vem === 'någon') === v.ja ? any : !any;
+      }
+      const r = l.hemma(v.vem);
+      return r === null ? false : r === v.ja;
+    }
+    case 'ute_under':
+      return l.ute !== null && l.ute !== undefined && l.ute < v.grader;
   }
 }
 
@@ -364,6 +423,9 @@ export interface EnhetLage {
   knappar: string[];
   /** Laddeffekt i kW om det är en laddare som laddar. */
   kw?: number | null;
+  /** Bilen: laddnivå i procent och om den står hemma. */
+  soc?: number | null;
+  hemma?: boolean | null;
 }
 
 export interface Forslag {
@@ -386,6 +448,8 @@ export function forslag(o: {
   tomorrow: number[] | null;
   enheter: EnhetLage[];
   rutiner: Rutin[];
+  personer?: { name: string; where: 'hemma' | 'borta' | 'okant' }[];
+  ute?: number | null;
 }): Forslag[] {
   const out: Forslag[] = [];
   const h = o.now.getHours();
@@ -506,6 +570,47 @@ export function forslag(o: {
       },
     });
   }
+  // 6. Alla har gått men tv:n står på.
+  const folk = o.personer ?? [];
+  const tvPa = o.enheter.find((e) => e.kind === 'tv' && e.running && e.knappar.includes('Stäng av'));
+  if (tvPa && folk.length && folk.every((p) => p.where === 'borta') && !har((r) => r.nar.typ === 'gar_hemifran' && r.nar.vem === 'alla')) {
+    out.push({
+      id: 'tv-alla-borta',
+      rubrik: 'Tv:n är på fast ingen är hemma',
+      sag: `${folk.map((p) => p.name).join(' och ')} är borta, men ${tvPa.name} står på.`,
+      forslag: 'Stäng av den nu, och varje gång alla har gått hemifrån?',
+      ja: 'Ja, stäng av',
+      direkt: { typ: 'knapp', enhet: tvPa.name, knapp: 'Stäng av' },
+      rutin: {
+        namn: 'Tv:n av när alla gått',
+        egnaOrd: '',
+        nar: { typ: 'gar_hemifran', vem: 'alla' },
+        om: [],
+        gor: [{ typ: 'knapp', enhet: tvPa.name, knapp: 'Stäng av' }],
+        av: 'Förslag',
+      },
+    });
+  }
+
+  // 7. Kalla morgnar: förvärm bilen.
+  const bil = o.enheter.find((e) => e.kind === 'bil' && e.knappar.includes('Förvärm'));
+  if (bil && o.ute !== null && o.ute !== undefined && o.ute < 2 && !har((r) => r.gor.some((a) => a.typ === 'knapp' && a.enhet === bil.name && a.knapp === 'Förvärm'))) {
+    out.push({
+      id: 'forvarm-bilen',
+      rubrik: 'Kalla morgnar',
+      sag: `Det är ${String(Math.round(o.ute * 10) / 10).replace('.', ',')}° ute. ${bil.name} kan förvärmas från panelen${bil.soc !== null && bil.soc !== undefined ? ` och har ${Math.round(bil.soc)} % i batteriet` : ''}.`,
+      forslag: 'Förvärm bilen 07:00 på vardagar när det är minusgrader och bilen står hemma?',
+      ja: 'Ja, förvärm',
+      rutin: {
+        namn: 'Varm bil på morgonen',
+        egnaOrd: '',
+        nar: { typ: 'klockan', tid: '07:00', dagar: [1, 2, 3, 4, 5] },
+        om: [{ typ: 'ute_under', grader: 0 }],
+        gor: [{ typ: 'knapp', enhet: bil.name, knapp: 'Förvärm' }],
+        av: 'Förslag',
+      },
+    });
+  }
   return out;
 }
 
@@ -528,6 +633,18 @@ export function mallar(enheter: EnhetLage[]): RutinUtkast[] {
     });
   out.push({ namn: 'Varna för dyr el', egnaOrd: '', nar: { typ: 'pris_over', ore: 200 }, om: [], gor: [{ typ: 'saga', text: 'Elen kostar över 2 kr just nu.' }], av: 'Mall' });
   if (tv) out.push({ namn: 'Tv:n av på natten', egnaOrd: '', nar: { typ: 'klockan', tid: '01:00' }, om: [{ typ: 'igang', enhet: tv.name, ja: true }], gor: [{ typ: 'knapp', enhet: tv.name, knapp: 'Stäng av' }], av: 'Mall' });
+  const bil = enheter.find((e) => e.kind === 'bil');
+  if (bil)
+    out.push({
+      namn: 'Varm bil på morgonen',
+      egnaOrd: '',
+      nar: { typ: 'klockan', tid: '07:00', dagar: [1, 2, 3, 4, 5] },
+      om: [{ typ: 'ute_under', grader: 0 }],
+      gor: [{ typ: 'knapp', enhet: bil.name, knapp: 'Förvärm' }],
+      av: 'Mall',
+    });
+  if (tv) out.push({ namn: 'Tv:n av när alla gått', egnaOrd: '', nar: { typ: 'gar_hemifran', vem: 'alla' }, om: [], gor: [{ typ: 'knapp', enhet: tv.name, knapp: 'Stäng av' }], av: 'Mall' });
+  out.push({ namn: 'Välkommen hem', egnaOrd: '', nar: { typ: 'kommer_hem', vem: 'någon' }, om: [{ typ: 'tid_mellan', fran: '16:00', till: '22:00' }], gor: [{ typ: 'saga', text: 'Välkommen hem! Kolla Familjen för kvällens kalender.' }], av: 'Mall' });
   out.push({ namn: 'Sopkvällen', egnaOrd: '', nar: { typ: 'klockan', tid: '19:00', dagar: [3] }, om: [], gor: [{ typ: 'saga', text: 'Soporna ska ut i kväll.' }], av: 'Mall' });
   return out;
 }

@@ -101,5 +101,6 @@ export default async (request: Request, context: Ctx) => {
 export const config = {
   path: '/*',
   // Manifest och ikoner hämtas ibland utan kakor (hemskärmsikonen).
-  excludedPath: ['/manifest.webmanifest', '/icons/*'],
+  // Telefonernas platsrapporter har ingen kaka; de har en egen nyckel i adressen (plats.ts).
+  excludedPath: ['/manifest.webmanifest', '/icons/*', '/plats/rapport/*'],
 };

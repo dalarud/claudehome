@@ -48,6 +48,16 @@ orsak och Ångra. Husets regler hålls av koden och inte av prompten: rutiner ha
 åtgärder för larm, lås eller värme. Vyn visar ordagrant vad som skickas till Claude. När
 Home Assistant tar över blir rutinerna HA-automationer med samma format.
 
+**Bilen och familjen.** Två Edge Functions till, båda bakom kodspärren och med data i
+Netlify Blobs: `kia.ts` (`/kia`) loggar in mot Kia Connect som Kia-appen och hämtar bilens
+läge högst var femte minut. Den kan förvärma, ladda och låsa men aldrig låsa upp. `plats.ts`
+(`/plats`) tar emot positioner från familjens iPhones (Genvägar-automationer, en hemlig token
+per person; bara `/plats/rapport/*` är öppen) och sparar bara den senaste. Panelen räknar
+hemma/borta (150 m eller SmartThings-närvaro). Det matar Dagboken, rutinernas
+`kommer_hem`/`gar_hemifran`/`hemma`, förslagen och kartan (`#/karta`). Claude får bara
+hemma/borta om familjen inte väljer annat. Med Home Assistant motsvaras detta av
+`person.*`, `device_tracker.*` och Kia-integrationen i HA.
+
 ## Beslut
 
 **Värmen bestäms utan AI.** `heatplan/` är vanlig Python utan beroenden. Samma indata ger alltid samma plan. Claude formulerar morgonbeskedet och svarar på frågor men fattar inga beslut om värmen.

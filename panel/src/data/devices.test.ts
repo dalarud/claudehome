@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { commandFromKey, defaCommand, findDevice, importable, kindFromCapabilities, readDefa, readSmartThings, serviceLeft, serviceLine, suggestShortcuts, type DefaConnector, type Device } from './devices';
+import { commandFromKey, defaCommand, kiaCommand, readKia, findDevice, importable, kindFromCapabilities, readDefa, readSmartThings, serviceLeft, serviceLine, suggestShortcuts, type DefaConnector, type Device } from './devices';
 
 const now = new Date('2026-12-16T10:00:00Z');
 
@@ -93,5 +93,40 @@ describe('tv och laddare', () => {
     expect(defaCommand('defa:current:16')).toEqual({ action: 'current', value: 16 });
     expect(defaCommand('defa:current:99')).toBeNull();
     expect(defaCommand('defa:eco:on')).toEqual({ action: 'eco', value: true });
+  });
+});
+
+describe('bilen (Kia)', () => {
+  const v = {
+    id: 'k1', name: 'EV6', model: 'EV6', ev: true, soc: 64, range: 287, charging: false, plugged: true, chargeMin: null, fuel: null,
+    locked: false, climate: false, doorsOpen: false, battery12v: 90, odometer: 12000, lat: 57.7, lon: 14.1, updated: Date.UTC(2026, 11, 16, 9, 50),
+  };
+  const now = new Date(Date.UTC(2026, 11, 16, 10, 0));
+
+  it('visar batteri, räckvidd, plats och knappar, men aldrig upplåsning', () => {
+    const r = readKia(v, 20, now);
+    expect(r.state).toBe('64 % · 287 km');
+    expect(r.note).toContain('Hemma');
+    expect(r.note).toContain('olåst');
+    expect(r.note).toContain('inkopplad');
+    expect(r.controls.map((c) => c.label)).toEqual(['Förvärm', 'Ladda bilen', 'Lås bilen', 'Fråga bilen nu']);
+    expect(r.controls.find((c) => c.key === 'kia:lock')?.code).toBe(true);
+    expect(r.controls.some((c) => /lås upp/i.test(c.label))).toBe(false);
+    expect(r.meter?.value).toBeCloseTo(0.64);
+    // Olåst och långt hemifrån är värt en varning.
+    expect(readKia(v, 4200, now).warn).toBe(true);
+    expect(readKia(v, 4200, now).note).toContain('4,2 km hemifrån');
+    const charging = readKia({ ...v, charging: true, chargeMin: 95, locked: true }, 20, now);
+    expect(charging.state).toBe('Laddar · 64 % · 287 km');
+    expect(charging.note).toContain('fullt om 1 h 35 min');
+    expect(charging.controls.map((c) => c.label)).toEqual(['Förvärm', 'Stoppa laddning', 'Fråga bilen nu']);
+  });
+
+  it('tolkar knapparnas nycklar', () => {
+    expect(kiaCommand('kia:climate:on')).toEqual({ action: 'climate', value: true });
+    expect(kiaCommand('kia:charge:off')).toEqual({ action: 'charge', value: false });
+    expect(kiaCommand('kia:lock')).toEqual({ action: 'lock' });
+    expect(kiaCommand('kia:unlock')).toBeNull();
+    expect(kiaCommand('kia:climate')).toBeNull();
   });
 });

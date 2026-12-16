@@ -25,7 +25,12 @@ export class ChHemmet extends View {
     choices: { state: true },
     confirmRemove: { state: true },
     room: { state: true },
+    codeFor: { state: true },
+    code: { state: true },
   };
+  /** Knappen som väntar på panelens kod (bilens lås). */
+  codeFor: { id: string; key: string; label: string } | null = null;
+  code = '';
   /** Visa bara ett rum (från huset på Hem), annars allt. */
   room = '';
   selected = '';
@@ -39,6 +44,12 @@ export class ChHemmet extends View {
     tokens,
     shared,
     css`
+      .codeform { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: var(--surface2); border-radius: 14px; padding: 12px; }
+      .codeform .txt { width: 100%; }
+      .codeform input {
+        width: 140px; min-height: 48px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--text);
+        font: inherit; font-size: 22px; letter-spacing: 0.3em; text-align: center; outline: none;
+      }
       .screen { gap: 18px; }
       .wrap { flex-grow: 1; display: flex; gap: 20px; min-height: 0; }
       main { flex-grow: 1; overflow: auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 10px; align-content: start; padding-right: 4px; min-width: 0; }
@@ -150,7 +161,32 @@ export class ChHemmet extends View {
     const k = cls ?? (c.primary ? 'btn1' : 'btn2');
     if (c.href) return html`<a class=${k} href=${c.href} @click=${(e: Event) => { e.stopPropagation(); void this.actions.deviceControl?.(d.id, c.key); }}>${c.label}</a>`;
     const busy = this.busy === d.id + c.key;
+    if (c.code)
+      return html`<button class=${k} @click=${(e: Event) => { e.stopPropagation(); this.selected = d.id; this.edit = null; this.code = ''; this.codeFor = { id: d.id, key: c.key, label: c.label }; }}>${c.label}</button>`;
     return html`<button class=${k} ?disabled=${busy} @click=${(e: Event) => { e.stopPropagation(); void this.press(d, c.key); }}>${busy ? '…' : c.label}</button>`;
+  }
+
+  private async sendCode(e: Event) {
+    e.preventDefault();
+    const f = this.codeFor;
+    if (!f) return;
+    this.busy = f.id + f.key;
+    const err = await this.actions.deviceControlWithCode?.(f.id, f.key, this.code);
+    this.busy = '';
+    this.code = '';
+    if (!err) this.codeFor = null;
+    this.errors = { ...this.errors, [f.id]: err ?? '' };
+  }
+
+  private codeForm(d: DeviceView) {
+    const f = this.codeFor;
+    if (!f || f.id !== d.id) return nothing;
+    return html`<form class="codeform" @submit=${(e: Event) => this.sendCode(e)}>
+      <span class="txt">${f.label} kräver panelens kod.</span>
+      <input type="password" inputmode="numeric" autocomplete="off" .value=${this.code} @input=${(e: Event) => (this.code = (e.target as HTMLInputElement).value)} aria-label="Kod" />
+      <button class="btn1" type="submit" ?disabled=${this.busy === f.id + f.key || !this.code}>${this.busy === f.id + f.key ? '…' : f.label}</button>
+      <button class="btn2" type="button" @click=${() => (this.codeFor = null)}>Avbryt</button>
+    </form>`;
   }
 
   private tile(d: DeviceView) {
@@ -183,7 +219,9 @@ export class ChHemmet extends View {
       ${d.meter ? html`<span class="meter bigmeter">${d.meter.value !== null ? html`<span class="bar"><i style="width:${Math.round(d.meter.value * 100)}%"></i></span>` : nothing}<span class="lbl">${d.meter.label}</span></span>` : nothing}
       ${d.note ? html`<span class="soft" style="font-size:16px">${d.note}</span>` : nothing}
       ${d.controls.length ? html`<div class="ctl">${d.controls.map((c) => this.button(d, c))}</div>` : nothing}
+      ${this.codeForm(d)}
       ${err ? html`<span class="err">${err}</span>` : nothing}
+      ${d.geo ? html`<a class="btn2 small" style="align-self:flex-start" href="#/karta">Visa på kartan</a>` : nothing}
       ${d.limits ? html`<span class="limits">${d.limits}</span>` : nothing}
       ${d.notes ? html`<span class="txt">${d.notes}</span>` : nothing}
       ${d.service

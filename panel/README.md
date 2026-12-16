@@ -97,6 +97,42 @@ värmen: Claude märker saker och förklarar dem, familjen bestämmer, och det s
 Rutiner kan inte röra larm, lås eller värmen och kan inte köra kortkommandon. Det formatet
 saknar helt enkelt sådana åtgärder.
 
+### Bilen, familjen och kartan (`#/karta`)
+
+**Bilen (Kia Connect).** Under Kopplingar → Bilen (Kia) loggar du in med Kia-appens e-post,
+lösenord och pinkod. Panelens server (`netlify/edge-functions/kia.ts`) gör samma inloggning
+som Kia-appen och sparar den i Netlify Blobs. Bilen läggs då in i Hemmet och på kartan med
+batteri, räckvidd, laddning, lås, dörrar och plats. Knappar: Förvärm/Stäng av klimat, Ladda
+bilen/Stoppa laddning (när den är inkopplad), Lås bilen och Fråga bilen nu.
+
+- **Upplåsning finns inte**, varken i panelen, för Claude eller i rutiner.
+- **Lås bilen kräver panelens kod.** Claude och rutiner kan inte trycka på knappar som kräver kod.
+- Kia begränsar antalet anrop per dygn. Panelen hämtar därför högst var femte minut, och
+  ”Fråga bilen nu” väcker bilen bara när du ber om det.
+- Kia har inget officiellt gränssnitt för det här. Ändrar Kia sin inloggning kan kopplingen
+  sluta fungera tills servern uppdateras.
+
+**Familjen (Platser).** Var och en läggs till under Kopplingar → Platser och får en egen,
+hemlig rapportadress (`/plats/rapport/<token>`). I sin egen iPhone lägger personen sedan en
+automation i Genvägar: när jag lämnar eller kommer hem (och gärna varje timme) → Hämta aktuell
+plats → Hämta innehåll från URL med POST och JSON `{lat, lon}`. Panelen visar instruktionerna
+steg för steg. Hemma eller borta kan också komma från en närvarosensor i SmartThings-appen.
+
+- Var och en slår på delningen själv i sin egen telefon och kan stänga av den där.
+- Bara senaste positionen sparas, ingen historik. ”Glöm position” raderar den.
+- Positionerna ligger bakom panelens kod. Bara rapportadressen är öppen, och den kräver
+  personens token.
+- Claude ser bara hemma eller borta, utom om familjen slår på ”Claude får se avstånd”.
+
+**Kartan** (`#/karta`, eller rutan *Var är alla* på Hem) visar huset, familjen och bilen
+(med batteri) på en mörk karta (OpenStreetMap/CARTO via Leaflet), med bilens knappar vid
+sidan. Med ”Flytta hemmet” sätter du husets plats, som avgör vad som räknas som hemma (150 m).
+
+**Det hänger ihop med resten:** ”X kom hem” och ”X gick hemifrån” loggas i Dagboken. Rutiner
+kan starta när någon kommer hem, när någon går eller när alla har gått, och de kan ha villkor
+som ”Anna är inte hemma” eller ”det är under 0° ute”. Claude föreslår till exempel att förvärma
+bilen kalla morgnar och att stänga av tv:n när alla har gått, och visar vad panelen såg.
+
 ### Huset och Anpassa (`#/anpassa`)
 
 Hem visar huset som en bild: våningar och rum med temperatur och en ikon per enhet. Det som
@@ -144,9 +180,10 @@ När HA Green är på plats: välj läget Home Assistant under Inställningar, e
 | `#/larm` | 7 · När larmet går | Visas automatiskt när larmet går. Avstängning kräver kod. |
 | `#/samtal` | 8 · Samtal | Fråga Claude. Inget görs förrän du säger ja. |
 | `#/dagboken` | 9 · Dagboken | Allt som hänt i dag, med Ångra. Claudes behörigheter. |
-| `#/kopplingar` | 10 · Enheter | Husets hälsa, alla kopplingar (SmartThings, DEFA, kortkommandon, Claude), integritet |
+| `#/kopplingar` | 10 · Enheter | Husets hälsa, alla kopplingar (SmartThings, DEFA, Kia, Platser, kortkommandon, Claude), integritet |
 | `#/varme` | 11 · Värme och elpris | Dagens plan, elpris, lägen, rum och gränser, kostnad |
 | `#/claude` | – | Förslag med det Claude såg, rutiner, husets regler, insyn i vad Claude ser |
+| `#/karta` | – | Familjen och bilen på kartan, bilens knappar, flytta hemmet |
 | `#/anpassa` | – | Rutorna på Hem, rum per våning, favoriter, färgtema och bakgrund |
 | `#/installningar` | – | Läge, namn, elområde, nätavgift, Claude-nyckel och modell, larmkod, ljud, rensa data |
 
@@ -182,6 +219,9 @@ src/
   data/local.ts        fristående läget (riktiga priser, väder, plan, lokal lagring)
   data/sources.ts      elprisetjustnu.se och Open-Meteo, med cache
   data/claude.ts       Claude direkt från webbläsaren (egen nyckel), verktyg
+  data/rutiner.ts      rutiner, villkor, förslag och mallar (utan AI)
+  data/kia.ts          bilen via /kia (panelens server)
+  data/plats.ts        familjens platser via /plats, avstånd och hemma/borta
   data/settings.ts     inställningar på enheten, larmkodens hash
   data/sound.ts        timer- och larmljud (WebAudio), notiser
   heat/heatplan.ts     värmeplaneraren, port av heatplan/ (Python)

@@ -56,6 +56,14 @@ const connector = () => ({
   power: defa.state === 'Charging' ? 7.2 : 0, session: 12.4, maxCurrent: 16, currents: [6, 10, 16, 20], eco: false, error: 'NoError',
 });
 
+// Kia och Platser bakom panelens server. Avstängda om inget test slår på dem.
+const kia = { on: false, locked: false, commands: [] as unknown[] };
+const car = () => ({
+  id: 'k1', name: 'EV6', model: 'EV6', ev: true, soc: 64, range: 287, charging: false, plugged: false, chargeMin: null, fuel: null,
+  locked: kia.locked, climate: false, doorsOpen: false, battery12v: 90, odometer: 12000, lat: 57.73, lon: 14.1, updated: Date.now() - 60_000,
+});
+const plats = { on: false, people: [] as { id: string; name: string; color: string; stId: string | null; pos: unknown }[] };
+
 function fakeFetch(calls: string[]): typeof fetch {
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -88,6 +96,17 @@ function fakeFetch(calls: string[]): typeof fetch {
       st.commands.push(JSON.parse(String(init?.body)));
       return new Response('{}', { status: 200 });
     }
+    if (url.startsWith('/kia') && !kia.on) return new Response('', { status: 404 });
+    if (url === '/kia/status') return new Response(JSON.stringify({ configured: true, email: 'e…@x.se', vehicles: 1, error: '' }), { status: 200 });
+    if (url.startsWith('/kia/vehicles')) return new Response(JSON.stringify({ vehicles: [car()], at: Date.now() }), { status: 200 });
+    if (url === '/kia/command') {
+      const c = JSON.parse(String(init?.body));
+      kia.commands.push(c);
+      if (c.action === 'lock') kia.locked = true;
+      return new Response('{"ok":true}', { status: 200 });
+    }
+    if (url.startsWith('/plats') && !plats.on) return new Response('', { status: 404 });
+    if (url === '/plats') return new Response(JSON.stringify({ people: plats.people }), { status: 200 });
     if (url.includes('elprisetjustnu')) {
       const m = url.match(/(\d{4})\/(\d{2})-(\d{2})_SE3/)!;
       if (m[3] === '17') return new Response('', { status: 404 });
@@ -429,5 +448,55 @@ describe('fristående läge', () => {
     expect(defa.commands.length).toBe(n);
     expect(b.actions.claudeContext!()).toContain('rutiner får inte trycka på knappar');
     b.stop();
+  });
+
+  it('bilen och familjen: kartan, låset med kod och rutiner när någon kommer hem', async () => {
+    kia.on = true;
+    plats.on = true;
+    kia.locked = false;
+    kia.commands = [];
+    const at = Date.now() - 5 * 60_000;
+    plats.people = [
+      { id: 'p1', name: 'Erik', color: '#d97757', stId: null, pos: { lat: 57.73, lon: 14.1, acc: 20, batt: 55, event: '', at } },
+      { id: 'p2', name: 'Anna', color: '#6f9fc8', stId: null, pos: null },
+    ];
+    const { b } = await boot();
+    await vi.advanceTimersByTimeAsync(10);
+    await flush();
+    const bil = b.state.devices!.find((d) => d.kind === 'bil')!;
+    expect(bil.name).toBe('Bilen');
+    expect(bil.state).toBe('64 % · 287 km');
+    expect(bil.geo).toMatchObject({ lat: 57.73, lon: 14.1 });
+    expect(b.state.people!.map((p) => [p.name, p.where, p.text])).toEqual([
+      ['Erik', 'borta', 'Borta · 3,3 km bort'],
+      ['Anna', 'okant', 'Delar inte sin plats än'],
+    ]);
+    // Claude ser bara hemma/borta tills familjen säger annat.
+    expect(b.actions.claudeContext!()).toContain('Erik borta, Anna okänt var');
+    expect(b.actions.claudeContext!()).not.toMatch(/3,3 km|km hemifrån/);
+    expect(b.actions.claudeContext!()).toContain('inte hemma')
+
+    // Låset kräver kod: ingen knapptryckning utan.
+    expect(await b.actions.deviceControl!(bil.id, 'kia:lock')).toMatch(/kod/i);
+    expect(kia.commands).toEqual([]);
+    expect(await b.actions.setAlarmCode!('', '2468')).toBe(true);
+    expect(await b.actions.deviceControlWithCode!(bil.id, 'kia:lock', '1111')).toBe('Fel kod.');
+    expect(kia.commands).toEqual([]);
+    expect(await b.actions.deviceControlWithCode!(bil.id, 'kia:lock', '2468')).toBeNull();
+    expect(kia.commands).toEqual([{ id: 'k1', action: 'lock' }]);
+
+    // Rutin: när Erik kommer hem.
+    const run = (b as unknown as { run(c: unknown): Promise<{ ok: boolean; result: string }> }).run.bind(b);
+    const r = await run({ id: '9', name: 'skapa_rutin', input: { namn: 'Hej Erik', nar: { typ: 'kommer_hem', vem: 'Erik' }, gor: [{ typ: 'saga', text: 'Välkommen hem, Erik!' }] } });
+    expect(r.ok).toBe(true);
+    plats.people[0].pos = { lat: 57.7001, lon: 14.1, acc: 20, batt: 54, event: 'kommer', at: Date.now() };
+    await vi.advanceTimersByTimeAsync(61_000);
+    await flush();
+    expect(b.state.people![0].where).toBe('hemma');
+    expect(b.state.journal.some((e) => e.text === 'Erik kom hem.')).toBe(true);
+    expect(b.state.claude!.notice?.text).toBe('Välkommen hem, Erik!');
+    b.stop();
+    kia.on = false;
+    plats.on = false;
   });
 });

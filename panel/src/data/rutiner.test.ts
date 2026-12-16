@@ -91,4 +91,35 @@ describe('rutiner', () => {
     const r: Rutin = { ...m, id: 'r', pa: true, skapad: 0, antal: 0 };
     expect(forslag({ now, today: null, tomorrow: null, enheter: [tv], rutiner: [r] })).toEqual([]);
   });
+
+  it('förstår familjen: kommer hem, går hemifrån, hemma och kyla', () => {
+    const r = rutinFromInput(
+      { namn: 'Välkommen', nar: { typ: 'kommer_hem', vem: 'erik' }, om: [{ typ: 'hemma', vem: 'Anna', ja: false }, { typ: 'ute_under', grader: -5 }], gor: [{ typ: 'saga', text: 'Hej!' }] },
+      enheter,
+      find,
+      ['Erik', 'Anna'],
+    );
+    expect(describeRutin(r as Rutin)).toBe('När Erik kommer hem, om Anna inte är hemma och det är under -5° ute: säg ”Hej!”');
+    expect(rutinFromInput({ namn: 'x', nar: { typ: 'kommer_hem', vem: 'Olle' }, gor: [{ typ: 'saga', text: 'a' }] }, enheter, find, ['Erik'])).toMatch(/Okänd person/);
+    expect(rutinFromInput({ namn: 'x', nar: { typ: 'gar_hemifran', vem: 'alla' }, gor: [{ typ: 'saga', text: 'a' }] }, enheter, find, ['Erik'])).toMatchObject({ nar: { vem: 'alla' } });
+
+    const hemma: Record<string, boolean | null> = { Erik: true, Anna: false };
+    const l = { now: new Date(2026, 11, 16, 8), priceNow: 50, running: () => null, hemma: (v: string) => hemma[v] ?? null, personer: ['Erik', 'Anna'], ute: -7 };
+    expect(villkorOk({ typ: 'hemma', vem: 'Anna', ja: false }, l)).toBe(true);
+    expect(villkorOk({ typ: 'hemma', vem: 'någon', ja: true }, l)).toBe(true);
+    expect(villkorOk({ typ: 'hemma', vem: 'ingen', ja: true }, l)).toBe(false);
+    expect(villkorOk({ typ: 'ute_under', grader: -5 }, l)).toBe(true);
+    expect(villkorOk({ typ: 'ute_under', grader: -10 }, l)).toBe(false);
+  });
+
+  it('föreslår förvärmning när det är kallt och tv:n av när alla gått', () => {
+    const e: EnhetLage[] = [
+      { id: 'b', name: 'Bilen', kind: 'bil', running: false, knappar: ['Förvärm', 'Fråga bilen nu'], soc: 71, hemma: true },
+      { id: 'tv', name: 'The Frame', kind: 'tv', running: true, knappar: ['Stäng av'] },
+    ];
+    const f = forslag({ now: new Date(2026, 11, 16, 9), today: null, tomorrow: null, enheter: e, rutiner: [], personer: [{ name: 'Erik', where: 'borta' }, { name: 'Anna', where: 'borta' }], ute: -6 });
+    expect(f.find((x) => x.id === 'forvarm-bilen')?.sag).toBe('Det är -6° ute. Bilen kan förvärmas från panelen och har 71 % i batteriet.');
+    expect(f.find((x) => x.id === 'tv-alla-borta')?.sag).toBe('Erik och Anna är borta, men The Frame står på.');
+    expect(mallar(e).map((m) => m.namn)).toEqual(expect.arrayContaining(['Varm bil på morgonen', 'Tv:n av när alla gått', 'Välkommen hem']));
+  });
 });

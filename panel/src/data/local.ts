@@ -24,15 +24,17 @@ import {
 } from '../heat/heatplan';
 import { ClaudeClient, describeCall, friendlyError, type ToolCall } from './claude';
 import {
-  brandOf, commandFromKey, cycleMeter, DEFAULT_ROOM, defaCommand, findDevice, importable, kindFromCapabilities, KINDS, readDefa, readSmartThings,
+  brandOf, commandFromKey, kiaCommand, readKia, type KiaVehicle, cycleMeter, DEFAULT_ROOM, defaCommand, findDevice, importable, kindFromCapabilities, KINDS, readDefa, readSmartThings,
   seedDevices, serviceLeft, serviceLine, shortcutUrl, stCapabilities, VIA_LABEL, type DefaConnector, type Device, type DeviceReading,
   type StStatus,
 } from './devices';
 import { DefaClient, DefaError } from './defa';
+import { KiaClient, KiaError } from './kia';
+import { ageText, distanceM, PlatsClient, PlatsError, whereIs, type PlatsPerson, type Where } from './plats';
 import { deg } from './format';
 import type {
   Actions, AlarmMode, AlarmState, CalEvent, DeviceView, HeatPlan, HomeState, JournalEntry, Machine, Permission, Room, ShopItem,
-  DefaInfo, SmartThingsInfo, SourceStatus,
+  DefaInfo, SmartThingsInfo, SourceStatus, KiaInfo, PersonView,
 } from './model';
 import { SmartThingsClient, SmartThingsError, stFriendly } from './smartthings';
 import { checkCode, hashCode, loadSettings, onSettings, saveSettings, type LocalSettings } from './settings';
@@ -126,6 +128,12 @@ interface Persisted {
   stIgnored?: string[];
   /** DEFA-uttag som tagits bort ur Hemmet. */
   defaIgnored?: string[];
+  /** Kia-bilar som tagits bort ur Hemmet. */
+  kiaIgnored?: string[];
+  /** Senast kända hemma/borta per person, för att märka när någon kommer eller går. */
+  whereWas?: Record<string, Where>;
+  /** Claude får se avstånd hemifrån (annars bara hemma/borta). */
+  claudeSeesPlaces?: boolean;
   // Claude-hubben
   rutiner?: Rutin[];
   regler?: Regler;
@@ -234,10 +242,26 @@ export class LocalBackend extends Backend {
   private defaCheckedAt = 0;
   private defaPolledAt = 0;
   private defaBusy = false;
+  private kia: KiaClient;
+  private kiaInfo: KiaInfo = { configured: false, email: null, error: '', available: true, vehicles: 0 };
+  private kiaStatus: Record<string, KiaVehicle> = {};
+  private kiaPolledAt = 0;
+  private kiaBusy = false;
+  private kiaAgain = false;
+  private plats: PlatsClient;
+  private people: PlatsPerson[] = [];
+  private platsInfo = { available: true, error: '' };
+  private platsPolledAt = 0;
+  private platsBusy = false;
+  /** Närvarogivare i SmartThings (telefoner): id → namn, och om de är hemma. */
+  private stPresence: { id: string; label: string }[] = [];
+  private presence: Record<string, boolean> = {};
 
   constructor(private fetcher: typeof fetch = (...a) => fetch(...a)) {
     super();
     this.st = new SmartThingsClient(fetcher);
+    this.kia = new KiaClient(fetcher);
+    this.plats = new PlatsClient(fetcher);
     this.defa = new DefaClient(fetcher);
     const now = new Date();
     this.p = this.load(now);
@@ -310,6 +334,8 @@ export class LocalBackend extends Backend {
     void this.ensureBrief();
     void this.pollSmartThings(true);
     void this.pollDefa(true);
+    void this.pollKia(true);
+    void this.pollPlats();
   }
 
   stop(): void {
@@ -351,6 +377,8 @@ export class LocalBackend extends Backend {
     const charging = Object.values(this.defaStatus).some((c) => c.chargingState === 'Charging');
     if (now.getTime() - this.defaPolledAt > (charging ? 20_000 : 60_000) && (typeof document === 'undefined' || document.visibilityState !== 'hidden'))
       void this.pollDefa();
+    if (now.getTime() - this.kiaPolledAt > 5 * 60_000 && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) void this.pollKia();
+    if (now.getTime() - this.platsPolledAt > 60_000 && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) void this.pollPlats();
 
     if (now.getMinutes() !== this.lastMinute) {
       this.lastMinute = now.getMinutes();
@@ -618,6 +646,9 @@ export class LocalBackend extends Backend {
       categories: sources.map((x) => ({ name: x.name, state: x.state })),
       conversation: this.state?.conversation ?? emptyConversation('Panelen'),
       claude: this.claudeHub(now),
+      kia: this.kiaInfo,
+      people: this.peopleViews(now),
+      plats: { ...this.platsInfo, home: this.home(), claudeSees: !!this.p.claudeSeesPlaces },
     };
   }
 
@@ -631,6 +662,8 @@ export class LocalBackend extends Backend {
       { name: 'Värmepumpen', ok: false, state: 'Inte ansluten · egen kurva 37/22' },
       { name: 'SmartThings', ok: this.stInfo.configured && !this.stInfo.error, state: this.stState() },
       { name: 'DEFA-laddaren', ok: this.defaInfo.configured && !this.defaInfo.error, state: this.defaState() },
+      { name: 'Bilen (Kia)', ok: this.kiaInfo.configured && !this.kiaInfo.error, state: !this.kiaInfo.available ? 'Bara på den publicerade panelen' : !this.kiaInfo.configured ? 'Inte inloggat' : this.kiaInfo.error || `${this.kiaInfo.vehicles === 1 ? 'En bil' : this.kiaInfo.vehicles + ' bilar'} · ${this.kiaInfo.email ?? ''}` },
+      { name: 'Platser', ok: !this.platsInfo.error, state: !this.platsInfo.available ? 'Bara på den publicerade panelen' : this.platsInfo.error || (this.people.length ? `${this.people.length} ${this.people.length === 1 ? 'person' : 'personer'} · ${this.people.filter((p) => p.pos || p.stId).length} delar` : 'Ingen tillagd') },
       { name: 'Dreame och Nest', ok: (this.p.devices ?? []).some((d) => d.via === 'genvag'), state: 'Kortkommandon på iPaden' },
       { name: 'Larm', ok: !!this.cfg.alarmCodeHash, state: this.cfg.alarmCodeHash ? 'Kod vald · ingen siren' : 'Ingen kod vald' },
       { name: 'Lagring', ok: true, state: 'Bara på den här enheten' },
@@ -651,6 +684,12 @@ export class LocalBackend extends Backend {
       const c = d.defaId ? this.defaStatus[d.defaId] : undefined;
       if (!c) return { state: this.defaInfo.error ? 'Ingen kontakt' : 'Hämtar …', note: this.defaInfo.error, warn: !!this.defaInfo.error, running: false, doneAt: null, controls: [] };
       return readDefa(c);
+    }
+    if (d.via === 'kia') {
+      if (!this.kiaInfo.configured) return { state: 'Kia ej inloggat', note: 'Logga in under Kopplingar', warn: false, running: false, doneAt: null, controls: [] };
+      const v = d.kiaId ? this.kiaStatus[d.kiaId] : undefined;
+      if (!v) return { state: this.kiaInfo.error ? 'Ingen kontakt' : 'Hämtar …', note: this.kiaInfo.error, warn: !!this.kiaInfo.error, running: false, doneAt: null, controls: [] };
+      return readKia(v, v.lat !== null && v.lon !== null ? distanceM({ lat: v.lat, lon: v.lon }, this.home()) : null, now);
     }
     if (d.via === 'genvag') {
       return {
@@ -682,7 +721,8 @@ export class LocalBackend extends Backend {
         service: serviceLine(d, today),
         serviceDue: left !== null && left <= 0,
         limits: r.limits ?? '',
-        meter: (r.doneAt ? cycleMeter(this.p.runSince?.[d.id] ?? null, r.doneAt, now) : r.meter) ?? null,
+        meter: (r.doneAt && d.via !== 'kia' ? cycleMeter(this.p.runSince?.[d.id] ?? null, r.doneAt, now) : r.meter) ?? null,
+        geo: this.geoOf(d, now),
       };
     });
   }
@@ -691,6 +731,8 @@ export class LocalBackend extends Backend {
     const out: { id: string; text: string; action: string }[] = [];
     if (this.stInfo.error && devices.some((d) => d.via === 'smartthings' && d.stId)) out.push({ id: 'st', text: `SmartThings: ${this.stInfo.error}`, action: 'Kopplingar' });
     if (this.defaInfo.error && this.defaInfo.configured) out.push({ id: 'defa', text: `DEFA: ${this.defaInfo.error}`, action: 'Kopplingar' });
+    if (this.kiaInfo.error && this.kiaInfo.configured) out.push({ id: 'kia', text: `Kia: ${this.kiaInfo.error}`, action: 'Kopplingar' });
+    for (const d of devices.filter((x) => x.warn && x.via === 'kia')) out.push({ id: 'dev-' + d.id, text: `${d.name}: ${d.note}`, action: 'Hemmet' });
     for (const d of devices.filter((x) => x.serviceDue && x.lastService)) out.push({ id: 'svc-' + d.id, text: `${d.name}: ${d.service}`, action: 'Hemmet' });
     for (const d of devices.filter((x) => x.warn && x.via === 'smartthings' && x.stId)) out.push({ id: 'dev-' + d.id, text: `${d.name}: ${d.state.toLowerCase()}`, action: 'Hemmet' });
     return out;
@@ -757,6 +799,16 @@ export class LocalBackend extends Backend {
         this.stInfo.error = err;
         this.noticeFinished(linked.filter((d) => ['tvatt', 'tork', 'disk', 'dammsugare', 'grasklippare'].includes(d.kind)));
       }
+      const pres = this.people.map((p) => p.stId).filter((x): x is string => !!x);
+      if (this.stInfo.configured && pres.length) {
+        const res = await Promise.allSettled(pres.map((sid) => this.st.deviceStatus(sid)));
+        res.forEach((r, i) => {
+          if (r.status !== 'fulfilled') return;
+          const v = (r.value as { components?: { main?: Record<string, Record<string, { value?: unknown }>> } }).components?.main?.presenceSensor?.presence?.value;
+          if (v === 'present' || v === 'not present') this.presence[pres[i]] = v === 'present';
+        });
+        this.noticePeople();
+      }
     } finally {
       this.stBusy = false;
       this.refreshState();
@@ -785,6 +837,9 @@ export class LocalBackend extends Backend {
     } catch {
       return;
     }
+    this.stPresence = list
+      .filter((x) => stCapabilities(x).some((c) => /presenceSensor/i.test(c)))
+      .map((x) => ({ id: x.deviceId, label: x.label || x.name || 'Telefon' }));
     const mine = (this.p.devices ??= []);
     const ignored = new Set(this.p.stIgnored ?? []);
     const taken = new Set(mine.map((d) => d.stId).filter(Boolean));
@@ -902,13 +957,13 @@ export class LocalBackend extends Backend {
     const running = (this.p.running ??= {});
     let changed = false;
     for (const d of linked) {
-      const r = d.via === 'defa' ? readDefa(this.defaStatus[d.defaId!] ?? null) : readSmartThings(d.kind, this.stStatus[d.stId!] ?? null, now);
+      const r = d.via === 'defa' || d.via === 'kia' ? this.reading(d, now) : readSmartThings(d.kind, this.stStatus[d.stId!] ?? null, now);
       const was = running[d.id];
       if (was === false && r.running) void this.rutinEvent('startar', d.name);
       if (was && !r.running && r.state !== 'Pausad') {
         void this.rutinEvent('klar', d.name);
-        const text = d.kind === 'laddare' ? `${d.name}: laddningen är klar.` : `${d.name} är klar.`;
-        this.log(text, d.via === 'defa' ? 'DEFA' : 'SmartThings');
+        const text = d.kind === 'laddare' || d.kind === 'bil' ? `${d.name}: laddningen är klar.` : `${d.name} är klar.`;
+        this.log(text, d.via === 'defa' ? 'DEFA' : d.via === 'kia' ? 'Kia' : 'SmartThings');
         if (this.cfg.sound) chime();
         notify(text.replace(/\.$/, ''), d.kind === 'tvatt' ? 'Dags att hänga eller tumla tvätten.' : '');
         changed = true;
@@ -922,12 +977,29 @@ export class LocalBackend extends Backend {
     if (changed) this.save();
   }
 
-  private async control(deviceId: string, key: string, who: string): Promise<string | null> {
+  private async control(deviceId: string, key: string, who: string, codeOk = false): Promise<string | null> {
     const d = (this.p.devices ?? []).find((x) => x.id === deviceId);
     if (!d) return 'Enheten finns inte.';
     const view = this.deviceViews(new Date()).find((x) => x.id === deviceId)!;
     const ctl = view.controls.find((c) => c.key === key);
     if (!ctl) return `${d.name} har ingen sådan knapp just nu.`;
+    // Husets regel: lås kräver kod i panelen. Claude och rutiner har ingen kod.
+    if (ctl.code && !codeOk) return `”${ctl.label}” kräver panelens kod och kan bara tryckas i panelen.`;
+    if (d.via === 'kia') {
+      const kc = kiaCommand(key);
+      if (!kc || !d.kiaId) return 'Knappen fungerar inte.';
+      try {
+        const r = await this.kia.command(d.kiaId, kc.action, kc.value);
+        this.mut(() => this.log(kc.action === 'refresh' ? `${d.name}: panelen frågade bilen om läget.` : `${d.name}: ${ctl.label.toLowerCase()}.`, who));
+        // Bilen svarar långsamt; hämta läget igen när den hunnit.
+        window.setTimeout(() => void this.pollKia(false, true), (r.wait ?? 25) * 1000);
+        return null;
+      } catch (err) {
+        const msg = (err as Error).message;
+        this.mut(() => this.log(`${d.name}: ${ctl.label.toLowerCase()} gick inte – ${msg}`, who));
+        return msg;
+      }
+    }
     if (ctl.href) {
       // Själva kortkommandot öppnas av panelen (länken); här loggas det bara.
       this.mut(() => this.log(`Kortkommandot ”${d.shortcuts[Number(key.slice(3))]?.name ?? ctl.label}” kördes för ${d.name}.`, who));
@@ -1058,10 +1130,11 @@ export class LocalBackend extends Backend {
       `Timers: ${s.timers.map((t) => `${t.name} ${Math.ceil(t.remaining / 60)} min`).join(', ') || 'inga'}.`,
       `Lampor: ${this.lamps().map((d) => `${d.name} (${d.room}) ${d.state}`).join(', ') || 'inga anslutna (hemlägen finns inte än)'}.`,
       `Larm: ${this.p.alarm}.`,
+      `Familjen: ${this.peopleViews(now).map((p) => `${p.name} ${p.where === 'hemma' ? 'hemma' : p.where === 'borta' ? (this.p.claudeSeesPlaces ? p.text.toLowerCase() : 'borta') : 'okänt var'}`).join(', ') || 'inga platser delas'}.`,
       `Husets önskemål (från familjen): ${this.regler().onskemal.join(' ') || 'inga'}`,
       `Rutiner som finns: ${(this.p.rutiner ?? []).map((r) => `${r.namn}${r.pa ? '' : ' (avstängd)'}: ${describeRutin(r)}`).join(' ') || 'inga'}`,
       `Husets regler: rutiner får ${this.regler().maskiner ? '' : 'inte '}trycka på knappar för maskiner.`,
-      `Hemmets enheter (styr med styr_enhet; knapparna som finns står inom hakparentes): ${this.deviceViews(now).map((d) => `${d.name} (${d.kindLabel}, ${d.room || 'okänt rum'}, ${d.viaLabel}): ${d.state}${d.note ? ', ' + d.note : ''}${d.service ? ', underhåll: ' + d.service : ''} [${d.controls.map((c) => c.label).join(', ')}]`).join('; ') || 'inga'}.`,
+      `Hemmets enheter (styr med styr_enhet; knapparna som finns står inom hakparentes): ${this.deviceViews(now).map((d) => `${d.name} (${d.kindLabel}, ${d.room || 'okänt rum'}, ${d.viaLabel}): ${d.state}${d.note ? ', ' + (d.kind === 'bil' && !this.p.claudeSeesPlaces ? d.note.replace(/[\d,]+ k?m hemifrån/, 'inte hemma') : d.note) : ''}${d.service ? ', underhåll: ' + d.service : ''} [${d.controls.map((c) => c.label).join(', ')}]`).join('; ') || 'inga'}.`,
     ].join('\n');
   }
 
@@ -1271,6 +1344,138 @@ export class LocalBackend extends Backend {
     }
 
 
+
+  // ---- bilen (Kia Connect) -------------------------------------------------------
+  private async pollKia(checkServer = false, fresh = false): Promise<void> {
+    if (this.kiaBusy) {
+      if (checkServer || fresh) this.kiaAgain = true;
+      return;
+    }
+    this.kiaBusy = true;
+    this.kiaPolledAt = Date.now();
+    try {
+      if (checkServer || !this.kiaInfo.configured) {
+        try {
+          const s = await this.kia.status();
+          this.kiaInfo = { ...this.kiaInfo, ...s, available: true };
+        } catch (err) {
+          const missing = err instanceof KiaError && err.status === 404;
+          this.kiaInfo = { ...this.kiaInfo, configured: false, available: !missing, error: missing ? '' : (err as Error).message };
+        }
+      }
+      if (!this.kiaInfo.configured) return;
+      let list: KiaVehicle[];
+      try {
+        const r = await this.kia.vehicles(fresh);
+        list = r.vehicles;
+        this.kiaInfo.error = r.error ?? '';
+      } catch (err) {
+        this.kiaInfo.error = (err as Error).message;
+        if (err instanceof KiaError && err.status === 409) this.kiaInfo.configured = false;
+        return;
+      }
+      this.kiaStatus = Object.fromEntries(list.map((v) => [v.id, v]));
+      this.kiaInfo.vehicles = list.length;
+      const mine = (this.p.devices ??= []);
+      const ignored = new Set(this.p.kiaIgnored ?? []);
+      let changed = false;
+      for (const v of list) {
+        if (mine.some((d) => d.kiaId === v.id) || ignored.has(v.id)) continue;
+        const name = list.length === 1 ? 'Bilen' : v.name;
+        mine.push({
+          id: id(), name, kind: 'bil', brand: `Kia${v.model ? ' ' + v.model : ''}`, room: DEFAULT_ROOM.bil ?? '', via: 'kia', kiaId: v.id,
+          shortcuts: [], notes: '', serviceDays: 0, serviceText: '', lastService: '',
+        });
+        this.log(`${name} (${v.name}) hämtades från Kia Connect till Hemmet och kartan.`, 'Kia');
+        changed = true;
+      }
+      if (changed) this.save();
+      this.noticeFinished(mine.filter((d) => d.via === 'kia' && d.kiaId && this.kiaStatus[d.kiaId]));
+    } finally {
+      this.kiaBusy = false;
+      this.refreshState();
+      if (this.kiaAgain) {
+        this.kiaAgain = false;
+        void this.pollKia(true, true);
+      }
+    }
+  }
+
+  // ---- platser ------------------------------------------------------------------
+  private home(): { lat: number; lon: number } {
+    return { lat: this.cfg.lat, lon: this.cfg.lon };
+  }
+
+  private geoOf(d: Device, now: Date): DeviceView['geo'] {
+    if (d.via !== 'kia' || !d.kiaId) return null;
+    const v = this.kiaStatus[d.kiaId];
+    if (!v || v.lat === null || v.lon === null) return null;
+    const dist = distanceM({ lat: v.lat, lon: v.lon }, this.home());
+    return { lat: v.lat, lon: v.lon, at: v.updated, text: dist < 150 ? 'Hemma' : `${whereIs({ pos: { lat: v.lat, lon: v.lon, acc: null, batt: null, event: '', at: now.getTime() }, present: null, home: this.home(), now: now.getTime() }).text.replace('Borta · ', '')}` };
+  }
+
+  private async pollPlats(): Promise<void> {
+    if (this.platsBusy) return;
+    this.platsBusy = true;
+    this.platsPolledAt = Date.now();
+    try {
+      this.people = await this.plats.people();
+      this.platsInfo = { available: true, error: '' };
+      this.noticePeople();
+    } catch (err) {
+      const missing = err instanceof PlatsError && err.status === 404;
+      this.platsInfo = { available: !missing, error: missing ? '' : (err as Error).message };
+    } finally {
+      this.platsBusy = false;
+      this.refreshState();
+    }
+  }
+
+  private personWhere(p: PlatsPerson, now: number) {
+    return whereIs({ pos: p.pos, present: p.stId && p.stId in this.presence ? this.presence[p.stId] : null, home: this.home(), now });
+  }
+
+  private peopleViews(now: Date): PersonView[] {
+    return this.people.map((p) => {
+      const w = this.personWhere(p, now.getTime());
+      return {
+        id: p.id,
+        name: p.name,
+        initial: p.name.trim()[0]?.toUpperCase() ?? '?',
+        color: p.color,
+        where: w.where,
+        text: w.text,
+        age: p.pos ? ageText(p.pos.at, now.getTime()) : null,
+        batt: p.pos?.batt ?? null,
+        pos: p.pos ? { lat: p.pos.lat, lon: p.pos.lon, acc: p.pos.acc } : null,
+        presence: !!p.stId,
+        stId: p.stId ?? null,
+      };
+    });
+  }
+
+  /** Märk när någon kommer hem eller går, och när alla har gått. */
+  private noticePeople(): void {
+    const now = Date.now();
+    const was = (this.p.whereWas ??= {});
+    let changed = false;
+    const before = this.people.map((p) => was[p.id]);
+    for (const p of this.people) {
+      const w = this.personWhere(p, now).where;
+      if (w === 'okant') continue;
+      const prev = was[p.id];
+      was[p.id] = w;
+      if (!prev || prev === w) continue;
+      changed = true;
+      this.log(w === 'hemma' ? `${p.name} kom hem.` : `${p.name} gick hemifrån.`, p.stId ? 'SmartThings' : 'Platser');
+      void this.rutinEvent(w === 'hemma' ? 'kommer_hem' : 'gar_hemifran', p.name);
+    }
+    const all = this.people.length > 0 && this.people.every((p) => was[p.id] === 'borta');
+    const allBefore = this.people.length > 0 && before.every((w) => w === 'borta');
+    if (all && !allBefore && changed) void this.rutinEvent('gar_hemifran', 'alla');
+    if (changed) this.save();
+  }
+
   // ---- Claude-hubben: rutiner, förslag, husets regler ----------------------------
   private regler(): Regler {
     return (this.p.regler ??= { ...DEFAULT_REGLER, onskemal: [...DEFAULT_REGLER.onskemal] });
@@ -1284,12 +1489,14 @@ export class LocalBackend extends Backend {
       running: d.kind === 'tv' || d.kind === 'hogtalare' ? d.active : d.running,
       knappar: d.controls.filter((c) => !c.href).map((c) => c.label),
       kw: d.via === 'defa' && d.defaId ? (this.defaStatus[d.defaId]?.power ?? null) : null,
+      soc: d.via === 'kia' && d.kiaId ? (this.kiaStatus[d.kiaId]?.soc ?? null) : null,
+      hemma: d.geo ? d.geo.text === 'Hemma' : null,
     }));
   }
 
   private rutinUtkast(input: Record<string, unknown>): RutinUtkast | string {
     const views = this.deviceViews(new Date());
-    return rutinFromInput(input, views, (q) => findDevice(views, q));
+    return rutinFromInput(input, views, (q) => findDevice(views, q), this.people.map((p) => p.name));
   }
 
   private describe(c: ToolCall): string {
@@ -1309,7 +1516,7 @@ export class LocalBackend extends Backend {
 
   private forslagNu(now: Date): Forslag[] {
     const snooze = this.p.forslagSvar ?? {};
-    return findForslag({ now, today: this.today, tomorrow: this.tomorrow, enheter: this.enhetLage(now), rutiner: this.p.rutiner ?? [] }).filter(
+    return findForslag({ now, today: this.today, tomorrow: this.tomorrow, enheter: this.enhetLage(now), rutiner: this.p.rutiner ?? [], personer: this.peopleViews(now), ute: this.weather?.now ?? null }).filter(
       (f) => !(snooze[f.id] > now.getTime()),
     );
   }
@@ -1369,10 +1576,19 @@ export class LocalBackend extends Backend {
   }
 
   /** En maskin startade eller blev klar. */
-  private async rutinEvent(typ: 'klar' | 'startar', enhet: string): Promise<void> {
+  private async rutinEvent(typ: 'klar' | 'startar' | 'kommer_hem' | 'gar_hemifran', enhet: string): Promise<void> {
     const now = new Date();
     for (const r of this.p.rutiner ?? []) {
-      if (!r.pa || r.nar.typ !== typ || r.nar.enhet !== enhet) continue;
+      if (!r.pa || r.nar.typ !== typ) continue;
+      if (r.nar.typ === 'kommer_hem' || r.nar.typ === 'gar_hemifran') {
+        // "någon" träffar varje person men inte händelsen "alla".
+        const hit = r.nar.vem === enhet || (r.nar.vem === 'någon' && enhet !== 'alla');
+        if (!hit) continue;
+        const reason = enhet === 'alla' ? 'alla har gått hemifrån' : `${enhet} ${typ === 'kommer_hem' ? 'kom hem' : 'gick hemifrån'}`;
+        await this.runRutin(r, now, reason);
+        continue;
+      }
+      if (r.nar.enhet !== enhet) continue;
       const reason = `${enhet[0].toLowerCase() + enhet.slice(1)} ${typ === 'klar' ? 'blev klar' : 'startade'}`;
       if (r.nar.typ === 'klar' && r.nar.efterMin) {
         (this.p.rutinQueue ??= []).push({ id: r.id, at: now.getTime() + r.nar.efterMin * 60_000, reason: `${reason} för ${r.nar.efterMin} min sedan` });
@@ -1391,6 +1607,14 @@ export class LocalBackend extends Backend {
         const d = views.find((x) => x.name === enhet);
         return d ? (d.kind === 'tv' || d.kind === 'hogtalare' ? d.active : d.running) : null;
       },
+      personer: this.people.map((p) => p.name),
+      hemma: (vem: string) => {
+        const p = this.people.find((x) => x.name === vem);
+        if (!p) return null;
+        const w = this.personWhere(p, now.getTime()).where;
+        return w === 'okant' ? null : w === 'hemma';
+      },
+      ute: this.weather?.now ?? null,
     };
     const who = `Rutin · ${r.namn}`;
     if (!force) {
@@ -1744,12 +1968,86 @@ export class LocalBackend extends Backend {
         const d = (p.devices ?? []).find((x) => x.id === did);
         if (!d) return;
         p.devices = (p.devices ?? []).filter((x) => x.id !== did);
+        if (d.kiaId) p.kiaIgnored = [...new Set([...(p.kiaIgnored ?? []), d.kiaId])];
         if (d.stId) p.stIgnored = [...new Set([...(p.stIgnored ?? []), d.stId])];
         if (d.defaId) p.defaIgnored = [...new Set([...(p.defaIgnored ?? []), d.defaId])];
         if (p.running) delete p.running[did];
         this.log(`${d.name} togs bort från Hemmet.`, 'I panelen');
       }),
     deviceControl: (did, key) => this.control(did, key, 'I panelen'),
+    deviceControlWithCode: async (did, key, code) => {
+      if (!this.cfg.alarmCodeHash) return 'Välj en kod under Inställningar först.';
+      if (!(await checkCode(code, this.cfg.alarmCodeHash))) {
+        this.mut(() => this.log('Fel kod angavs för ett lås.', 'I panelen'));
+        return 'Fel kod.';
+      }
+      return this.control(did, key, 'Med kod i panelen', true);
+    },
+    kiaLogin: async (email, password, pin) => {
+      try {
+        const r = await this.kia.login(email, password, pin);
+        this.kiaInfo = { ...this.kiaInfo, configured: true, error: '' };
+        this.log('Bilen kopplades till panelen via Kia Connect.', 'I panelen');
+        this.save();
+        await this.pollKia(true, true);
+        return r.vehicles.length ? `Klart. ${r.vehicles.map((v) => v.name).join(', ')} finns nu i Hemmet och på kartan.` : 'Inloggat, men Kia visar ingen bil på kontot.';
+      } catch (err) {
+        return '!' + (err as Error).message;
+      }
+    },
+    kiaLogout: async () => {
+      try {
+        await this.kia.logout();
+      } catch {
+        /* redan utloggat */
+      }
+      this.kiaStatus = {};
+      this.log('Kia Connect kopplades från.', 'I panelen');
+      await this.pollKia(true);
+    },
+    addPerson: async (name, color) => {
+      try {
+        const p = await this.plats.add(name, color);
+        this.log(`${p.name} lades till under Platser. Positionen delas först när ${p.name} slagit på det i sin egen telefon.`, 'I panelen');
+        await this.pollPlats();
+        return { id: p.id, url: p.url ?? '' };
+      } catch (err) {
+        return (err as Error).message;
+      }
+    },
+    personUrl: async (pid) => (await this.plats.get(pid)).url ?? '',
+    linkPresence: async (pid, sid) => {
+      try {
+        await this.plats.patch(pid, { stId: sid });
+        await this.pollPlats();
+        void this.pollSmartThings();
+        return null;
+      } catch (err) {
+        return (err as Error).message;
+      }
+    },
+    removePerson: async (pid) => {
+      const p = this.people.find((x) => x.id === pid);
+      await this.plats.remove(pid).catch(() => undefined);
+      if (p) this.log(`${p.name} togs bort från Platser, med sin senaste position.`, 'I panelen');
+      await this.pollPlats();
+    },
+    forgetPosition: async (pid) => {
+      const p = this.people.find((x) => x.id === pid);
+      await this.plats.forget(pid).catch(() => undefined);
+      if (p) this.log(`${p.name}s senaste position glömdes.`, 'I panelen');
+      await this.pollPlats();
+    },
+    setHome: (lat, lon) => {
+      saveSettings({ lat: Math.round(lat * 1e5) / 1e5, lon: Math.round(lon * 1e5) / 1e5 });
+      this.mut(() => this.log('Hemmets plats sparades på kartan.', 'I panelen'));
+    },
+    setClaudeSeesPlaces: (on) =>
+      this.mut((p) => {
+        p.claudeSeesPlaces = on;
+        this.log(on ? 'Claude får se hur långt bort familjen är.' : 'Claude ser bara om familjen är hemma eller borta.', 'I panelen');
+      }),
+    presenceChoices: () => this.stPresence,
     markServiced: (did) =>
       this.mut((p) => {
         const d = (p.devices ?? []).find((x) => x.id === did);

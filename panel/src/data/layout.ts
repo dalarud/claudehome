@@ -1,7 +1,7 @@
 // Familjens eget upplägg: vilka rutor Hem visar och i vilken ordning, favoriter,
 // vilken våning rummen ligger på och panelens färger. Sparas på plattan.
 
-export type HomeTile = 'huset' | 'claude' | 'varme' | 'elpris' | 'pagar' | 'favoriter' | 'trygghet' | 'familjen';
+export type HomeTile = 'huset' | 'claude' | 'folk' | 'varme' | 'elpris' | 'pagar' | 'favoriter' | 'trygghet' | 'familjen';
 export type Floor = 'over' | 'entre' | 'kallare' | 'ute';
 export type Theme = 'lera' | 'hav' | 'salvia' | 'sand';
 export type Surface = 'varm' | 'kol' | 'skiffer';
@@ -21,6 +21,7 @@ export interface Layout {
 export const TILE_LABEL: Record<HomeTile, string> = {
   huset: 'Huset',
   claude: 'Claude märker',
+  folk: 'Var är alla',
   varme: 'Värme',
   elpris: 'Elpriset i dag',
   pagar: 'Pågår nu',
@@ -32,6 +33,7 @@ export const TILE_LABEL: Record<HomeTile, string> = {
 export const TILE_HINT: Record<HomeTile, string> = {
   huset: 'Våningar och rum, med det som är igång',
   claude: 'Förslag med det Claude såg, och vad rutinerna sagt',
+  folk: 'Vem som är hemma, och bilens batteri och plats',
   varme: 'Temperatur inne och ute',
   elpris: 'Dagens timpriser som staplar',
   pagar: 'Det som går just nu, med mätare',
@@ -69,9 +71,10 @@ export function defaultLayout(): Layout {
     tiles: [
       { key: 'huset', on: true },
       { key: 'claude', on: true },
+      { key: 'folk', on: true },
       { key: 'pagar', on: true },
       { key: 'elpris', on: true },
-      { key: 'varme', on: true },
+      { key: 'varme', on: false },
       { key: 'trygghet', on: false },
       { key: 'favoriter', on: false },
       { key: 'familjen', on: false },
@@ -102,6 +105,17 @@ export function getLayout(): Layout {
         const i = tiles.findIndex((t) => t.key === 'claude');
         const [c] = tiles.splice(i, 1);
         tiles.splice(Math.min(1, tiles.length), 0, { ...c, on: true });
+      }
+      // "Var är alla" kom med bilen och platserna: läggs efter Claude, påslagen. För att Hem inte ska
+      // behöva rullas tar den värmerutans plats om alla fyra småplatser redan var upptagna.
+      if (!(saved.tiles ?? []).some((t) => t.key === 'folk')) {
+        const i = tiles.findIndex((t) => t.key === 'folk');
+        const [f] = tiles.splice(i, 1);
+        const at = tiles.findIndex((t) => t.key === 'claude');
+        tiles.splice(at + 1, 0, { ...f, on: true });
+        const small = tiles.filter((t) => t.on && t.key !== 'huset').length;
+        const varme = tiles.find((t) => t.key === 'varme');
+        if (small > 4 && tiles.some((t) => t.on && t.key === 'huset') && varme?.on) varme.on = false;
       }
       current = { ...base, ...saved, tiles, v: 1 };
       return current;

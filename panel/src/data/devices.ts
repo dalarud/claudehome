@@ -12,8 +12,8 @@
 // Den här filen är ren logik utan nätverk, så att den går att testa.
 
 export type DeviceKind =
-  | 'tvatt' | 'tork' | 'disk' | 'dammsugare' | 'grasklippare' | 'hogtalare' | 'tv' | 'laddare' | 'lampa' | 'uttag' | 'annat' | 'foremal';
-export type DeviceVia = 'smartthings' | 'defa' | 'genvag' | 'manuell';
+  | 'tvatt' | 'tork' | 'disk' | 'dammsugare' | 'grasklippare' | 'hogtalare' | 'tv' | 'laddare' | 'bil' | 'lampa' | 'uttag' | 'annat' | 'foremal';
+export type DeviceVia = 'smartthings' | 'defa' | 'kia' | 'genvag' | 'manuell';
 
 export interface Shortcut {
   /** Knappens text, t.ex. "Starta". */
@@ -33,6 +33,8 @@ export interface Device {
   stId?: string;
   /** DEFA-uttagets (connector) id när via = defa. */
   defaId?: string;
+  /** Bilens id hos Kia Connect när via = kia. */
+  kiaId?: string;
   shortcuts: Shortcut[];
   notes: string;
   /** Påminn om service/underhåll var n:e dag (0 = aldrig). */
@@ -52,6 +54,7 @@ export const KINDS: Record<DeviceKind, { label: string; actions: string[]; servi
   hogtalare: { label: 'Högtalare', actions: ['Spela', 'Pausa', 'Volym upp', 'Volym ner'] },
   tv: { label: 'Tv', actions: ['Slå på', 'Stäng av'] },
   laddare: { label: 'Elbilsladdare', actions: ['Starta', 'Stoppa'] },
+  bil: { label: 'Bil', actions: [], service: [365, 'Service hos Kia'] },
   lampa: { label: 'Lampa', actions: ['Tänd', 'Släck'] },
   uttag: { label: 'Uttag', actions: ['Slå på', 'Stäng av'] },
   annat: { label: 'Annan maskin', actions: ['Starta'] },
@@ -61,13 +64,14 @@ export const KINDS: Record<DeviceKind, { label: string; actions: string[]; servi
 export const VIA_LABEL: Record<DeviceVia, string> = {
   smartthings: 'SmartThings',
   defa: 'DEFA Power',
+  kia: 'Kia Connect',
   genvag: 'Kortkommandon på iPaden',
   manuell: 'Bara i listan',
 };
 
 /** Rimligt rum när tillverkaren inte säger något. */
 export const DEFAULT_ROOM: Partial<Record<DeviceKind, string>> = {
-  tvatt: 'Tvättstugan', tork: 'Tvättstugan', disk: 'Köket', tv: 'Vardagsrummet', laddare: 'Uppfarten',
+  tvatt: 'Tvättstugan', tork: 'Tvättstugan', disk: 'Köket', tv: 'Vardagsrummet', laddare: 'Uppfarten', bil: 'Uppfarten',
   grasklippare: 'Trädgården', dammsugare: 'Nedervåningen', hogtalare: 'Köket',
 };
 
@@ -167,6 +171,8 @@ export interface Control {
   /** Kortkommando: öppnas som länk (måste ske direkt på tryck i Safari). */
   href?: string;
   primary?: boolean;
+  /** Kräver panelens kod (lås). Rutiner och Claude kan aldrig trycka på den. */
+  code?: boolean;
 }
 
 export interface DeviceReading {
@@ -421,6 +427,86 @@ export function defaCommand(key: string): { action: 'start' | 'stop' | 'current'
     return Number.isFinite(n) && n >= 6 && n <= 32 ? { action, value: n } : null;
   }
   if (action === 'eco') return m[2] === 'on' || m[2] === 'off' ? { action, value: m[2] === 'on' } : null;
+  return { action };
+}
+
+// ---- Bilen (Kia Connect) ---------------------------------------------------------
+
+/** Bilen som panelens server (netlify/edge-functions/kia.ts) sammanfattar den. */
+export interface KiaVehicle {
+  id: string;
+  name: string;
+  model: string;
+  ev: boolean;
+  soc: number | null;
+  range: number | null;
+  charging: boolean | null;
+  plugged: boolean | null;
+  /** Minuter kvar till fullt, enligt bilen. */
+  chargeMin: number | null;
+  fuel: number | null;
+  locked: boolean | null;
+  climate: boolean | null;
+  doorsOpen: boolean | null;
+  battery12v: number | null;
+  odometer: number | null;
+  lat: number | null;
+  lon: number | null;
+  /** När bilen senast rapporterade (ms). */
+  updated: number | null;
+}
+
+const kmText = (n: number) => `${Math.round(n).toLocaleString('sv-SE')} km`;
+
+/**
+ * Gör om bilens läge till text och knappar. `away` är avståndet hemifrån i meter
+ * (null om okänt). Upplåsning finns inte; låsning kräver kod (husets regler).
+ */
+export function readKia(v: KiaVehicle | null, away: number | null, now: Date): DeviceReading {
+  if (!v) return { state: 'Hämtar …', note: '', warn: false, running: false, doneAt: null, controls: [] };
+  const home = away !== null && away < 150;
+  const charging = !!v.charging;
+  const parts: string[] = [];
+  if (v.soc !== null) parts.push(`${Math.round(v.soc)} %`);
+  if (v.range !== null) parts.push(kmText(v.range));
+  let state = charging ? `Laddar · ${parts.join(' · ')}` : parts.join(' · ') || (v.fuel !== null ? `Tank ${Math.round(v.fuel)} %` : 'Okänt läge');
+  if (v.climate) state = `Värmer · ${parts.join(' · ')}`;
+  const notes: string[] = [];
+  notes.push(away === null ? 'Okänd plats' : home ? 'Hemma' : `${away < 1000 ? Math.round(away / 10) * 10 + ' m' : (Math.round(away / 100) / 10).toString().replace('.', ',') + ' km'} hemifrån`);
+  if (v.locked === false) notes.push('olåst');
+  if (v.doorsOpen) notes.push('en dörr är öppen');
+  if (v.plugged && !charging) notes.push('inkopplad');
+  if (charging && v.chargeMin) notes.push(`fullt om ${v.chargeMin >= 60 ? `${Math.floor(v.chargeMin / 60)} h ${v.chargeMin % 60} min` : `${v.chargeMin} min`}`);
+  if (v.updated) {
+    const min = Math.round((now.getTime() - v.updated) / 60_000);
+    notes.push(min < 2 ? 'uppdaterad nyss' : min < 90 ? `uppdaterad för ${min} min sedan` : `uppdaterad ${new Date(v.updated).toLocaleString('sv-SE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`);
+  }
+  const controls: Control[] = [];
+  controls.push(v.climate ? { key: 'kia:climate:off', label: 'Stäng av klimat', primary: true } : { key: 'kia:climate:on', label: 'Förvärm', primary: !charging });
+  if (v.ev && v.plugged) controls.push(charging ? { key: 'kia:charge:off', label: 'Stoppa laddning' } : { key: 'kia:charge:on', label: 'Ladda bilen' });
+  if (v.locked === false) controls.push({ key: 'kia:lock', label: 'Lås bilen', primary: true, code: true });
+  controls.push({ key: 'kia:refresh', label: 'Fråga bilen nu' });
+  const warn = v.locked === false && !home ? true : !!v.doorsOpen || (v.battery12v !== null && v.battery12v < 50);
+  return {
+    state,
+    note: notes.join(' · '),
+    warn,
+    running: charging,
+    active: charging || !!v.climate,
+    doneAt: charging && v.chargeMin ? new Date(now.getTime() + v.chargeMin * 60_000) : null,
+    controls,
+    meter: v.soc !== null ? { value: clamp01(v.soc / 100), label: `${Math.round(v.soc)} %${v.range !== null ? ` · ${kmText(v.range)}` : ''}` } : undefined,
+    limits:
+      'Bilen nås via Kias moln, samma väg som Kia-appen men inte officiellt öppen. Läget är det bilen senast skickade; "Fråga bilen nu" väcker bilen och används sparsamt eftersom Kia begränsar antalet anrop per dag. Bilen kan inte låsas upp härifrån, och låsning kräver panelens kod.',
+  };
+}
+
+/** "kia:climate:on" → { action: 'climate', value: true } */
+export function kiaCommand(key: string): { action: 'climate' | 'charge' | 'lock' | 'refresh'; value?: boolean } | null {
+  const m = key.match(/^kia:(climate|charge|lock|refresh)(?::(on|off))?$/);
+  if (!m) return null;
+  const action = m[1] as 'climate' | 'charge' | 'lock' | 'refresh';
+  if (action === 'climate' || action === 'charge') return m[2] ? { action, value: m[2] === 'on' } : null;
   return { action };
 }
 

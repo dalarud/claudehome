@@ -1,0 +1,137 @@
+// Familjens platser via panelens egen server (Netlify Edge Function).
+//
+// Apple har inget gränssnitt för Hitta. I stället skickar var och en sin
+// position från sin egen iPhone med en automation i Genvägar, till en adress
+// med en personlig nyckel. Bara den senaste positionen sparas (Netlify Blobs),
+// ingen historik. Allt utom själva rapportadressen ligger bakom kodspärren.
+//
+//   GET    /plats                        → { people: [...] } (utan nycklar)
+//   POST   /plats/personer {name, color} → ny person, svarar med rapportadress
+//   GET    /plats/personer/:id           → personen med rapportadress (för instruktionerna)
+//   PATCH  /plats/personer/:id {name?, color?, stId?}
+//   DELETE /plats/personer/:id           → ta bort personen och platsen
+//   DELETE /plats/personer/:id/position  → glöm senaste platsen
+//   POST   /plats/rapport/:nyckel {lat, lon, acc?, batt?, event?}  ← från telefonen (ingen kaka)
+
+import { getStore } from '@netlify/blobs';
+
+type Pos = { lat: number; lon: number; acc: number | null; batt: number | null; event: string; at: number };
+type Person = { id: string; name: string; color: string; token: string; stId: string | null; pos: Pos | null; created: number };
+
+const store = () => getStore({ name: 'plats', consistency: 'strong' });
+
+const json = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+
+const rid = (n: number) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+async function load(): Promise<Person[]> {
+  return ((await store().get('people', { type: 'json' })) as Person[] | null) ?? [];
+}
+async function save(p: Person[]): Promise<void> {
+  await store().setJSON('people', p);
+}
+
+const pub = (p: Person) => ({ id: p.id, name: p.name, color: p.color, stId: p.stId, pos: p.pos });
+const withUrl = (p: Person, origin: string) => ({ ...pub(p), url: `${origin}/plats/rapport/${p.token}` });
+
+/** "57,78" och 57.78 → 57.78. Genvägar skickar ibland text med decimalkomma. */
+function num(v: unknown): number | null {
+  if (v === null || v === undefined || v === '') return null;
+  const n = typeof v === 'number' ? v : Number(String(v).trim().replace(',', '.').replace(/[^\d.+-]/g, ''));
+  return Number.isFinite(n) ? n : null;
+}
+
+async function body(req: Request): Promise<Record<string, unknown>> {
+  const type = req.headers.get('content-type') ?? '';
+  try {
+    if (type.includes('application/json')) return (await req.json()) as Record<string, unknown>;
+    if (type.includes('form')) return Object.fromEntries((await req.formData()).entries());
+    const text = await req.text();
+    try {
+      return JSON.parse(text);
+    } catch {
+      return Object.fromEntries(new URLSearchParams(text));
+    }
+  } catch {
+    return {};
+  }
+}
+
+export default async (req: Request) => {
+  const url = new URL(req.url);
+  const parts = url.pathname.replace(/\/+$/, '').split('/').slice(2); // efter /plats
+
+  // Från telefonen: nyckeln i adressen är behörigheten.
+  if (parts[0] === 'rapport') {
+    if (req.method !== 'POST') return json({ error: 'Skicka med POST.' }, 405);
+    const token = parts[1] ?? '';
+    const b = await body(req);
+    const lat = num(b.lat ?? b.latitud ?? b.latitude);
+    const lon = num(b.lon ?? b.longitud ?? b.longitude);
+    if (lat === null || lon === null || Math.abs(lat) > 90 || Math.abs(lon) > 180) return json({ error: 'Saknar lat och lon.' }, 400);
+    const people = await load();
+    const p = token.length >= 32 ? people.find((x) => x.token === token) : undefined;
+    if (!p) {
+      await new Promise((r) => setTimeout(r, 500));
+      return json({ error: 'Okänd nyckel.' }, 404);
+    }
+    const acc = num(b.acc ?? b.noggrannhet);
+    const batt = num(b.batt ?? b.batteri);
+    p.pos = {
+      lat: Math.round(lat * 1e5) / 1e5,
+      lon: Math.round(lon * 1e5) / 1e5,
+      acc: acc === null ? null : Math.round(acc),
+      batt: batt === null ? null : Math.round(batt <= 1 ? batt * 100 : batt),
+      event: String(b.event ?? b.handelse ?? '').slice(0, 40),
+      at: Date.now(),
+    };
+    await save(people);
+    return json({ ok: true, name: p.name });
+  }
+
+  const people = await load();
+  if (parts.length === 0) {
+    if (req.method !== 'GET') return json({ error: 'Fel metod.' }, 405);
+    return json({ people: people.map(pub) });
+  }
+
+  if (parts[0] === 'personer') {
+    const id = parts[1];
+    if (!id) {
+      if (req.method !== 'POST') return json({ error: 'Fel metod.' }, 405);
+      const b = await body(req);
+      const name = String(b.name ?? '').trim().slice(0, 30);
+      if (!name) return json({ error: 'Personen behöver ett namn.' }, 400);
+      if (people.length >= 8) return json({ error: 'Högst åtta personer.' }, 400);
+      const p: Person = { id: rid(6), name, color: String(b.color ?? '#d97757').slice(0, 9), token: rid(20), stId: null, pos: null, created: Date.now() };
+      people.push(p);
+      await save(people);
+      return json(withUrl(p, url.origin));
+    }
+    const p = people.find((x) => x.id === id);
+    if (!p) return json({ error: 'Personen finns inte.' }, 404);
+    if (parts[2] === 'position' && req.method === 'DELETE') {
+      p.pos = null;
+      await save(people);
+      return json({ ok: true });
+    }
+    if (req.method === 'GET') return json(withUrl(p, url.origin));
+    if (req.method === 'PATCH') {
+      const b = await body(req);
+      if (typeof b.name === 'string' && b.name.trim()) p.name = b.name.trim().slice(0, 30);
+      if (typeof b.color === 'string') p.color = b.color.slice(0, 9);
+      if ('stId' in b) p.stId = b.stId ? String(b.stId) : null;
+      if (b.newToken === true) p.token = rid(20);
+      await save(people);
+      return json(withUrl(p, url.origin));
+    }
+    if (req.method === 'DELETE') {
+      await save(people.filter((x) => x.id !== id));
+      return json({ ok: true });
+    }
+  }
+  return json({ error: 'Okänd adress.' }, 404);
+};
+
+export const config = { path: ['/plats', '/plats/*'] };

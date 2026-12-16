@@ -36,6 +36,9 @@ const KIND_PATHS: Record<string, string> = {
   hogtalare: '<rect x="6" y="3" width="12" height="18" rx="4"/><circle cx="12" cy="14" r="3.2"/><circle cx="12" cy="7.5" r="1"/>',
   tv: '<rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>',
   laddare: '<rect x="5" y="3" width="11" height="16" rx="2.5"/><path d="M11 7l-2.5 4h3L9 15"/><path d="M16 12h2a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-1"/>',
+  bil: '<path d="M4 16.5V12l2-5h12l2 5v4.5"/><path d="M4 12h16"/><circle cx="7.5" cy="16.5" r="1.8"/><circle cx="16.5" cy="16.5" r="1.8"/><path d="M9.3 16.5h5.4"/>',
+  person: '<circle cx="12" cy="8" r="3.6"/><path d="M5 20c.6-3.6 3.4-5.6 7-5.6s6.4 2 7 5.6"/>',
+  karta: '<path d="M9 4 3.5 6v14L9 18l6 2 5.5-2V4L15 6z"/><path d="M9 4v14M15 6v14"/>',
   lampa: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z"/>',
   uttag: '<rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="12" cy="12" r="4.5"/><path d="M10.4 12h.01M13.6 12h.01"/>',
   annat: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>',
@@ -49,4 +52,10 @@ export function kindIcon(kind: string, size = 24) {
   // Banorna är fasta strängar här i filen, aldrig data från användaren.
   return svg`<svg width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0">${unsafeSVG(d)}</svg>`;
+}
+
+/** Samma symbol som ren SVG-sträng, för kartans markörer (Leaflet tar HTML). */
+export function kindIconString(kind: string, size = 24, color = 'currentColor'): string {
+  const d = KIND_PATHS[kind] ?? KIND_PATHS.annat;
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 }

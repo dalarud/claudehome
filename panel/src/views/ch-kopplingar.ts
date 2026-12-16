@@ -1,6 +1,7 @@
 import { css, html, nothing } from 'lit';
 import type { SourceStatus } from '../data/model';
 import { check, spark } from '../icons';
+import { PERSON_COLORS } from '../data/plats';
 import { shared, tokens } from '../styles';
 import { View } from './base';
 
@@ -12,7 +13,7 @@ const ST_MSG: Record<string, string> = {
 
 const PRIVACY = ['Inloggningar sparas på panelens server, aldrig i webbläsaren', 'Ljud sparas aldrig', 'Ingen kamera i hubben', 'Ingen reklam, ingen dataförsäljning'];
 
-type Pick = 'SmartThings' | 'DEFA-laddaren' | 'Dreame och Nest' | 'Claude' | 'Panelen';
+type Pick = 'SmartThings' | 'DEFA-laddaren' | 'Bilen (Kia)' | 'Platser' | 'Dreame och Nest' | 'Claude' | 'Panelen';
 
 /** Kopplingar: allt panelen hämtar från eller styr, och husets hälsa. */
 export class ChKopplingar extends View {
@@ -28,7 +29,26 @@ export class ChKopplingar extends View {
     clientSecret: { state: true },
     phone: { state: true },
     code: { state: true },
+    kiaEmail: { state: true },
+    kiaPass: { state: true },
+    kiaPin: { state: true },
+    kiaMsg: { state: true },
+    newName: { state: true },
+    newColor: { state: true },
+    platsMsg: { state: true },
+    showUrl: { state: true },
+    confirmPerson: { state: true },
   };
+  kiaEmail = '';
+  kiaPass = '';
+  kiaPin = '';
+  kiaMsg = '';
+  newName = '';
+  newColor = PERSON_COLORS[0];
+  platsMsg = '';
+  /** Personen vars rapportadress och instruktioner visas. */
+  showUrl: { id: string; name: string; url: string } | null = null;
+  confirmPerson = '';
   pick: Pick | '' = '';
   busy = '';
   stMsg = '';
@@ -71,6 +91,19 @@ export class ChKopplingar extends View {
         font: inherit; font-size: 16px; padding: 0 12px; outline: none; width: 100%; box-sizing: border-box;
       }
       input:focus { border-color: var(--accent); }
+      .person { display: flex; align-items: center; gap: 12px; min-height: 56px; border-top: 1px solid var(--divider); }
+      .av { width: 40px; height: 40px; border-radius: 20px; display: grid; place-items: center; color: #1a1714; font-size: 17px; font-weight: 600; flex-shrink: 0; }
+      .grow { flex-grow: 1; display: flex; flex-direction: column; min-width: 0; }
+      .swatches { display: flex; gap: 8px; }
+      .sw { width: 48px; height: 48px; border-radius: 24px; border: 3px solid transparent; cursor: pointer; }
+      .sw[aria-pressed='true'] { border-color: var(--text); }
+      .url { font-family: ui-monospace, monospace; font-size: 13px; word-break: break-all; background: var(--surface2); border-radius: 10px; padding: 10px; color: var(--text); user-select: all; }
+      ol { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 6px; font-size: 15px; line-height: 1.45; color: var(--text2); }
+      select {
+        min-height: 48px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface2); color: var(--text);
+        font: inherit; font-size: 15px; padding: 0 10px; max-width: 100%;
+      }
+      .toggle { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; min-height: 56px; font-size: 15px; color: var(--text); }
       .priv { min-height: 48px; display: flex; align-items: center; gap: 12px; border-top: 1px solid var(--divider); font-size: 15px; }
     `,
   ];
@@ -92,13 +125,13 @@ export class ChKopplingar extends View {
     if (i.action === 'Hemmet' || i.action === 'Maskiner') return go('#/hemmet');
     if (i.action === 'Inställningar') return go('#/installningar');
     if (i.action === 'Kopplingar')
-      return html`<div class="row"><span>${i.text}</span><button class="btn2" @click=${() => (this.pick = i.id === 'defa' ? 'DEFA-laddaren' : 'SmartThings')}>Visa</button></div>`;
+      return html`<div class="row"><span>${i.text}</span><button class="btn2" @click=${() => (this.pick = i.id === 'defa' ? 'DEFA-laddaren' : i.id.startsWith('kia') ? 'Bilen (Kia)' : i.id.startsWith('plats') ? 'Platser' : 'SmartThings')}>Visa</button></div>`;
     if (i.action === 'Försök igen' && this.actions.refresh) return html`<div class="row"><span>${i.text}</span><button class="btn2" @click=${() => this.actions.refresh?.()}>${i.action}</button></div>`;
     return html`<div class="row"><span>${i.text}</span><a class="btn2" href="#/samtal" @click=${() => this.actions.ask(i.text)}>${i.action}</a></div>`;
   }
 
   private card(c: SourceStatus) {
-    const map: Record<string, Pick> = { SmartThings: 'SmartThings', 'DEFA-laddaren': 'DEFA-laddaren', 'Dreame och Nest': 'Dreame och Nest', Claude: 'Claude' };
+    const map: Record<string, Pick> = { SmartThings: 'SmartThings', 'DEFA-laddaren': 'DEFA-laddaren', 'Bilen (Kia)': 'Bilen (Kia)', Platser: 'Platser', 'Dreame och Nest': 'Dreame och Nest', Claude: 'Claude' };
     const p = map[c.name];
     const inner = html`<span style="font-size:17px;display:flex;align-items:center;gap:8px"><i class="dot ${c.ok ? 'ok' : ''}"></i>${c.name}</span><span class="muted">${c.state}</span>`;
     return p
@@ -221,6 +254,119 @@ export class ChKopplingar extends View {
     </section>`;
   }
 
+  // ---- Kia -----------------------------------------------------------------------
+  private async kiaLogin() {
+    if (!this.actions.kiaLogin) return;
+    this.busy = 'kia';
+    this.kiaMsg = await this.actions.kiaLogin(this.kiaEmail.trim(), this.kiaPass, this.kiaPin.trim());
+    this.busy = '';
+    if (!this.kiaMsg.startsWith('!')) {
+      this.kiaPass = '';
+      this.kiaPin = '';
+    }
+  }
+
+  private kiaPanel() {
+    const k = this.state.kia;
+    if (!k?.available)
+      return html`<section class="tile"><h2>Bilen (Kia)</h2><span class="txt">Kia Connect går via panelens server och fungerar på den publicerade panelen, inte i utvecklingsläget.</span></section>`;
+    return html`<section class="tile">
+      <h2>Bilen (Kia)</h2>
+      ${k.configured
+        ? html`<span class="txt">Inloggat som ${k.email ?? 'ditt Kia-konto'}. ${k.vehicles ? 'Bilen finns i Hemmet och på kartan med batteri, räckvidd, laddning, lås och plats.' : 'Kia visar ingen bil på kontot än.'}</span>
+            ${k.error ? html`<span class="err">${k.error}</span>` : nothing}
+            <div class="ctl"><a class="btn1" href="#/karta">Till kartan</a><a class="btn2" href="#/hemmet">Hemmet</a><button class="btn2 small danger" @click=${() => this.actions.kiaLogout?.()}>Logga ut</button></div>`
+        : html`<span class="txt">Logga in med samma e-post och lösenord som i Kia-appen. Pinkoden är appens fyrsiffriga kod; den behövs för att förvärma, ladda och låsa.</span>
+            <label>E-post<input type="email" autocomplete="off" .value=${this.kiaEmail} @input=${(e: Event) => (this.kiaEmail = (e.target as HTMLInputElement).value)} /></label>
+            <label>Lösenord<input type="password" autocomplete="off" .value=${this.kiaPass} @input=${(e: Event) => (this.kiaPass = (e.target as HTMLInputElement).value)} /></label>
+            <label>Pinkod i Kia-appen<input type="password" inputmode="numeric" autocomplete="off" maxlength="8" .value=${this.kiaPin} @input=${(e: Event) => (this.kiaPin = (e.target as HTMLInputElement).value)} /></label>
+            <button class="btn1" ?disabled=${!this.kiaEmail.includes('@') || !this.kiaPass || this.busy === 'kia'} @click=${this.kiaLogin}>${this.busy === 'kia' ? 'Loggar in …' : 'Logga in'}</button>`}
+      ${this.msgLine(this.kiaMsg)}
+      <span class="txt" style="color:var(--text3)">Panelen kan förvärma, starta och stoppa laddning och låsa bilen (låset kräver panelens kod). Den kan aldrig låsa upp, och varken Claude eller rutiner kan låsa. Kia har inget officiellt gränssnitt: panelen använder samma väg som Kia-appen och sparar lösenord och pinkod på panelens server. Kia begränsar antalet frågor per dygn, så läget hämtas högst var femte minut.</span>
+    </section>`;
+  }
+
+  // ---- Platser -------------------------------------------------------------------
+  private async addPerson() {
+    if (!this.actions.addPerson) return;
+    const name = this.newName.trim();
+    this.busy = 'plats';
+    const r = await this.actions.addPerson(name, this.newColor);
+    this.busy = '';
+    if (typeof r === 'string') this.platsMsg = '!' + r;
+    else {
+      this.platsMsg = '';
+      this.newName = '';
+      this.showUrl = { id: r.id, name, url: r.url };
+    }
+  }
+
+  private async openUrl(id: string, name: string) {
+    const url = (await this.actions.personUrl?.(id)) ?? '';
+    this.showUrl = { id, name, url };
+  }
+
+  private howTo(name: string, url: string) {
+    return html`<div class="tile" style="background:var(--surface2);gap:10px">
+      <span style="font-size:17px">Så delar ${name} sin plats</span>
+      <span class="txt">Görs i ${name}s egen iPhone, av ${name}. Adressen är personlig – dela den bara med ${name}.</span>
+      <div class="url">${url}</div>
+      <div class="ctl"><button class="btn2 small" @click=${() => void navigator.clipboard?.writeText(url)}>Kopiera adressen</button></div>
+      <ol>
+        <li>Öppna <b>Genvägar</b> → <b>Automatisering</b> → <b>+</b> → <b>Lämna</b>. Välj hemadressen, ”Kör omedelbart”.</li>
+        <li>Lägg till åtgärden <b>Hämta aktuell plats</b>.</li>
+        <li>Lägg till <b>Hämta innehåll från URL</b> med adressen ovan. Metod <b>POST</b>, brödtext <b>JSON</b> med fälten <b>lat</b> = Aktuell plats › Latitud och <b>lon</b> = Aktuell plats › Longitud. Lägg gärna till <b>event</b> = lämnar.</li>
+        <li>Gör likadant med <b>Anländer</b> (event = kommer) och gärna en automation <b>Tid på dagen</b> varje timme, så att kartan hålls färsk.</li>
+      </ol>
+      <span class="txt" style="color:var(--text3)">Vill ${name} sluta dela: stäng av automationerna i Genvägar. Panelen sparar bara senaste positionen, ingen historik.</span>
+      <button class="btn2 small" @click=${() => (this.showUrl = null)}>Klar</button>
+    </div>`;
+  }
+
+  private platsPanel() {
+    const pl = this.state.plats;
+    if (!pl?.available)
+      return html`<section class="tile"><h2>Platser</h2><span class="txt">Platser går via panelens server och fungerar på den publicerade panelen, inte i utvecklingsläget.</span></section>`;
+    const people = this.state.people ?? [];
+    const choices = this.actions.presenceChoices?.() ?? [];
+    return html`<section class="tile">
+      <h2>Platser</h2>
+      <span class="txt">Var familjen är: hemma eller borta, och på kartan. Hemma/borta kan komma från SmartThings-appens närvaro; kartan kräver att var och en slår på delning i sin egen telefon.</span>
+      ${pl.error ? html`<span class="err">${pl.error}</span>` : nothing}
+      ${people.map((p) => html`<div class="person">
+          <span class="av" style="background:${p.color}">${p.initial}</span>
+          <span class="grow"><span style="font-size:17px">${p.name}</span><span class="muted">${p.text}${p.age ? ` · ${p.age}` : ''}</span></span>
+          <button class="btn2 small" @click=${() => this.openUrl(p.id, p.name)}>Telefonen</button>
+        </div>
+        ${this.showUrl?.id === p.id ? this.howTo(p.name, this.showUrl.url) : nothing}
+        <div class="ctl" style="padding-bottom:8px">
+          ${choices.length
+            ? html`<select aria-label="Närvaro i SmartThings" @change=${(e: Event) => void this.actions.linkPresence?.(p.id, (e.target as HTMLSelectElement).value || null)}>
+                <option value="" ?selected=${!p.stId}>Ingen SmartThings-närvaro</option>
+                ${choices.map((c) => html`<option value=${c.id} ?selected=${p.stId === c.id}>${c.label}</option>`)}
+              </select>`
+            : nothing}
+          ${p.pos ? html`<button class="btn2 small" @click=${() => this.actions.forgetPosition?.(p.id)}>Glöm position</button>` : nothing}
+          ${this.confirmPerson === p.id
+            ? html`<button class="btn2 small danger" @click=${() => { this.confirmPerson = ''; void this.actions.removePerson?.(p.id); }}>Ja, ta bort ${p.name}</button>`
+            : html`<button class="btn2 small danger" @click=${() => (this.confirmPerson = p.id)}>Ta bort</button>`}
+        </div>`)}
+      ${this.showUrl && !people.some((p) => p.id === this.showUrl?.id) ? this.howTo(this.showUrl.name, this.showUrl.url) : nothing}
+      <span class="label" style="margin-top:6px">Lägg till person</span>
+      <label>Namn<input .value=${this.newName} maxlength="24" @input=${(e: Event) => (this.newName = (e.target as HTMLInputElement).value)} /></label>
+      <div class="swatches" role="group" aria-label="Färg">
+        ${PERSON_COLORS.map((c) => html`<button class="sw" style="background:${c}" aria-label="Färg" aria-pressed=${this.newColor === c ? 'true' : 'false'} @click=${() => (this.newColor = c)}></button>`)}
+      </div>
+      <button class="btn1" ?disabled=${!this.newName.trim() || this.busy === 'plats'} @click=${this.addPerson}>${this.busy === 'plats' ? 'Lägger till …' : 'Lägg till'}</button>
+      ${this.msgLine(this.platsMsg)}
+      <label class="toggle"><span>Claude får se avstånd<br /><span class="muted">Annars ser Claude bara hemma eller borta.</span></span>
+        <input type="checkbox" style="width:28px;min-height:28px" .checked=${pl.claudeSees} @change=${(e: Event) => this.actions.setClaudeSeesPlaces?.((e.target as HTMLInputElement).checked)} /></label>
+      <a class="btn2" href="#/karta">Till kartan</a>
+      <span class="label" style="margin-top:6px">Integritet</span>
+      ${['Var och en slår på delningen själv, i sin egen telefon', 'Bara senaste positionen sparas, ingen historik', 'Positionerna ligger bakom panelens kod', 'Claude ser bara hemma eller borta om ni inte väljer annat'].map((t) => html`<div class="priv">${check}${t}</div>`)}
+    </section>`;
+  }
+
   private shortcutsPanel() {
     return html`<section class="tile">
       <h2>Dreame och Google Nest</h2>
@@ -281,7 +427,7 @@ export class ChKopplingar extends View {
           </div>
         </main>
         <aside>
-          ${cur === 'SmartThings' ? this.stPanel() : cur === 'DEFA-laddaren' ? this.defaPanel() : cur === 'Dreame och Nest' ? this.shortcutsPanel() : cur === 'Claude' ? this.claudePanel() : this.panelPanel()}
+          ${cur === 'SmartThings' ? this.stPanel() : cur === 'DEFA-laddaren' ? this.defaPanel() : cur === 'Bilen (Kia)' ? this.kiaPanel() : cur === 'Platser' ? this.platsPanel() : cur === 'Dreame och Nest' ? this.shortcutsPanel() : cur === 'Claude' ? this.claudePanel() : this.panelPanel()}
         </aside>
       </div>
     </div>`;
