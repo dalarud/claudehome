@@ -44,8 +44,8 @@ export class ChInstallningar extends View {
       .choices { display: flex; flex-direction: column; gap: 8px; }
       .choice { min-height: 60px; padding: 8px 16px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; text-align: left; gap: 2px; font-size: 17px; cursor: pointer; }
       .choice .sub { font-size: 14px; }
-      .seg { display: flex; gap: 6px; }
-      .seg .choice { min-height: 48px; flex: 1; align-items: center; }
+      .seg { display: flex; gap: 6px; flex-wrap: wrap; }
+      .seg .choice { min-height: 48px; flex: 1 1 0; min-width: 56px; padding: 0 6px; align-items: center; white-space: nowrap; }
       label { display: flex; flex-direction: column; gap: 6px; font-size: 15px; color: var(--text3); }
       input {
         min-height: 52px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface2); color: var(--text);
@@ -54,6 +54,8 @@ export class ChInstallningar extends View {
       input:focus { border-color: var(--accent); }
       .row2 { display: flex; gap: 8px; align-items: flex-end; }
       .row2 > :first-child { flex-grow: 1; }
+      .row2 input[type="time"] { flex: 1 1 0; min-width: 0; width: auto; }
+      .row2 .txt { align-self: center; }
       .msg { font-size: 15px; color: var(--ok); min-height: 20px; }
       .msg.err { color: var(--accent-text); }
       .txt { font-size: 15px; line-height: 1.45; color: var(--text2); }

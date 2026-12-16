@@ -73,14 +73,15 @@ export class ChKopplingar extends View {
       .health { border: 1px solid #4a3a32; gap: 2px; }
       .cats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
       .cat {
-        min-height: 70px; padding: 10px 16px; border-radius: 14px; background: var(--surface); display: flex; flex-direction: column;
+        min-height: 62px; padding: 8px 14px; border-radius: 14px; min-width: 0; background: var(--surface); display: flex; flex-direction: column;
         justify-content: center; gap: 2px; border: 1px solid transparent; color: var(--text); font: inherit; text-align: left;
       }
+      .cat .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
       button.cat { cursor: pointer; }
       .cat[aria-pressed='true'] { border-color: var(--text3); background: var(--surface2); }
       .dot { width: 8px; height: 8px; border-radius: 4px; background: var(--plain); flex-shrink: 0; }
       .dot.ok { background: var(--ok); }
-      aside { width: 410px; flex-shrink: 0; display: flex; flex-direction: column; gap: 12px; overflow: auto; }
+      aside { width: 380px; flex-shrink: 0; display: flex; flex-direction: column; gap: 12px; overflow: auto; }
       aside .tile { gap: 10px; }
       h2 { font-size: 21px; font-weight: 400; margin: 0; }
       .txt { font-size: 15px; line-height: 1.45; color: var(--text2); }
@@ -189,7 +190,7 @@ export class ChKopplingar extends View {
   private card(c: SourceStatus) {
     const map: Record<string, Pick> = { 'Musik (Spotify)': 'Musik (Spotify)', SmartThings: 'SmartThings', 'DEFA-laddaren': 'DEFA-laddaren', 'Bilen (Kia)': 'Bilen (Kia)', Platser: 'Platser', 'Dreame och Nest': 'Dreame och Nest', Claude: 'Claude' };
     const p = map[c.name];
-    const inner = html`<span style="font-size:17px;display:flex;align-items:center;gap:8px"><i class="dot ${c.ok ? 'ok' : ''}"></i>${c.name}</span><span class="muted">${c.state}</span>`;
+    const inner = html`<span style="font-size:16px;display:flex;align-items:center;gap:8px;white-space:nowrap;overflow:hidden"><i class="dot ${c.ok ? 'ok' : ''}"></i>${c.name}</span><span class="muted">${c.state}</span>`;
     return p
       ? html`<button class="cat" aria-pressed=${this.current() === p ? 'true' : 'false'} @click=${() => (this.pick = p)}>${inner}</button>`
       : html`<div class="cat">${inner}</div>`;

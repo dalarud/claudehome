@@ -66,7 +66,7 @@ export class ChHemmet extends View {
       }
       .screen { gap: 18px; }
       .wrap { flex-grow: 1; display: flex; gap: 20px; min-height: 0; }
-      main { flex-grow: 1; overflow: auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 10px; align-content: start; padding-right: 4px; min-width: 0; }
+      main { flex-grow: 1; overflow: auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-flow: row dense; gap: 16px 10px; align-content: start; padding-right: 4px; min-width: 0; }
       .room { display: flex; flex-direction: column; gap: 8px; }
       .room h2 { font-size: 15px; font-weight: 500; color: var(--text3); margin: 0; display: flex; justify-content: space-between; }
       .grid { display: grid; gap: 10px; }
@@ -140,10 +140,13 @@ export class ChHemmet extends View {
       .plan { background: var(--surface2); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; font-size: 16px; }
       .moveto { display: flex; align-items: center; gap: 10px; }
       .moveto select { flex-grow: 1; }
+      .wrap.full main { grid-template-columns: repeat(4, minmax(0, 1fr)); }
       @media (max-width: 1200px) {
-        aside { width: 330px; }
+        aside { width: 340px; }
         main { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .wrap.full main { grid-template-columns: repeat(4, minmax(0, 1fr)); }
       }
+      .fchip.act { border-style: dashed; color: var(--text); }
       .empty { grid-column: 1 / -1; }
       .empty { color: var(--text3); font-size: 17px; padding: 20px 0; line-height: 1.5; }
     `,
@@ -497,8 +500,10 @@ export class ChHemmet extends View {
     const all = floors.flatMap((f) => f.rooms).filter((r) => r.devices.length);
     const others = list.filter((d) => d.kind === 'foremal' || !d.room);
     const shown = this.room ? floors.map((f) => ({ ...f, rooms: f.rooms.filter((r) => r.name === this.room) })).filter((f) => f.rooms.length) : floors;
+    const open = !!(this.shape || this.edit || sel);
+    const cols = open ? (window.innerWidth <= 1200 ? 2 : 3) : 4;
     const roomSection = (name: string, devs: DeviceView[]) => {
-      const n = Math.min(window.innerWidth <= 1200 ? 2 : 3, Math.max(1, devs.length));
+      const n = Math.min(cols, Math.max(1, devs.length));
       const on = devs.filter((d) => d.active).length;
       return html`<section class="room" aria-label=${name} style="grid-column: span ${n}">
         <h2><span>${name}</span><span>${on ? `${on} igång` : ''}</span></h2>
@@ -507,12 +512,15 @@ export class ChHemmet extends View {
     };
     return html`<div class="screen">
       ${this.header('hemmet')}
-      <div class="wrap">
+      <div class="wrap ${open ? '' : 'full'}">
         <main>
           ${list.length
             ? html`<div class="filters" role="group" aria-label="Rum">
                   <button class="fchip" aria-pressed=${this.room ? 'false' : 'true'} @click=${() => this.pickRoom('')}>Allt</button>
                   ${all.map((r) => html`<button class="fchip" aria-pressed=${this.room === r.name ? 'true' : 'false'} @click=${() => this.pickRoom(r.name)}>${r.active ? html`<i class="d"></i>` : nothing}${r.name}</button>`)}
+                  ${open ? nothing : html`<span style="flex-grow:1"></span>
+                    <button class="fchip act" @click=${() => this.startEdit()}>${plus}Lägg till</button>
+                    <button class="fchip act" @click=${() => this.openShape()}>Våningar och rum</button>`}
                 </div>
                 ${shown.map((f) => {
                   const rooms = f.rooms.filter((r) => r.devices.length);
@@ -522,9 +530,11 @@ export class ChHemmet extends View {
                 ${!this.room && others.length ? html`<span class="floorlbl">Föremål och övrigt</span>${roomSection('Utan rum', others)}` : nothing}`
             : html`<span class="empty">Inget i Hemmet än. Logga in på SmartThings och DEFA under Kopplingar, så kommer allt in av sig självt, eller lägg till en maskin för hand.</span>`}
         </main>
-        <aside>
-          ${this.shape ? this.shapeEditor() : this.edit ? this.editor() : sel ? this.detail(sel) : this.overview(list)}
-        </aside>
+        ${open || !list.length
+          ? html`<aside>
+              ${this.shape ? this.shapeEditor() : this.edit ? this.editor() : sel ? html`<button class="btn2 small" style="align-self:flex-end" @click=${() => (this.selected = '')}>Stäng</button>${this.detail(sel)}` : this.overview(list)}
+            </aside>`
+          : nothing}
       </div>
     </div>`;
   }

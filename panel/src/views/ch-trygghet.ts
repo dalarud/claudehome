@@ -1,4 +1,4 @@
-import { css, html } from 'lit';
+import { css, html, nothing } from 'lit';
 import '../components/ch-codepad';
 import type { AlarmMode } from '../data/model';
 import { spark } from '../icons';
@@ -6,6 +6,8 @@ import { loadSettings, saveSettings, type LocalSettings } from '../data/settings
 import { clock } from '../data/format';
 import { shared, tokens } from '../styles';
 import { View } from './base';
+
+const SHIELD = html`<svg width="96" height="96" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>`;
 
 const MODES: [AlarmMode, string, string][] = [
   ['disarmed', 'Av', 'Vi är hemma'],
@@ -48,15 +50,14 @@ export class ChTrygghet extends View {
             ? html`<span style="font-size:17px">${v.phones.join(', ')}</span>`
             : html`<span class="muted">Ingen än. Öppna panelens adress på telefonen, lägg den på hemskärmen och tryck på Slå på notiser.</span>`}
       </section>
-      ${v.events.length
-        ? html`<section class="tile" style="gap:4px;min-height:0;overflow:auto">
+      ${html`<section class="tile evs">
             <span class="label">Händelser</span>
-            ${v.events.slice(0, 4).map(
+            ${v.events.length ? nothing : html`<span class="muted">Inget har hänt. Rörelser som kameran ser hamnar här med en bild.</span>`}
+            ${v.events.slice(0, 8).map(
               (e) => html`<div class="ev">${e.image ? html`<img src=${img(e.id)} alt="" />` : html`<i></i>`}
                 <span><span class="muted">${clock(new Date(e.at))}</span> ${e.text}</span></div>`,
             )}
-          </section>`
-        : null}
+          </section>`}
     </aside>`;
   }
 
@@ -82,6 +83,14 @@ export class ChTrygghet extends View {
       .ev { display: flex; gap: 10px; align-items: center; min-height: 52px; border-top: 1px solid var(--divider); font-size: 15px; }
       .ev img, .ev i { width: 56px; height: 42px; border-radius: 8px; object-fit: cover; flex-shrink: 0; background: var(--surface2); }
       .big { font-size: 34px; font-weight: 300; }
+      .hero { flex-grow: 1; align-items: center; justify-content: center; text-align: center; gap: 10px; }
+      .hero .big { font-size: 40px; }
+      .hero .shield { color: var(--text3); }
+      .hero.armed .shield { color: var(--ok); }
+      .pills { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 8px; }
+      .pill { min-height: 44px; padding: 0 16px; border-radius: 22px; background: var(--surface2); display: inline-flex; align-items: center; gap: 8px; font-size: 16px; color: var(--text2); }
+      .pill .dot { width: 10px; height: 10px; }
+      .evs { flex-grow: 1; min-height: 0; overflow: auto; gap: 4px; }
       .more { min-height: 48px; padding: 0 8px; display: flex; align-items: center; justify-content: space-between; font-size: 16px; color: var(--text2); }
     `,
   ];
@@ -117,9 +126,15 @@ export class ChTrygghet extends View {
             )}
           </div>
           ${s.vakt
-            ? html`<section class="tile" style="gap:8px">
+            ? html`<section class="tile hero ${s.alarm === 'disarmed' ? '' : 'armed'}">
+                <span class="shield">${SHIELD}</span>
                 <span class="big">${s.alarm === 'arming' ? `Bortalarmet slås på om ${s.vakt.exitLeft ?? 0} s` : s.alarm === 'armed_away' ? 'Bortalarmet är på' : s.alarm === 'armed_night' ? 'Nattlarmet är på' : 'Larmet är av'}</span>
-                <span class="muted">${s.vakt.status}${s.vakt.phones.length ? ` · ${s.vakt.phones.length === 1 ? 'en telefon' : s.vakt.phones.length + ' telefoner'} får notis` : ''}</span>
+                <span class="muted" style="font-size:17px">${s.vakt.status}</span>
+                <div class="pills">
+                  <span class="pill"><i class="dot" style="background:${s.vakt.camera ? 'var(--ok)' : 'var(--text3)'}"></i>${s.vakt.camera ? 'Kameran redo' : 'Kameran av'}</span>
+                  <span class="pill"><i class="dot" style="background:${s.vakt.phones.length ? 'var(--ok)' : 'var(--accent-text)'}"></i>${s.vakt.phones.length ? (s.vakt.phones.length === 1 ? 'En telefon får notis' : s.vakt.phones.length + ' telefoner får notis') : 'Ingen telefon får notis'}</span>
+                  <span class="pill"><i class="dot" style="background:${s.vakt.events.length ? 'var(--accent-text)' : 'var(--ok)'}"></i>${s.vakt.events.length ? s.vakt.events.length + ' händelser' : 'Inga händelser'}</span>
+                </div>
                 ${s.vakt.error ? html`<span class="warm" style="font-size:15px">${s.vakt.error}</span>` : null}
               </section>`
             : html`<span class="muted">Avlarmning och upplåsning kräver kod eller telefon, aldrig bara rösten.</span>`}
