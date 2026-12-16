@@ -18,13 +18,47 @@ const SENS: [LocalSettings['cameraSens'], string][] = [['lag', 'Låg'], ['normal
 
 /** 6 · Trygghet */
 export class ChTrygghet extends View {
-  static properties = { ...View.properties, pending: { state: true }, codeError: { state: true } };
+  static properties = { ...View.properties, pending: { state: true }, codeError: { state: true }, testing: { state: true }, camMsg: { state: true } };
+  testing: MediaStream | null = null;
+  camMsg = '';
   pending: AlarmMode | null = null;
   codeError = '';
   cfg: LocalSettings = loadSettings();
 
   private set(patch: Partial<LocalSettings>) {
     this.cfg = saveSettings(patch);
+  }
+
+  private async testCamera() {
+    if (this.testing) {
+      this.stopTest();
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      this.camMsg = '!Webbläsaren ger inte panelen tillgång till kameran. Öppna panelen i Safari.';
+      return;
+    }
+    try {
+      this.testing = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+      this.camMsg = 'Kameran fungerar. Så här ser den rummet.';
+      window.setTimeout(() => this.stopTest(), 20_000);
+    } catch (err) {
+      const n = (err as DOMException).name;
+      this.camMsg =
+        n === 'NotAllowedError'
+          ? '!Kameran nekades. Tillåt den i iPadens Inställningar → Safari → Kamera (eller för panelens hemskärmsapp), och försök igen.'
+          : '!Kameran kunde inte startas (' + n + ').';
+    }
+  }
+
+  private stopTest() {
+    this.testing?.getTracks().forEach((t) => t.stop());
+    this.testing = null;
+  }
+
+  disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.stopTest();
   }
 
   private local() {
@@ -40,7 +74,9 @@ export class ChTrygghet extends View {
         <div class="seg" role="group" aria-label="Känslighet">
           ${SENS.map(([k, l]) => html`<button class="choice" aria-pressed=${c.cameraSens === k ? 'true' : 'false'} @click=${() => this.set({ cameraSens: k })}>${l}</button>`)}
         </div>
-        <span class="muted">Ingen film sparas. Bara när kameran ser rörelse tas en bild, som skickas till telefonerna och raderas efter två dygn.</span>
+        ${this.testing ? html`<video class="test" autoplay muted playsinline .srcObject=${this.testing}></video>` : nothing}
+        ${this.camMsg ? html`<span class=${this.camMsg.startsWith('!') ? 'warm' : 'muted'} style="font-size:15px">${this.camMsg.replace(/^!/, '')}</span>` : nothing}
+        <button class="btn2" @click=${() => this.testCamera()}>${this.testing ? 'Stäng kameran' : 'Testa kameran'}</button>
       </section>
       <section class="tile" style="gap:6px">
         <span class="label">Telefoner som får notis</span>
@@ -90,6 +126,7 @@ export class ChTrygghet extends View {
       .pills { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 8px; }
       .pill { min-height: 44px; padding: 0 16px; border-radius: 22px; background: var(--surface2); display: inline-flex; align-items: center; gap: 8px; font-size: 16px; color: var(--text2); }
       .pill .dot { width: 10px; height: 10px; }
+      video.test { width: 100%; aspect-ratio: 4 / 3; border-radius: 14px; object-fit: cover; transform: scaleX(-1); background: #000; }
       .evs { flex-grow: 1; min-height: 0; overflow: auto; gap: 4px; }
       .more { min-height: 48px; padding: 0 8px; display: flex; align-items: center; justify-content: space-between; font-size: 16px; color: var(--text2); }
     `,

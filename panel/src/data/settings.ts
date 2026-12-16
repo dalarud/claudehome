@@ -51,7 +51,7 @@ export const DEFAULT_SETTINGS: LocalSettings = {
   place: 'Norrahammar',
   baseSetpoint: 21,
   sound: true,
-  restAfterMin: 3,
+  restAfterMin: 10,
   nightFrom: '22:00',
   nightTo: '06:30',
   camera: true,
@@ -82,7 +82,12 @@ const listeners = new Set<Listener>();
 export function loadSettings(): LocalSettings {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<LocalSettings>) };
+    if (raw) {
+      const saved = JSON.parse(raw) as Partial<LocalSettings> & { restV?: number };
+      // Vilan kom för snabbt med 3 min som standard: gamla standardvärdet blir 10 min.
+      if (!saved.restV && (saved.restAfterMin === 3 || saved.restAfterMin === undefined)) saved.restAfterMin = 10;
+      return { ...DEFAULT_SETTINGS, ...saved, restV: 2 } as LocalSettings;
+    }
   } catch {
     /* trasig lagring → standardvärden */
   }

@@ -3,6 +3,7 @@ import { CLAUDE_MODELS, loadSettings, saveSettings, setMode, wipeLocalData, type
 import { back } from '../icons';
 import { shared, tokens } from '../styles';
 import { View } from './base';
+import { wakeState } from '../data/wake';
 
 const MODES: { key: PanelMode; label: string; sub: string }[] = [
   { key: 'local', label: 'Fristående', sub: 'Riktiga elpriser och väder, ingen pump' },
@@ -221,7 +222,7 @@ export class ChInstallningar extends View {
           <h2 style="margin-top:8px">Vila</h2>
           <span class="txt">Vila efter</span>
           <div class="seg" style="grid-template-columns:repeat(5,1fr)">
-            ${[1, 3, 5, 10, 0].map((n) => html`<button class="choice" aria-pressed=${c.restAfterMin === n ? 'true' : 'false'} @click=${() => this.save({ restAfterMin: n }, 'rest', n ? `Vilar efter ${n} min utan tryck.` : 'Vilar bara när ni väljer det (månen uppe till höger).')}>${n ? `${n} min` : 'Aldrig'}</button>`)}
+            ${[3, 10, 20, 30, 0].map((n) => html`<button class="choice" aria-pressed=${c.restAfterMin === n ? 'true' : 'false'} @click=${() => this.save({ restAfterMin: n }, 'rest', n ? `Vilar efter ${n} min utan tryck.` : 'Vilar bara när ni väljer det (månen uppe till höger).')}>${n ? `${n} min` : 'Aldrig'}</button>`)}
           </div>
           <span class="txt">Natt (dämpad, vilar efter 30 s)</span>
           <div class="row2">
@@ -231,6 +232,8 @@ export class ChInstallningar extends View {
           </div>
           <span class="txt">När larmet slås på går panelen direkt till vila och visar bara larmet.</span>
           ${this.m('rest')}
+          <h2 style="margin-top:8px">Skärmen</h2>
+          <span class="txt">${wakeState() === 'av' ? 'Panelen håller skärmen tänd efter första trycket.' : 'Panelen håller skärmen tänd.'} Ställ också in på iPaden: <b>Inställningar → Skärm och ljusstyrka → Automatisk låsning: Aldrig</b>. Låt laddaren sitta i.</span>
           <div class="grow"></div>
           ${this.confirmWipe
             ? html`<div class="row2"><span class="txt">Radera inställningar, nyckel, dagbok och listor?</span>

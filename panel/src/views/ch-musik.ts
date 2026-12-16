@@ -86,7 +86,7 @@ export class ChMusik extends View {
           <span style="color:var(--text3)">${note}</span>
           <h1 style="font-weight:300;margin:0">Musik i hela huset</h1>
           <p>${m && !m.available ? 'Musiken fungerar på den publicerade panelen.' : 'Koppla Spotify en gång, så styr du Nest-högtalaren, tv:n och telefonerna härifrån.'}</p>
-          ${m?.available !== false ? html`<a class="btn1" href="#/kopplingar">Koppla Spotify</a>` : nothing}
+          ${m?.available !== false ? html`<a class="btn1" href="#/kopplingar?valj=spotify">Koppla Spotify</a>` : nothing}
         </div></div>`;
     const now = m.now;
     const dev = now?.device;

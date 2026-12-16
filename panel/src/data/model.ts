@@ -313,6 +313,8 @@ export interface KiaInfo {
 
 /** Larmet i fristående läge: kameravakten, telefonerna och händelserna. */
 export interface VaktInfo {
+  /** Rörelser räknas (efter utpasseringen). */
+  watching?: boolean;
   /** Ska kameran vara igång just nu? */
   camera: boolean;
   sens: 'lag' | 'normal' | 'hog';
@@ -356,6 +358,8 @@ export interface HomeState {
   name: string;
   now: Date;
   outdoor: number | null;
+  /** Vädret i ord och dagens spann, för vilan. */
+  weather?: { word: string; min: number | null; max: number | null; code: number | null };
   alarm: AlarmState;
   alarmEvent: AlarmEvent | null;
   brief: { text: string; proposal: string; answered: '' | 'ja' | 'nej' };
@@ -436,6 +440,8 @@ export interface Actions {
   /** Gör SmartThings-kopplingen permanent. Returnerar meddelande; "!" först = fel. Lyckas den ska panelen gå till /st/oauth/start. */
   setupSmartThingsOAuth?(manual?: { id: string; secret: string }): Promise<string>;
   refreshSmartThings?(): void;
+  /** Fråga servern igen om en koppling (efter att telefonen loggat in via QR-koden). */
+  recheck?(what: 'spotify' | 'smartthings' | 'defa' | 'kia' | 'platser'): void;
   /** DEFA: be om sms-kod. Returnerar meddelande; "!" först = fel. */
   /** Musik: play, pause, next, prev, volume (arg = procent), speaker (arg = enhetens id), playlist (arg = uri). Returnerar fel eller ''. */
   music?(cmd: 'play' | 'pause' | 'next' | 'prev' | 'volume' | 'speaker' | 'playlist', arg?: string | number): Promise<string>;

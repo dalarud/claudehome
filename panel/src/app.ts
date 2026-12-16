@@ -19,6 +19,8 @@ import './views/ch-anpassa';
 import './views/ch-karta';
 import './views/ch-musik';
 import './views/ch-mobil';
+import { parseKoppla } from './data/koppla';
+import './views/ch-koppla';
 import './components/ch-vakt';
 import { getMode, setMode } from './data/settings';
 import { unlockAudio } from './data/sound';
@@ -142,6 +144,7 @@ export class ChApp extends LitElement {
       const wasAlarm = this.hs && (this.hs.alarm === 'pending' || this.hs.alarm === 'triggered');
       const before = this.hs?.alarm;
       this.hs = s;
+      if (isPhone() || parseKoppla(location.hash)) return; // telefonen och kopplingssidan styrs inte av larmet
       // Pålarmning: panelen går direkt till larmcentralen.
       if ((before === 'disarmed' || before === undefined) && (s.alarm === 'arming' || s.alarm === 'armed_away' || s.alarm === 'armed_night') && before !== undefined)
         location.hash = '#/vila';
@@ -159,6 +162,7 @@ export class ChApp extends LitElement {
 
   private onHash = () => {
     this.route = parseRoute(location.hash);
+    this.requestUpdate();
   };
 
   /**
@@ -188,11 +192,13 @@ export class ChApp extends LitElement {
     this.idleTimer = window.setTimeout(() => {
       const alarm = this.hs && (this.hs.alarm === 'pending' || this.hs.alarm === 'triggered');
       const busy = ['samtal', 'installningar', 'anpassa', 'mobil'].includes(this.route);
-      if (!alarm && (!busy || armed)) location.hash = '#/vila';
+      if (!alarm && (!busy || armed) && !parseKoppla(location.hash)) location.hash = '#/vila';
     }, ms);
   };
 
   render() {
+    const kp = parseKoppla(location.hash);
+    if (kp && (isPhone() || !kp.back)) return html`<ch-koppla .hash=${location.hash}></ch-koppla>`;
     if (isPhone()) return html`<ch-mobil></ch-mobil>`;
     const s = this.hs;
     const a = this.backend?.actions;
@@ -222,7 +228,7 @@ export class ChApp extends LitElement {
     }
     return html`<div class="stage" style="width:${this.stageW}px;height:${this.stageH}px;transform: scale(${this.scale})">${view}</div>
       ${s?.vakt && a
-        ? html`<ch-vakt .active=${s.vakt.camera} .sensitivity=${s.vakt.sens}
+        ? html`<ch-vakt .active=${s.vakt.camera} .watching=${!!s.vakt.watching} .sensitivity=${s.vakt.sens}
             @motion=${(e: CustomEvent<string>) => a.motion?.(e.detail)}
             @vakt-status=${(e: CustomEvent<{ text: string; ok: boolean }>) => a.vaktStatus?.(e.detail.text, e.detail.ok)}></ch-vakt>`
         : null}`;

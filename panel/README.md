@@ -162,11 +162,29 @@ och en egen gratis app på developer.spotify.com (Kopplingar → Musik visar ste
 Redirect URI som ska anges). Inloggningen är PKCE, nycklarna ligger på servern. Chromecast går inte
 att styra direkt från en webbsida; Cast-högtalare syns för Spotify en stund efter att de använts.
 
+### Koppla med telefonen (QR-kod)
+
+Varje koppling i Kopplingar (Spotify, SmartThings, DEFA, Kia, Platser) har knappen **Koppla med
+telefonen**. Paddan visar en QR-kod med en engångslänk (`/__par/<slump>`, 10 minuter, en gång)
+som släpper in telefonen i ett dygn utan panelens kod och öppnar `#/koppla/<vad>` där. Där görs
+inloggningen: lösenord från nyckelringen, sms-koden fylls i av sig själv, Client ID och token
+kopieras inom telefonen. Allt sparas på panelens server; paddan frågar servern var fjärde sekund
+och visar när det är klart. Spotifys och SmartThings återkomst landar också på telefonens sida.
+Platser: den nya personen skannar, skriver sitt namn och får sin delningsadress och stegen för
+Genvägar i sin egen telefon. Länkarna skapas bara av en inloggad panel (`gate.ts`).
+
 ### Vila och larmcentral
 
-Skärmen går till vila efter vald tid (Inställningar → Vila: 1, 3, 5, 10 min eller aldrig) och
-direkt via månen i headern. Nattetid dimmas klockan. När larmet slås på blir vilan en
-larmcentral med bara larmets läge, kamera, telefoner och händelser.
+Skärmen går till vila efter vald tid (Inställningar → Vila: 3, 10, 20, 30 min eller aldrig;
+10 min från början) och direkt via månen i headern. Vilan visar klocka, datum, vädret med dagens
+min/max, en rad från Claude, och till höger dagens kalender, var familjen är och det som pågår
+(musik, tvätt, laddning). Nattetid dimmas allt och visar bara morgondagen. När larmet slås på
+blir samma bild en larmcentral: sköld, läge, sedan när, kameran, telefonerna och händelser, med
+en grön ton i stället för den varma.
+
+Skärmen hålls tänd med Screen Wake Lock och, där det inte räcker, en liten ljudlös video som
+loopar (`src/data/wake.ts`). Båda behöver ett första tryck. Ställ också in iPaden:
+Inställningar → Skärm och ljusstyrka → Automatisk låsning: **Aldrig**.
 
 ### Larmet: iPadens kamera och notiser till telefonerna
 
@@ -176,7 +194,9 @@ Bortalarm har 45 s utpassering; rörelse ger 30 s inpassering, en bild och en pu
 telefonerna. Stängs larmet inte med kod går det till sirenläge. Telefonen kan svara ”Det är vi –
 stäng av” (kräver larmkoden), ”Starta sirenen” eller ringa 112. Servern (`larm.ts`, Netlify
 Blobs) är sanningen om larmläget och skickar Web Push själv (`netlify/lib/webpush.ts`, VAPID).
-Bilder raderas efter två dygn.
+Bilder raderas efter två dygn. Kameran startar redan vid pålarmningen (iPadOS ger bara bilder
+från en synlig video, därför syns en liten förhandsbild nere till höger) och börjar vakta när
+utpasseringen är slut. **Testa kameran** under Trygghet visar bilden och frågar om lov.
 
 Telefonerna: öppna panelens adress i Safari på iPhone (iOS 16.4 eller senare), logga in, Dela →
 Lägg till på hemskärmen, öppna från hemskärmen och tryck **Slå på notiser**. Varje person gör

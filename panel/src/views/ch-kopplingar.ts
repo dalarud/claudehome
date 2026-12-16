@@ -1,3 +1,4 @@
+import '../components/ch-par';
 import { css, html, nothing } from 'lit';
 import type { SourceStatus } from '../data/model';
 import { check, spark } from '../icons';
@@ -123,6 +124,13 @@ export class ChKopplingar extends View {
       history.replaceState(null, '', '#/kopplingar');
       this.actions?.refreshSmartThings?.();
     }
+    const v = location.hash.match(/[?&]valj=([^&]+)/);
+    if (v) {
+      const map: Record<string, Pick> = { spotify: 'Musik (Spotify)', smartthings: 'SmartThings', defa: 'DEFA-laddaren', kia: 'Bilen (Kia)', platser: 'Platser', dreame: 'Dreame och Nest', claude: 'Claude', panelen: 'Panelen' };
+      const k = map[decodeURIComponent(v[1])];
+      if (k) this.pick = k;
+      history.replaceState(null, '', '#/kopplingar');
+    }
     const sp = location.hash.match(/[?&]spotify=([^&]+)/);
     if (sp) {
       const k = decodeURIComponent(sp[1]);
@@ -160,6 +168,8 @@ export class ChKopplingar extends View {
       </section>`;
     return html`<section class="tile">
       <h2>Musik (Spotify)</h2>
+      <ch-par what="spotify" @poll=${() => this.actions.recheck?.('spotify')}></ch-par>
+      <span class="label">Eller här på paddan</span>
       ${m.configured
         ? html`<span class="txt">Appen är sparad. Logga in med ditt Spotify-konto.</span>
             <a class="btn1" href="/spotify/login">Logga in hos Spotify</a>
@@ -264,7 +274,7 @@ export class ChKopplingar extends View {
               <button class="btn2 small danger" @click=${() => this.actions.disconnectSmartThings?.()}>Koppla från</button>
             </div>
             ${st.kind === 'pat' ? this.permanent() : nothing}`
-        : html`<span class="txt">Tv:n, tvättmaskinen och torktumlaren finns i SmartThings. Allt där kommer in i Hemmet av sig självt. ${st.oauth ? 'Logga in med ditt Samsung-konto, eller' : ''} Skapa en personlig token på account.smartthings.com/tokens (kryssa i Devices: läsa och styra) och klistra in den här.</span>
+        : html`<ch-par what="smartthings" @poll=${() => this.actions.recheck?.('smartthings')}></ch-par><span class="txt">Tv:n, tvättmaskinen och torktumlaren finns i SmartThings. Allt där kommer in i Hemmet av sig självt. ${st.oauth ? 'Logga in med ditt Samsung-konto, eller' : ''} Skapa en personlig token på account.smartthings.com/tokens (kryssa i Devices: läsa och styra) och klistra in den här.</span>
             ${st.oauth ? html`<a class="btn1" href="/st/oauth/start">Logga in med SmartThings</a>` : nothing}
             <label>Personlig token<input type="password" autocomplete="off" .value=${this.token} @input=${(ev: Event) => (this.token = (ev.target as HTMLInputElement).value)} /></label>
             <button class="btn1" ?disabled=${!this.token.trim() || this.busy === 'connect'} @click=${this.connect}>${this.busy === 'connect' ? 'Kontrollerar …' : 'Koppla SmartThings'}</button>`}
@@ -299,7 +309,7 @@ export class ChKopplingar extends View {
         ? html`<span class="txt">Inloggat med ${d.phone ?? 'ditt nummer'}. ${d.connectors ? `${d.connectors === 1 ? 'Laddaren' : d.connectors + ' laddare'} finns i Hemmet med läge, effekt och knappar för start, stopp, laddström och eco.` : 'DEFA visar ingen laddare på kontot.'}</span>
             ${d.error ? html`<span class="err">${d.error}</span>` : nothing}
             <div class="ctl"><a class="btn1" href="#/hemmet">Till Hemmet</a><button class="btn2 small danger" @click=${() => this.actions.defaLogout?.()}>Logga ut</button></div>`
-        : html`<span class="txt">Logga in med samma mobilnummer som i DEFA Power-appen. DEFA skickar en sms-kod. Inloggningen sparas på panelens server och behöver inte göras om.</span>
+        : html`<ch-par what="defa" @poll=${() => this.actions.recheck?.('defa')}></ch-par><span class="txt">Logga in med samma mobilnummer som i DEFA Power-appen. DEFA skickar en sms-kod. Inloggningen sparas på panelens server och behöver inte göras om.</span>
             <label>Mobilnummer<input type="tel" inputmode="tel" autocomplete="tel" placeholder="070-123 45 67" .value=${this.phone} @input=${(ev: Event) => (this.phone = (ev.target as HTMLInputElement).value)} /></label>
             <button class=${d.pending ? 'btn2' : 'btn1'} ?disabled=${this.phone.replace(/\D/g, '').length < 9 || this.busy === 'defa'} @click=${this.sendCode}>${d.pending ? 'Skicka ny kod' : 'Skicka sms-kod'}</button>
             ${d.pending
@@ -333,7 +343,7 @@ export class ChKopplingar extends View {
         ? html`<span class="txt">Inloggat som ${k.email ?? 'ditt Kia-konto'}. ${k.vehicles ? 'Bilen finns i Hemmet och på kartan med batteri, räckvidd, laddning, lås och plats.' : 'Kia visar ingen bil på kontot än.'}</span>
             ${k.error ? html`<span class="err">${k.error}</span>` : nothing}
             <div class="ctl"><a class="btn1" href="#/karta">Till kartan</a><a class="btn2" href="#/hemmet">Hemmet</a><button class="btn2 small danger" @click=${() => this.actions.kiaLogout?.()}>Logga ut</button></div>`
-        : html`<span class="txt">Logga in med samma e-post och lösenord som i Kia-appen. Pinkoden är appens fyrsiffriga kod; den behövs för att förvärma, ladda och låsa.</span>
+        : html`<ch-par what="kia" @poll=${() => this.actions.recheck?.('kia')}></ch-par><span class="txt">Logga in med samma e-post och lösenord som i Kia-appen. Pinkoden är appens fyrsiffriga kod; den behövs för att förvärma, ladda och låsa.</span>
             <label>E-post<input type="email" autocomplete="off" .value=${this.kiaEmail} @input=${(e: Event) => (this.kiaEmail = (e.target as HTMLInputElement).value)} /></label>
             <label>Lösenord<input type="password" autocomplete="off" .value=${this.kiaPass} @input=${(e: Event) => (this.kiaPass = (e.target as HTMLInputElement).value)} /></label>
             <label>Pinkod i Kia-appen<input type="password" inputmode="numeric" autocomplete="off" maxlength="8" .value=${this.kiaPin} @input=${(e: Event) => (this.kiaPin = (e.target as HTMLInputElement).value)} /></label>
@@ -363,10 +373,11 @@ export class ChKopplingar extends View {
     this.showUrl = { id, name, url };
   }
 
-  private howTo(name: string, url: string) {
+  private howTo(name: string, url: string, id = '') {
     return html`<div class="tile" style="background:var(--surface2);gap:10px">
       <span style="font-size:17px">Så delar ${name} sin plats</span>
-      <span class="txt">Görs i ${name}s egen iPhone, av ${name}. Adressen är personlig – dela den bara med ${name}.</span>
+      <span class="txt">Görs i ${name}s egen iPhone, av ${name}. Skanna koden med ${name}s telefon, så finns adressen och stegen där. Adressen är personlig – dela den bara med ${name}.</span>
+      ${id ? html`<ch-par what=${'platser-' + id} label=${'QR-kod till ' + name + 's telefon'}></ch-par>` : nothing}
       <div class="url">${url}</div>
       <div class="ctl"><button class="btn2 small" @click=${() => void navigator.clipboard?.writeText(url)}>Kopiera adressen</button></div>
       <ol>
@@ -395,7 +406,7 @@ export class ChKopplingar extends View {
           <span class="grow"><span style="font-size:17px">${p.name}</span><span class="muted">${p.text}${p.age ? ` · ${p.age}` : ''}</span></span>
           <button class="btn2 small" @click=${() => this.openUrl(p.id, p.name)}>Telefonen</button>
         </div>
-        ${this.showUrl?.id === p.id ? this.howTo(p.name, this.showUrl.url) : nothing}
+        ${this.showUrl?.id === p.id ? this.howTo(p.name, this.showUrl.url, p.id) : nothing}
         <div class="ctl" style="padding-bottom:8px">
           ${choices.length
             ? html`<select aria-label="Närvaro i SmartThings" @change=${(e: Event) => void this.actions.linkPresence?.(p.id, (e.target as HTMLSelectElement).value || null)}>
@@ -408,8 +419,11 @@ export class ChKopplingar extends View {
             ? html`<button class="btn2 small danger" @click=${() => { this.confirmPerson = ''; void this.actions.removePerson?.(p.id); }}>Ja, ta bort ${p.name}</button>`
             : html`<button class="btn2 small danger" @click=${() => (this.confirmPerson = p.id)}>Ta bort</button>`}
         </div>`)}
-      ${this.showUrl && !people.some((p) => p.id === this.showUrl?.id) ? this.howTo(this.showUrl.name, this.showUrl.url) : nothing}
+      ${this.showUrl && !people.some((p) => p.id === this.showUrl?.id) ? this.howTo(this.showUrl.name, this.showUrl.url, this.showUrl.id) : nothing}
       <span class="label" style="margin-top:6px">Lägg till person</span>
+      <span class="txt">Enklast: skanna koden med den nya personens telefon. Hen skriver sitt namn där och får plats-delningen inställd i samma telefon.</span>
+      <ch-par what="platser" label="Lägg till med telefonen" @poll=${() => this.actions.recheck?.('platser')}></ch-par>
+      <span class="label">Eller här på paddan</span>
       <label>Namn<input .value=${this.newName} maxlength="24" @input=${(e: Event) => (this.newName = (e.target as HTMLInputElement).value)} /></label>
       <div class="swatches" role="group" aria-label="Färg">
         ${PERSON_COLORS.map((c) => html`<button class="sw" style="background:${c}" aria-label="Färg" aria-pressed=${this.newColor === c ? 'true' : 'false'} @click=${() => (this.newColor = c)}></button>`)}

@@ -25,6 +25,12 @@ interface Ctx {
 
 const COOKIE = 'ch_gate';
 const LOGIN = '/__login';
+// Koppla med telefonen: paddan skapar en engångslänk (QR-kod) som släpper in
+// telefonen i ett dygn, så att inloggningar kan göras där i stället för att
+// koder och lösenord skrivs över till paddan.
+const PAR = '/__par/';
+const PAR_MS = 10 * 60_000;
+const PAR_WHAT = /^(spotify|smartthings|defa|kia|platser)(-[\w-]{1,40})?$/;
 
 const hex = (b: ArrayBuffer | Uint8Array) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
 const store = () => getStore({ name: 'gate', consistency: 'strong' });
@@ -147,7 +153,36 @@ export default async (request: Request, context: Ctx) => {
   }
 
   const cookie = context.cookies.get(COOKIE);
-  if (cookie && same(cookie, token)) return; // släpp igenom till sidan
+  const inne = !!cookie && same(cookie, token);
+
+  if (url.pathname === PAR + 'ny' && request.method === 'POST') {
+    if (!inne) return new Response(JSON.stringify({ error: 'Logga in på panelen först.' }), { status: 401, headers: { 'content-type': 'application/json' } });
+    const body = (await request.json().catch(() => ({}))) as { what?: string };
+    const what = PAR_WHAT.test(String(body.what)) ? String(body.what) : 'spotify';
+    const t = hex(crypto.getRandomValues(new Uint8Array(16)));
+    const exp = Date.now() + PAR_MS;
+    await store().setJSON(`par:${t}`, { exp, what });
+    return new Response(JSON.stringify({ url: `${url.origin}${PAR}${t}`, exp }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+  }
+
+  if (url.pathname.startsWith(PAR) && request.method === 'GET') {
+    const t = url.pathname.slice(PAR.length);
+    const ip = context.ip ?? request.headers.get('x-nf-client-connection-ip') ?? 'okänd';
+    const gone = () => page('Länken har redan använts eller gått ut. Visa en ny QR-kod på paddan.', 410);
+    if (!/^[0-9a-f]{32}$/.test(t)) return gone();
+    if ((await blocked(ip)) > 0) return page('För många försök. Vänta en stund.', 429);
+    const s = store();
+    const p = (await s.get(`par:${t}`, { type: 'json' })) as { exp: number; what: string } | null;
+    if (!p || p.exp < Date.now()) {
+      await failed(ip);
+      return gone();
+    }
+    await s.delete(`par:${t}`); // engångs
+    context.cookies.set({ name: COOKIE, value: token, path: '/', httpOnly: true, secure: true, sameSite: 'Lax', expires: new Date(Date.now() + 24 * 3600 * 1000) });
+    return new Response(null, { status: 303, headers: { location: `/#/koppla/${p.what}`, 'cache-control': 'no-store' } });
+  }
+
+  if (inne) return; // släpp igenom till sidan
 
   return page(false, 401, request.method === 'GET' ? url.pathname + url.search : '/');
 };

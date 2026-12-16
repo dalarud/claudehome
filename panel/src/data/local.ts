@@ -626,9 +626,10 @@ export class LocalBackend extends Backend {
     ];
     return {
       vakt: {
-        camera: this.cfg.camera && watching && !this.armingUntil && alarm !== 'triggered',
+        camera: this.cfg.camera && watching && alarm !== 'triggered',
+        watching: this.cfg.camera && watching && !this.armingUntil && alarm !== 'triggered',
         sens: this.cfg.cameraSens,
-        status: this.cfg.camera ? (watching && !this.armingUntil ? this.camStatus.text : 'Kameran vakar när det är larmat') : 'Kameran används inte',
+        status: this.cfg.camera ? (watching ? (this.armingUntil && this.camStatus.ok ? 'Kameran startar vakten efter utpasseringen' : this.camStatus.text) : 'Kameran vakar när det är larmat') : 'Kameran används inte',
         ok: this.camStatus.ok,
         available: this.larmInfo.available,
         error: this.larmInfo.error,
@@ -646,6 +647,18 @@ export class LocalBackend extends Backend {
       name: this.cfg.name,
       now,
       outdoor,
+      weather: this.weather
+        ? (() => {
+            const h = now.getHours();
+            const rest = this.weather.hourly.slice(h, 24).filter((x) => typeof x === 'number');
+            return {
+              word: weatherWord(this.weather.code),
+              code: this.weather.code,
+              min: rest.length ? Math.round(Math.min(...rest)) : null,
+              max: rest.length ? Math.round(Math.max(...rest)) : null,
+            };
+          })()
+        : undefined,
       alarm,
       alarmEvent: this.state?.alarmEvent ?? null,
       brief: this.p.brief.day === ymd(now) || this.p.brief.text
@@ -2240,6 +2253,13 @@ export class LocalBackend extends Backend {
     removeEvent: (eid) => this.mut((p) => (p.events = p.events.filter((e) => e.id !== eid))),
     refresh: () => {
       void this.fetchAll();
+    },
+    recheck: (what) => {
+      if (what === 'spotify') void this.pollMusic(true);
+      else if (what === 'smartthings') void this.pollSmartThings(true);
+      else if (what === 'defa') void this.pollDefa(true);
+      else if (what === 'kia') void this.pollKia(true);
+      else void this.pollPlats();
     },
     saveDevice: (input) => {
       const { id: existing, ...rest } = input;

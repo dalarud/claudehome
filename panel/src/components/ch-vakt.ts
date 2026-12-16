@@ -7,8 +7,13 @@ import { MotionDetector, toGray, type Sensitivity } from '../data/motion';
  * Kameran är bara igång när `active` är sant (larmat och påslaget i inställningarna).
  */
 export class ChVakt extends LitElement {
-  static properties = { active: { type: Boolean }, sensitivity: {} };
+  static properties = { active: { type: Boolean }, watching: { type: Boolean }, sensitivity: {}, hidePreview: { type: Boolean } };
   active = false;
+  /** Rörelser räknas bara när detta är sant (inte under utpasseringen). */
+  watching = false;
+  /** Göm den lilla förhandsbilden (t.ex. när larmcentralen själv visar kameran). */
+  hidePreview = false;
+  private box: HTMLDivElement | null = null;
   sensitivity: Sensitivity = 'normal';
 
   private stream: MediaStream | null = null;
@@ -25,6 +30,8 @@ export class ChVakt extends LitElement {
   protected updated(): void {
     if (this.active && !this.stream && !this.starting) void this.start();
     if (!this.active && (this.stream || this.starting)) this.stop();
+    if (this.box) this.box.style.display = this.hidePreview ? 'none' : 'block';
+    if (!this.watching) this.detector.reset();
   }
 
   disconnectedCallback(): void {
@@ -55,13 +62,26 @@ export class ChVakt extends LitElement {
       this.stop();
       return;
     }
+    // iPadOS ritar bara bilder ur en video som syns, så kameran visas som en liten,
+    // dämpad bild nere till höger. Den visar också att vakten verkligen är igång.
+    const box = document.createElement('div');
+    box.style.cssText =
+      'position:fixed;right:18px;bottom:18px;width:132px;height:99px;border-radius:16px;overflow:hidden;z-index:50;pointer-events:none;' +
+      'box-shadow:0 0 0 1px rgba(127,169,138,.55),0 8px 30px rgba(0,0,0,.5);background:#000';
     const v = document.createElement('video');
     v.muted = true;
+    v.autoplay = true;
     v.playsInline = true;
     v.setAttribute('playsinline', '');
-    v.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:0;top:0';
+    v.setAttribute('autoplay', '');
+    v.style.cssText = 'width:100%;height:100%;object-fit:cover;transform:scaleX(-1);filter:grayscale(1) contrast(1.1) brightness(.8);opacity:.8';
+    const dot = document.createElement('span');
+    dot.style.cssText = 'position:absolute;left:10px;top:9px;width:8px;height:8px;border-radius:4px;background:#7fa98a;box-shadow:0 0 0 3px rgba(127,169,138,.3)';
     v.srcObject = this.stream;
-    document.body.appendChild(v);
+    box.append(v, dot);
+    box.style.display = this.hidePreview ? 'none' : 'block';
+    document.body.appendChild(box);
+    this.box = box;
     await v.play().catch(() => undefined);
     this.video = v;
     this.detector = new MotionDetector(this.sensitivity);
@@ -72,6 +92,8 @@ export class ChVakt extends LitElement {
     this.status('Kameran vakar', true);
     this.timer = window.setInterval(() => {
       if (!this.video || this.video.readyState < 2) return;
+      if (this.video.paused) void this.video.play().catch(() => undefined);
+      if (!this.watching) return;
       ctx.drawImage(this.video, 0, 0, 64, 48);
       const moved = this.detector.feed(toGray(ctx.getImageData(0, 0, 64, 48).data));
       if (moved && Date.now() - this.lastShot > 60_000) {
@@ -94,7 +116,8 @@ export class ChVakt extends LitElement {
     window.clearInterval(this.timer);
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
-    this.video?.remove();
+    this.box?.remove();
+    this.box = null;
     this.video = null;
     this.status('Kameran är av', false);
   }
