@@ -1,8 +1,10 @@
 // Service worker: gör panelen startbar utan nät.
 // - Appens egna filer: cache först (filnamnen har hash, så nya versioner får nya namn).
 // - index.html och config.json: nätet först, cache som reserv.
-// - Allt annat (elpris, väder, Claude, Home Assistant): rörs inte; panelen cachar själv.
-const CACHE = 'claude-home-v1';
+// - Panelens server (/st, /defa, kodspärren) och allt annat (elpris, väder, Claude,
+//   Home Assistant): rörs aldrig. Livesvar får inte sparas – v1 sparade dem av misstag,
+//   så en gammal "inte inloggat" kunde visas för alltid.
+const CACHE = 'claude-home-v2';
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['./', './index.html', './manifest.webmanifest'])).then(() => self.skipWaiting()));
@@ -21,6 +23,11 @@ self.addEventListener('fetch', (e) => {
   const fonts = url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com';
   if (url.origin !== self.location.origin && !fonts) return;
   if (url.pathname.includes('/api/')) return;
+  // Bara appens egna filer cachas; svar från panelens server alltid färska.
+  if (url.origin === self.location.origin && /^\/(st|defa)(\/|$)/.test(url.pathname)) return;
+  const own = url.origin === self.location.origin;
+  const isFile = !own || /\.(js|css|woff2?|png|svg|webmanifest|ico|json)$/.test(url.pathname) || req.mode === 'navigate';
+  if (!isFile) return;
 
   const networkFirst = req.mode === 'navigate' || url.pathname.endsWith('/config.json') || url.pathname.endsWith('/index.html');
   if (networkFirst) {

@@ -43,7 +43,7 @@ export class SmartThingsClient {
   private async call<T>(path: string, init: RequestInit = {}): Promise<T> {
     let res: Response;
     try {
-      res = await this.fetchImpl(this.base + path, { ...init, headers: { accept: 'application/json', ...(init.headers ?? {}) } });
+      res = await this.fetchImpl(this.base + path, { cache: 'no-store', ...init, headers: { accept: 'application/json', ...(init.headers ?? {}) } });
     } catch {
       throw new SmartThingsError('Ingen kontakt med SmartThings.');
     }
