@@ -140,7 +140,7 @@ export class ChHemmet extends View {
     const df = this.state.defa;
     return html`<section class="tile">
         <h3>${active.length ? `${active.length} ${active.length === 1 ? 'sak är igång' : 'saker är igång'}` : 'Allt står still'}</h3>
-        <span class="txt">${active.length ? active.map((d) => `${d.name}: ${d.state.toLowerCase()}`).join('. ') + '.' : 'Ingen maskin går och tv:n är av.'}</span>
+        <span class="txt">${active.length ? active.map((d) => `${d.name}: ${d.state[0].toLowerCase() + d.state.slice(1)}`).join('. ') + '.' : 'Ingen maskin går och tv:n är av.'}</span>
         <span class="txt">Tryck på en enhet för alla knappar, underhåll och vad panelen kan se.</span>
       </section>
       <button class="add" @click=${() => this.startEdit()}>${plus}Lägg till maskin eller föremål</button>
