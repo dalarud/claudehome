@@ -168,6 +168,34 @@ export const TOOLS: BetaToolUnion[] = [
     },
   },
   {
+    name: 'styr_musik',
+    description: 'Styr musiken via Spotify Connect: spela, pausa, nästa, förra, volym (0–100), byt högtalare eller starta en av familjens spellistor.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        gor: { type: 'string', enum: ['spela', 'pausa', 'nasta', 'forra', 'volym', 'byt_hogtalare'] },
+        volym: { type: 'number' },
+        hogtalare: { type: 'string', description: 'Högtalarens namn, t.ex. Köket' },
+        spellista: { type: 'string', description: 'Spellistans namn' },
+      },
+      required: ['gor'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'andra_hemmet',
+    description:
+      'Ändra husets upplägg när familjen beskriver sitt hem: lägg till våningar och rum, eller flytta enheter till ett annat rum. Använd befintliga våningsnamn när de passar (Övervåning, Entréplan, Källare, Ute).',
+    input_schema: {
+      type: 'object',
+      properties: {
+        vaningar: { type: 'array', items: { type: 'object', properties: { namn: { type: 'string' }, rum: { type: 'array', items: { type: 'string' } } }, required: ['namn', 'rum'], additionalProperties: false } },
+        flytta: { type: 'array', items: { type: 'object', properties: { enhet: { type: 'string' }, rum: { type: 'string' } }, required: ['enhet', 'rum'], additionalProperties: false } },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'lagg_till_enhet',
     description: 'Lägg till en maskin eller ett föremål i panelens lista (t.ex. en ny diskmaskin, ett luftfilter eller en cykel med service).',
     input_schema: {
@@ -307,6 +335,15 @@ export function describeCall(c: ToolCall): string {
       return `${String(i.enhet)}: ${String(i.knapp).toLowerCase()}.`;
     case 'lagg_till_enhet':
       return `Lägga till ${String(i.namn)} i Hemmet.`;
+    case 'styr_musik': {
+      const what = { spela: 'spela', pausa: 'pausa', nasta: 'nästa låt', forra: 'förra låten', volym: `volym ${String(i.volym ?? '')} %`, byt_hogtalare: 'byt högtalare' }[String(i.gor)] ?? String(i.gor);
+      return [what, i.hogtalare ? `på ${String(i.hogtalare)}` : '', i.spellista ? `spellistan ${String(i.spellista)}` : ''].filter(Boolean).join(', ') + '.';
+    }
+    case 'andra_hemmet': {
+      const v = ((i.vaningar as { namn: string; rum: string[] }[]) ?? []).map((f) => `${f.namn}: ${f.rum.join(', ')}`);
+      const m = ((i.flytta as { enhet: string; rum: string }[]) ?? []).map((x) => `${x.enhet} till ${x.rum}`);
+      return `Ändra hemmets upplägg. ${[...v, ...m].join('. ')}.`;
+    }
     case 'skapa_rutin':
       return `Spara rutinen ”${String(i.namn)}”.`;
     default:

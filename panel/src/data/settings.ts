@@ -24,6 +24,18 @@ export interface LocalSettings {
   place: string;
   baseSetpoint: number;
   sound: boolean;
+  /** Vila efter så många minuter utan tryck (0 = aldrig). */
+  restAfterMin: number;
+  /** Natt: skärmen vilar efter 30 sekunder och dämpas. "HH:MM". */
+  nightFrom: string;
+  nightTo: string;
+  /** Kameran vakar när bortalarmet är på, och nattlarmet om nightCamera. */
+  camera: boolean;
+  nightCamera: boolean;
+  cameraSens: 'lag' | 'normal' | 'hog';
+  /** Sekunder att ta sig ut efter bortalarm, och att stänga av efter rörelse. */
+  exitDelay: number;
+  entryDelay: number;
 }
 
 export const DEFAULT_SETTINGS: LocalSettings = {
@@ -39,7 +51,27 @@ export const DEFAULT_SETTINGS: LocalSettings = {
   place: 'Norrahammar',
   baseSetpoint: 21,
   sound: true,
+  restAfterMin: 3,
+  nightFrom: '22:00',
+  nightTo: '06:30',
+  camera: true,
+  nightCamera: false,
+  cameraSens: 'normal',
+  exitDelay: 45,
+  entryDelay: 30,
 };
+
+/** Är det natt enligt familjens tider? */
+export function isNightAt(d: Date, from: string, to: string): boolean {
+  const m = d.getHours() * 60 + d.getMinutes();
+  const t = (x: string) => {
+    const [h, mm] = x.split(':').map(Number);
+    return (h || 0) * 60 + (mm || 0);
+  };
+  const a = t(from);
+  const b = t(to);
+  return a <= b ? m >= a && m < b : m >= a || m < b;
+}
 
 const KEY = 'claude-home-settings';
 export const MODE_KEY = 'claude-home-mode';

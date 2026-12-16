@@ -31,6 +31,8 @@ export class ChHem extends View {
       }
       .tile { min-height: 0; overflow: hidden; }
       .huset { grid-column: span 2; grid-row: span 2; gap: 8px; }
+      .span2 { grid-column: span 2; display: flex; min-height: 0; }
+      .span2 > * { flex-grow: 1; }
       .head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
       .big { font-size: 52px; font-weight: 300; line-height: 1.1; }
       .light {
@@ -145,7 +147,6 @@ export class ChHem extends View {
     };
     return html`<section class="tile" aria-label="Claude märker">
       ${head(c.forslag.length > 1 ? html`<a class="muted" href="#/claude">${c.forslag.length} förslag</a>` : nothing)}
-      <span class="saw">${f.sag}</span>
       <span class="say small">${f.forslag}</span>
       <div class="grow"></div>
       <div style="display:flex;gap:8px">
@@ -287,6 +288,12 @@ export class ChHem extends View {
     }
   }
 
+  /** Udda antal små rutor: den sista blir dubbelt så bred, så att inget hål blir kvar. */
+  private wide(tiles: string[], i: number): boolean {
+    const small = tiles.filter((t) => t !== 'huset');
+    return tiles[i] !== 'huset' && small.length % 2 === 1 && small.length > 1 && small[small.length - 1] === tiles[i] && tiles.includes('huset');
+  }
+
   render() {
     const s = this.state;
     const a = this.actions;
@@ -316,7 +323,7 @@ export class ChHem extends View {
           </div>`
         : nothing}
       <div class="grid">
-        ${tiles.length ? tiles.map((k) => this.tile(k)) : html`<a class="tile" href="#/anpassa"><span class="empty">Inga rutor valda. Tryck här för att välja vad Hem ska visa.</span></a>`}
+        ${tiles.length ? tiles.map((k, i) => this.wide(tiles, i) ? html`<div class="span2">${this.tile(k)}</div>` : this.tile(k)) : html`<a class="tile" href="#/anpassa"><span class="empty">Inga rutor valda. Tryck här för att välja vad Hem ska visa.</span></a>`}
       </div>
     </div>`;
   }

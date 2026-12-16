@@ -128,9 +128,11 @@ export class ChClaude extends View {
     const busy = this.busy === f.id;
     return html`<div class="card">
       <span class="t">${f.rubrik}</span>
-      <span class="saw"><b>Jag såg</b>${f.sag}</span>
       <span class="say">${f.forslag}</span>
-      ${f.rutin ? html`<span class="becomes">Blir rutinen: ${f.rutin}</span>` : nothing}
+      <details><summary class="becomes" style="cursor:pointer;min-height:32px">Varför?</summary>
+        <span class="saw"><b>Jag såg</b>${f.sag}</span>
+        ${f.rutin ? html`<span class="becomes">Blir rutinen: ${f.rutin}</span>` : nothing}
+      </details>
       <div class="btns">
         <button class="btn1" ?disabled=${busy} @click=${() => this.answer(f, 'ja')}>${busy ? '…' : f.ja}</button>
         <button class="btn2" ?disabled=${busy} @click=${() => this.answer(f, 'senare')}>Inte nu</button>
@@ -196,23 +198,22 @@ export class ChClaude extends View {
           </form>
           ${c.hasKey
             ? html`<div class="chips">${EXEMPEL.map((t) => html`<button @click=${() => this.send(undefined, t)}>${t}</button>`)}</div>`
-            : html`<span class="sub">Lägg in en API-nyckel under <a href="#/installningar" style="text-decoration:underline">Inställningar</a> så kan Claude göra rutiner av det du säger. Förslagen och de färdiga rutinerna fungerar utan.</span>`}
+            : html`<a class="sub" href="#/installningar" style="text-decoration:underline">Lägg in en API-nyckel för att prata med Claude</a>`}
           <h3>Claude har märkt</h3>
           ${this.msg.last ? html`<span class="note">${this.msg.last}</span>` : nothing}
           ${c.forslag.length
             ? c.forslag.map((f) => this.forslagCard(f))
-            : html`<span class="empty">Inget att föreslå just nu. Jag håller koll på elpriset, laddaren och maskinerna och säger till när något kan bli bättre – med siffrorna jag såg.</span>`}
+            : html`<span class="empty">Inget att föreslå just nu.</span>`}
         </section>
 
         <section class="col" aria-label="Rutiner">
           <h2>Rutiner</h2>
-          <span class="sub">Rutinerna körs av panelen, utan Claude och utan internet till Claude. Allt de gör hamnar i Dagboken med orsak och Ångra.</span>
           ${c.rutiner.length ? c.rutiner.map((r) => this.rutinCard(r)) : html`<span class="empty">Inga rutiner än. Säg ja till ett förslag, välj en färdig nedan eller be Claude.</span>`}
           ${c.mallar.length
             ? html`<h3>Färdiga rutiner för ert hus</h3>
                 ${c.mallar.map(
                   (m) => html`<div class="mall">
-                    <span class="txt"><span class="n">${m.namn}</span><span class="d">${m.text}</span></span>
+                    <span class="txt"><span class="n">${m.namn}</span></span>
                     <button class="btn2" @click=${() => a.addMall?.(m.id)}>Lägg till</button>
                   </div>`,
                 )}`
@@ -221,7 +222,6 @@ export class ChClaude extends View {
 
         <section class="col" aria-label="Husets regler">
           <h2>Husets regler</h2>
-          <span class="sub">Det här gäller alltid. Koden håller reglerna – Claude kan inte prata sig förbi dem.</span>
           <div>
             ${c.fasta.map((t) => html`<div class="rule"><svg class="lock" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${LOCK}</svg><span>${t}</span></div>`)}
           </div>

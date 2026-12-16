@@ -4,10 +4,19 @@
 // Sifferkoden ligger i miljövariabeln PANEL_CODE hos Netlify, aldrig i
 // koden. Den som skrivit rätt kod får en kaka som gäller i ett år.
 // Saknas variabeln släpps ingen in (spärren stänger hellre än öppnar).
+//
+// Koden är kort (fyra siffror), därför:
+// - kakan är en HMAC med en slumpad hemlighet som bara finns på servern (Blobs),
+//   så den går inte att räkna fram ur koden;
+// - felaktiga försök spärras: högst 5 per enhet och kvart, och högst 20 totalt per
+//   timme. Redan inloggade enheter påverkas inte av spärren.
+
+import { getStore } from '@netlify/blobs';
 
 declare const Netlify: { env: { get(name: string): string | undefined } };
 
 interface Ctx {
+  ip?: string;
   cookies: {
     get(name: string): string | undefined;
     set(opts: Record<string, unknown>): void;
@@ -17,9 +26,49 @@ interface Ctx {
 const COOKIE = 'ch_gate';
 const LOGIN = '/__login';
 
-async function sha256(text: string): Promise<string> {
-  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+const hex = (b: ArrayBuffer | Uint8Array) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
+const store = () => getStore({ name: 'gate', consistency: 'strong' });
+
+let secret: string | null = null;
+async function getSecret(): Promise<string> {
+  if (secret) return secret;
+  const s = store();
+  let v = (await s.get('secret', { type: 'text' })) as string | null;
+  if (!v) {
+    v = hex(crypto.getRandomValues(new Uint8Array(32)));
+    await s.set('secret', v, { onlyIfNew: true });
+    v = ((await s.get('secret', { type: 'text' })) as string | null) ?? v;
+  }
+  secret = v;
+  return v;
+}
+
+async function tokenFor(code: string): Promise<string> {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(await getSecret()), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return hex(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`claude-home-gate:${code}`)));
+}
+
+interface Fails { n: number; first: number }
+const LIMITS = { ip: { n: 5, ms: 15 * 60_000 }, all: { n: 20, ms: 60 * 60_000 } };
+
+async function blocked(ip: string): Promise<number> {
+  const s = store();
+  const now = Date.now();
+  let wait = 0;
+  for (const [k, lim] of [[`fail:${ip}`, LIMITS.ip], ['fail:all', LIMITS.all]] as const) {
+    const f = (await s.get(k, { type: 'json' })) as Fails | null;
+    if (f && now - f.first < lim.ms && f.n >= lim.n) wait = Math.max(wait, f.first + lim.ms - now);
+  }
+  return wait;
+}
+
+async function failed(ip: string): Promise<void> {
+  const s = store();
+  const now = Date.now();
+  for (const [k, lim] of [[`fail:${ip}`, LIMITS.ip], ['fail:all', LIMITS.all]] as const) {
+    const f = (await s.get(k, { type: 'json' })) as Fails | null;
+    await s.setJSON(k, f && now - f.first < lim.ms ? { n: f.n + 1, first: f.first } : { n: 1, first: now });
+  }
 }
 
 function same(a: string, b: string): boolean {
@@ -29,7 +78,7 @@ function same(a: string, b: string): boolean {
   return diff === 0;
 }
 
-function page(fel: boolean, status: number, next = '/'): Response {
+function page(fel: boolean | string, status: number, next = '/'): Response {
   const safeNext = next.replace(/["<>&]/g, '');
   const html = `<!doctype html>
 <html lang="sv"><head><meta charset="utf-8">
@@ -50,7 +99,7 @@ function page(fel: boolean, status: number, next = '/'): Response {
 <form method="post" action="${LOGIN}">
   <h1>Claude Home</h1>
   <p>Skriv koden för panelen.</p>
-  ${fel ? '<p class="fel">Fel kod. Försök igen.</p>' : ''}
+  ${fel ? `<p class="fel">${typeof fel === 'string' ? fel : 'Fel kod. Försök igen.'}</p>` : ''}
   <input type="hidden" name="next" value="${safeNext}">
   <input type="password" name="losenord" inputmode="numeric" pattern="[0-9]*" autocomplete="current-password" autofocus required aria-label="Kod">
   <button type="submit">Öppna</button>
@@ -68,15 +117,20 @@ function page(fel: boolean, status: number, next = '/'): Response {
 export default async (request: Request, context: Ctx) => {
   const password = Netlify.env.get('PANEL_CODE');
   if (!password) return new Response('Panelen är inte konfigurerad.', { status: 503 });
-  const token = await sha256(`claude-home-gate:${password}`);
+  const token = await tokenFor(password);
 
   const url = new URL(request.url);
   if (url.pathname === LOGIN && request.method === 'POST') {
     const form = await request.formData();
+    const next0 = String(form.get('next') ?? '/');
+    const ip = context.ip ?? request.headers.get('x-nf-client-connection-ip') ?? 'okänd';
+    const wait = await blocked(ip);
+    if (wait > 0) return page(`För många försök. Vänta ${Math.ceil(wait / 60_000)} min.`, 429, next0);
     const given = String(form.get('losenord') ?? '').replace(/\s+/g, '');
-    if (!same(await sha256(`claude-home-gate:${given}`), token)) {
+    if (!same(await tokenFor(given), token)) {
+      await failed(ip);
       await new Promise((r) => setTimeout(r, 800));
-      return page(true, 401, String(form.get('next') ?? '/'));
+      return page(true, 401, next0);
     }
     context.cookies.set({
       name: COOKIE,
@@ -98,9 +152,6 @@ export default async (request: Request, context: Ctx) => {
   return page(false, 401, request.method === 'GET' ? url.pathname + url.search : '/');
 };
 
-export const config = {
-  path: '/*',
-  // Manifest och ikoner hämtas ibland utan kakor (hemskärmsikonen).
-  // Telefonernas platsrapporter har ingen kaka; de har en egen nyckel i adressen (plats.ts).
-  excludedPath: ['/manifest.webmanifest', '/icons/*', '/plats/rapport/*'],
-};
+// Ingen inline-config här: spärren deklareras i netlify.toml så att den alltid
+// körs FÖRE de andra edge-funktionerna (inline-funktioner körs i bokstavsordning,
+// och defa.ts kom då före gate.ts).

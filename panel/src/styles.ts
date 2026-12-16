@@ -36,8 +36,8 @@ export const shared = css`
   p { margin: 0; }
 
   .screen {
-    width: 1280px; height: 800px; background: var(--bg); color: var(--text);
-    padding: 28px 48px 32px 56px; display: flex; flex-direction: column; gap: 24px;
+    width: 100%; height: 100%; background: var(--bg); color: var(--text);
+    padding: 22px 34px 26px 38px; display: flex; flex-direction: column; gap: 24px;
   }
   .body { flex-grow: 1; min-height: 0; }
   .tile { background: var(--surface); border-radius: 22px; padding: 20px 22px; display: flex; flex-direction: column; }

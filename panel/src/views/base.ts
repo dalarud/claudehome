@@ -38,6 +38,7 @@ export class View extends LitElement {
       ?demo=${s.demo}
       .badge=${s.source === 'local' ? 'Fristående' : ''}
       ?connected=${s.connected}
+      ?playing=${!!s.music?.now?.playing}
     ></ch-header>`;
   }
 }

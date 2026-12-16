@@ -31,7 +31,7 @@ export class ChLarm extends View {
     shared,
     css`
       .frame {
-        width: 1280px; height: 800px; background: var(--bg); border: 3px solid var(--accent); border-radius: 28px;
+        width: 100%; height: 100%; background: var(--bg); border: 3px solid var(--accent); border-radius: 28px;
         padding: 32px 56px 36px 72px; display: flex; flex-direction: column; gap: 26px;
       }
       header { display: flex; justify-content: space-between; align-items: center; }

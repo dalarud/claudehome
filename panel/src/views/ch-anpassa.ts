@@ -1,14 +1,14 @@
 import { css, html, nothing } from 'lit';
 import { houseRooms } from '../data/house';
 import {
-  FLOORS, moveTile, resetLayout, saveLayout, setFloor, setTile, SURFACES, THEMES, TILE_HINT, TILE_LABEL, toggleFavorite,
-  type Floor, type Surface, type Theme,
+  floorList, moveTile, resetLayout, saveLayout, setFloor, setTile, SURFACES, THEMES, TILE_HINT, TILE_LABEL, toggleFavorite,
+  type Surface, type Theme,
 } from '../data/layout';
 import { kindIcon } from '../icons';
 import { shared, tokens } from '../styles';
 import { View } from './base';
 
-const SHORT: Record<Floor, string> = { over: 'Över', entre: 'Entré', kallare: 'Källare', ute: 'Ute' };
+const short = (name: string) => name.replace(/våning(en)?|plan(et)?/i, '').trim() || name;
 
 /** Anpassa: familjen väljer vad Hem visar, var rummen ligger, favoriter och färger. Allt syns direkt. */
 export class ChAnpassa extends View {
@@ -93,13 +93,13 @@ export class ChAnpassa extends View {
     const fav = new Set(this.layout.favorites);
     return html`<section class="col" aria-label="Rummen">
       <h2>Rummen och favoriter</h2>
-      <span class="sub">Välj våning för varje rum, så ritas huset rätt. Stjärnmärk enheter för rutan Favoriter. Byta rum för en enhet gör du under Ändra i Hemmet.</span>
+      <span class="sub">Våning per rum och stjärna för Favoriter. Nya våningar och rum lägger du till i Hemmet.</span>
       ${rooms.length ? nothing : html`<span class="sub">Inga rum än.</span>`}
       ${rooms.map(
         (r) => html`<div class="item">
             <span class="t"><span class="room-name">${r.name}</span></span>
             <span class="floors" role="group" aria-label=${`Våning för ${r.name}`}>
-              ${FLOORS.map((f: Floor) => html`<button aria-pressed=${r.floor === f ? 'true' : 'false'} @click=${() => setFloor(r.name, f)}>${SHORT[f]}</button>`)}
+              ${floorList(this.layout).map((f) => html`<button aria-pressed=${r.floor === f.id ? 'true' : 'false'} @click=${() => setFloor(r.name, f.id)}>${short(f.name)}</button>`)}
             </span>
           </div>
           ${r.devices.length

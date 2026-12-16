@@ -2,20 +2,63 @@ import { css, html } from 'lit';
 import '../components/ch-codepad';
 import type { AlarmMode } from '../data/model';
 import { spark } from '../icons';
+import { loadSettings, saveSettings, type LocalSettings } from '../data/settings';
+import { clock } from '../data/format';
 import { shared, tokens } from '../styles';
 import { View } from './base';
 
 const MODES: [AlarmMode, string, string][] = [
   ['disarmed', 'Av', 'Vi är hemma'],
-  ['armed_night', 'Natt', 'Dörrar och fönster'],
-  ['armed_away', 'Borta', 'Hela huset'],
+  ['armed_night', 'Natt', 'Vi sover'],
+  ['armed_away', 'Borta', 'Ingen hemma'],
 ];
+const SENS: [LocalSettings['cameraSens'], string][] = [['lag', 'Låg'], ['normal', 'Normal'], ['hog', 'Hög']];
 
 /** 6 · Trygghet */
 export class ChTrygghet extends View {
   static properties = { ...View.properties, pending: { state: true }, codeError: { state: true } };
   pending: AlarmMode | null = null;
   codeError = '';
+  cfg: LocalSettings = loadSettings();
+
+  private set(patch: Partial<LocalSettings>) {
+    this.cfg = saveSettings(patch);
+  }
+
+  private local() {
+    const s = this.state;
+    const v = s.vakt!;
+    const c = this.cfg;
+    const img = (id: string) => this.actions.larmImage?.(id) ?? '';
+    return html`<aside>
+      <section class="tile" style="gap:10px">
+        <span class="label">Kameran på panelen</span>
+        <label class="sw"><span>Vaka när bortalarmet är på</span><input type="checkbox" .checked=${c.camera} @change=${(e: Event) => this.set({ camera: (e.target as HTMLInputElement).checked })} /></label>
+        <label class="sw"><span>Även med nattlarm</span><input type="checkbox" .checked=${c.nightCamera} ?disabled=${!c.camera} @change=${(e: Event) => this.set({ nightCamera: (e.target as HTMLInputElement).checked })} /></label>
+        <div class="seg" role="group" aria-label="Känslighet">
+          ${SENS.map(([k, l]) => html`<button class="choice" aria-pressed=${c.cameraSens === k ? 'true' : 'false'} @click=${() => this.set({ cameraSens: k })}>${l}</button>`)}
+        </div>
+        <span class="muted">Ingen film sparas. Bara när kameran ser rörelse tas en bild, som skickas till telefonerna och raderas efter två dygn.</span>
+      </section>
+      <section class="tile" style="gap:6px">
+        <span class="label">Telefoner som får notis</span>
+        ${!v.available
+          ? html`<span class="muted">Fungerar på den publicerade panelen.</span>`
+          : v.phones.length
+            ? html`<span style="font-size:17px">${v.phones.join(', ')}</span>`
+            : html`<span class="muted">Ingen än. Öppna panelens adress på telefonen, lägg den på hemskärmen och tryck på Slå på notiser.</span>`}
+      </section>
+      ${v.events.length
+        ? html`<section class="tile" style="gap:4px;min-height:0;overflow:auto">
+            <span class="label">Händelser</span>
+            ${v.events.slice(0, 4).map(
+              (e) => html`<div class="ev">${e.image ? html`<img src=${img(e.id)} alt="" />` : html`<i></i>`}
+                <span><span class="muted">${clock(new Date(e.at))}</span> ${e.text}</span></div>`,
+            )}
+          </section>`
+        : null}
+    </aside>`;
+  }
 
   static styles = [
     tokens,
@@ -32,6 +75,13 @@ export class ChTrygghet extends View {
       .dot { width: 12px; height: 12px; border-radius: 6px; flex-shrink: 0; }
       aside { width: 380px; flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; }
       .grp { min-height: 66px; padding: 0 18px; border-radius: 16px; background: var(--surface); display: flex; flex-direction: column; justify-content: center; gap: 3px; }
+      .sw { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; font-size: 17px; }
+      .sw input { width: 26px; height: 26px; }
+      .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+      .seg .choice { min-height: 48px; border-radius: 12px; }
+      .ev { display: flex; gap: 10px; align-items: center; min-height: 52px; border-top: 1px solid var(--divider); font-size: 15px; }
+      .ev img, .ev i { width: 56px; height: 42px; border-radius: 8px; object-fit: cover; flex-shrink: 0; background: var(--surface2); }
+      .big { font-size: 34px; font-weight: 300; }
       .more { min-height: 48px; padding: 0 8px; display: flex; align-items: center; justify-content: space-between; font-size: 16px; color: var(--text2); }
     `,
   ];
@@ -66,9 +116,15 @@ export class ChTrygghet extends View {
               </button>`,
             )}
           </div>
-          <span class="muted">Avlarmning och upplåsning kräver kod eller telefon, aldrig bara rösten.</span>
+          ${s.vakt
+            ? html`<section class="tile" style="gap:8px">
+                <span class="big">${s.alarm === 'arming' ? `Bortalarmet slås på om ${s.vakt.exitLeft ?? 0} s` : s.alarm === 'armed_away' ? 'Bortalarmet är på' : s.alarm === 'armed_night' ? 'Nattlarmet är på' : 'Larmet är av'}</span>
+                <span class="muted">${s.vakt.status}${s.vakt.phones.length ? ` · ${s.vakt.phones.length === 1 ? 'en telefon' : s.vakt.phones.length + ' telefoner'} får notis` : ''}</span>
+                ${s.vakt.error ? html`<span class="warm" style="font-size:15px">${s.vakt.error}</span>` : null}
+              </section>`
+            : html`<span class="muted">Avlarmning och upplåsning kräver kod eller telefon, aldrig bara rösten.</span>`}
 
-          <section class="tile" aria-label="Claude kontrollerar huset" style="gap:4px">
+          ${sec.checks.some((c) => !c.ok) || !s.vakt ? html`<section class="tile" aria-label="Claude kontrollerar huset" style="gap:4px">
             <div style="display:flex;align-items:center;gap:12px;margin-bottom:8px">${spark(22)}<span class="serif" style="font-size:22px">${title}</span></div>
             ${sec.checks.map(
               (c) => html`<div class="check">
@@ -77,7 +133,7 @@ export class ChTrygghet extends View {
                 ${!c.ok && c.action ? html`<button class="btn2" @click=${() => a.fixCheck(c.id)}>${c.action}</button>` : null}
               </div>`,
             )}
-          </section>
+          </section>` : null}
 
           ${sec.guestCode
             ? html`<section class="tile" style="flex-direction:row;align-items:center;gap:16px">
@@ -91,13 +147,13 @@ export class ChTrygghet extends View {
             : null}
         </div>
 
-        <aside>
+        ${s.vakt ? this.local() : html`<aside>
           ${sec.groups.map(
             (g) => html`<div class="grp"><span class="label">${g.label}</span><span style="font-size:17px" class=${g.warn ? 'warm' : ''}>${g.value}</span></div>`,
           )}
           <div class="grow"></div>
           <a class="more" href="#/larm">Så hanterar Claude ett larm <span style="color:var(--accent)">→</span></a>
-        </aside>
+        </aside>`}
       </div>
     </div>
     ${this.pending

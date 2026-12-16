@@ -21,3 +21,11 @@
   for = "/assets/*"
   [headers.values]
     Cache-Control = "public, max-age=31536000, immutable"
+
+# Kodspärren körs först av alla edge-funktioner (de i netlify.toml går före inline).
+# Manifest och ikoner hämtas ibland utan kakor (hemskärmsikonen).
+# Telefonernas platsrapporter har ingen kaka; de har en egen nyckel i adressen (plats.ts).
+[[edge_functions]]
+  function = "gate"
+  path = "/*"
+  excludedPath = ["/manifest.webmanifest", "/icons/*", "/plats/rapport/*"]

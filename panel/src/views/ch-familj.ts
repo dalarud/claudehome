@@ -1,19 +1,153 @@
-import { css, html } from 'lit';
+import { css, html, nothing } from 'lit';
+import { facetimeTarget, getContacts, getLapp, playLapp, setContact, setLapp, type Rostlapp } from '../data/rostlapp';
 import { mmss } from '../data/format';
 import { spark } from '../icons';
 import { shared, tokens } from '../styles';
 import { View } from './base';
 
-const QUICK = [
-  { label: 'Utrop', hint: 'Till alla rum eller ett' },
-  { label: 'Röstlapp', hint: 'Till den som kommer hem' },
-  { label: 'Ring', hint: 'Röstsamtal' },
-  { label: 'Hitta mobilen', hint: 'Ringer även på ljudlöst' },
+type Sheet = '' | 'utrop' | 'rost' | 'ring' | 'hitta';
+const QUICK: { key: Sheet; label: string; hint: string }[] = [
+  { key: 'utrop', label: 'Utrop', hint: 'Till allas telefoner' },
+  { key: 'rost', label: 'Röstlapp', hint: 'Spelas när någon kommer hem' },
+  { key: 'ring', label: 'Ring', hint: 'FaceTime från panelen' },
+  { key: 'hitta', label: 'Hitta mobilen', hint: 'Ringer även på ljudlöst' },
 ];
 
 /** 5 · Familjen */
 export class ChFamilj extends View {
-  static properties = { ...View.properties, shopDraft: { state: true }, evOpen: { state: true }, evDay: { state: true }, evTime: { state: true }, evTitle: { state: true } };
+  static properties = {
+    ...View.properties, shopDraft: { state: true }, evOpen: { state: true }, evDay: { state: true }, evTime: { state: true }, evTitle: { state: true },
+    sheet: { state: true }, text: { state: true }, say: { state: true }, msg: { state: true }, busy: { state: true },
+    recording: { state: true }, draft: { state: true }, lappTo: { state: true }, contacts: { state: true }, newName: { state: true }, newNum: { state: true },
+  };
+  sheet: Sheet = '';
+  text = '';
+  say = true;
+  msg = '';
+  busy = false;
+  recording = false;
+  draft: Rostlapp | null = null;
+  lappTo = '';
+  contacts: Record<string, string> = {};
+  newName = '';
+  newNum = '';
+  private rec: MediaRecorder | null = null;
+  private recStart = 0;
+
+  private openSheet(k: Sheet) {
+    this.sheet = k;
+    this.msg = '';
+    this.text = '';
+    this.contacts = getContacts();
+    this.draft = null;
+  }
+
+  private names(): string[] {
+    const ps = (this.state.people ?? []).map((p) => p.name);
+    return [...new Set([...ps, ...Object.keys(this.contacts)])];
+  }
+
+  private async sendUtrop() {
+    const t = this.text.trim();
+    if (!t) return;
+    this.busy = true;
+    if (this.say && 'speechSynthesis' in window) {
+      const u = new SpeechSynthesisUtterance(t);
+      u.lang = 'sv-SE';
+      speechSynthesis.speak(u);
+    }
+    const r = await this.actions.notifyPhones?.('Utrop från panelen', t);
+    this.busy = false;
+    this.msg = r === undefined ? 'Sagt i panelen.' : typeof r === 'string' ? '!' + r : r ? `Skickat till ${r === 1 ? 'en telefon' : r + ' telefoner'}.` : '!Ingen telefon har slagit på notiser än. Öppna panelen på telefonen och tryck Slå på notiser.';
+    if (!this.msg.startsWith('!')) this.text = '';
+  }
+
+  private async record() {
+    if (this.recording) {
+      this.rec?.stop();
+      return;
+    }
+    this.msg = '';
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const rec = new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+      rec.ondataavailable = (e) => chunks.push(e.data);
+      rec.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        this.recording = false;
+        const blob = new Blob(chunks, { type: rec.mimeType || 'audio/mp4' });
+        const fr = new FileReader();
+        fr.onload = () => (this.draft = { to: this.lappTo, at: Date.now(), data: String(fr.result), secs: Math.round((Date.now() - this.recStart) / 1000) });
+        fr.readAsDataURL(blob);
+      };
+      this.rec = rec;
+      this.recStart = Date.now();
+      rec.start();
+      this.recording = true;
+      window.setTimeout(() => rec.state === 'recording' && rec.stop(), 30_000);
+    } catch {
+      this.msg = '!Mikrofonen är inte tillåten. Tillåt den för panelen i iPadens inställningar.';
+    }
+  }
+
+  private sheetView() {
+    const close = html`<button class="btn2" @click=${() => (this.sheet = '')}>Stäng</button>`;
+    const msg = this.msg ? html`<span class=${this.msg.startsWith('!') ? 'err' : 'okmsg'}>${this.msg.replace(/^!/, '')}</span>` : nothing;
+    let body;
+    if (this.sheet === 'utrop')
+      body = html`<h1>Utrop</h1>
+        <span class="muted">Går ut som en notis till alla telefoner som slagit på notiser i panelen.</span>
+        <textarea rows="3" placeholder="Maten är klar!" .value=${this.text} @input=${(e: Event) => (this.text = (e.target as HTMLTextAreaElement).value)}></textarea>
+        <label class="chk"><input type="checkbox" .checked=${this.say} @change=${(e: Event) => (this.say = (e.target as HTMLInputElement).checked)} /> Säg det också högt i panelen</label>
+        <div class="seg"><button class="btn1" ?disabled=${!this.text.trim() || this.busy} @click=${this.sendUtrop}>${this.busy ? 'Skickar …' : 'Skicka'}</button>${close}</div>`;
+    else if (this.sheet === 'rost') {
+      const saved = getLapp();
+      body = html`<h1>Röstlapp</h1>
+        <span class="muted">Spela in upp till 30 sekunder. Panelen spelar lappen när personen kommer hem (via Platser), eller när ni trycker på den.</span>
+        ${saved
+          ? html`<div class="lapp"><span>Lapp ${saved.to ? `till ${saved.to}` : 'till den som kommer hem först'} · ${saved.secs} s</span>
+              <button class="btn2" @click=${() => playLapp(saved)}>Spela</button>
+              <button class="btn2" @click=${() => { setLapp(null); this.requestUpdate(); }}>Ta bort</button></div>`
+          : nothing}
+        <div class="seg">
+          <button class="choice" aria-pressed=${this.lappTo === '' ? 'true' : 'false'} @click=${() => (this.lappTo = '')}>Den som kommer först</button>
+          ${this.names().map((n) => html`<button class="choice" aria-pressed=${this.lappTo === n ? 'true' : 'false'} @click=${() => (this.lappTo = n)}>${n}</button>`)}
+        </div>
+        <button class=${this.recording ? 'btn1 rec' : 'btn1'} @click=${this.record}>${this.recording ? 'Stoppa inspelningen' : this.draft ? 'Spela in igen' : 'Spela in'}</button>
+        ${this.draft
+          ? html`<div class="seg"><button class="btn2" @click=${() => playLapp(this.draft!)}>Lyssna</button>
+              <button class="btn1" @click=${() => { setLapp({ ...this.draft!, to: this.lappTo }); this.draft = null; this.msg = 'Lappen är sparad.'; }}>Spara lappen</button></div>`
+          : nothing}
+        ${close}`;
+    } else if (this.sheet === 'ring')
+      body = html`<h1>Ring</h1>
+        <span class="muted">Ringer med FaceTime ljud från iPaden. Numren sparas bara på den här iPaden.</span>
+        ${this.names().map((n) => {
+          const num = this.contacts[n];
+          return html`<div class="lapp"><span style="flex-grow:1">${n}</span>
+            ${num
+              ? html`<a class="btn1" href=${`facetime-audio:${facetimeTarget(num)}`}>Ring</a><a class="btn2" href=${`facetime:${facetimeTarget(num)}`}>Video</a>
+                  <button class="x" aria-label="Glöm numret" @click=${() => (this.contacts = setContact(n, ''))}>×</button>`
+              : html`<input placeholder="Nummer eller Apple-ID" @change=${(e: Event) => (this.contacts = setContact(n, (e.target as HTMLInputElement).value))} />`}
+          </div>`;
+        })}
+        <form class="add" @submit=${(e: Event) => { e.preventDefault(); if (this.newName.trim() && this.newNum.trim()) { this.contacts = setContact(this.newName.trim(), this.newNum); this.newName = this.newNum = ''; } }}>
+          <input placeholder="Namn" .value=${this.newName} @input=${(e: Event) => (this.newName = (e.target as HTMLInputElement).value)} />
+          <input placeholder="Nummer" inputmode="tel" .value=${this.newNum} @input=${(e: Event) => (this.newNum = (e.target as HTMLInputElement).value)} />
+          <button class="btn2" type="submit">Lägg till</button>
+        </form>
+        ${close}`;
+    else
+      body = html`<h1>Hitta mobilen</h1>
+        <span class="muted">Apples Hitta spelar upp ett ljud på telefonen, även när den står på ljudlöst. Logga in med telefonens Apple-ID första gången.</span>
+        <a class="btn1" href="https://www.icloud.com/find" target="_blank" rel="noopener">Öppna Hitta</a>
+        <span class="muted">Eller ring den, om den ligger nära:</span>
+        <div class="seg">${this.names().filter((n) => this.contacts[n]).map((n) => html`<a class="btn2" href=${`facetime-audio:${facetimeTarget(this.contacts[n])}`}>Ring ${n}</a>`)}
+          ${this.names().some((n) => this.contacts[n]) ? nothing : html`<button class="btn2" @click=${() => this.openSheet('ring')}>Lägg in nummer</button>`}</div>
+        ${close}`;
+    return html`<div class="scrim" @click=${(e: Event) => e.target === e.currentTarget && (this.sheet = '')}><div class="sheet">${body}${msg}</div></div>`;
+  }
   shopDraft = '';
   evOpen = false;
   evDay: 'today' | 'tomorrow' = 'today';
@@ -80,6 +214,20 @@ export class ChFamilj extends View {
       .seg { display: flex; gap: 6px; }
       .seg .choice { flex: 1; min-height: 48px; font-size: 16px; cursor: pointer; }
       .quick { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+      :host { position: relative; display: block; }
+      .scrim { position: absolute; inset: 0; background: rgba(20, 19, 18, 0.8); display: flex; align-items: center; justify-content: center; z-index: 10; }
+      .sheet { width: 560px; max-height: 92%; overflow: auto; background: var(--surface); border-radius: 26px; padding: 26px 28px; display: flex; flex-direction: column; gap: 14px; }
+      .sheet textarea, .sheet input:not([type='checkbox']) {
+        min-height: 52px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface2); color: var(--text);
+        font: inherit; font-size: 18px; padding: 12px 14px; outline: none; flex-grow: 1; min-width: 0;
+      }
+      .sheet .seg { flex-wrap: wrap; }
+      .chk { display: flex; gap: 10px; align-items: center; font-size: 16px; min-height: 48px; }
+      .chk input { width: 24px; height: 24px; }
+      .lapp { display: flex; gap: 8px; align-items: center; min-height: 56px; border-top: 1px solid var(--divider); font-size: 17px; }
+      .rec { background: var(--accent); color: var(--bg); }
+      .err { color: var(--accent-text); font-size: 15px; }
+      .okmsg { color: var(--ok); font-size: 15px; }
       .quick button {
         min-height: 72px; padding: 0 20px; border-radius: 18px; border: 1px solid var(--line); background: transparent; color: var(--text);
         display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 3px; text-align: left; cursor: pointer;
@@ -169,9 +317,10 @@ export class ChFamilj extends View {
       </div>
 
       <div class="quick">
-        ${QUICK.map((q) => html`<button @click=${() => { a.ask(q.label); location.hash = '#/samtal'; }}><span style="font-size:18px">${q.label}</span><span class="muted">${q.hint}</span></button>`)}
+        ${QUICK.map((q) => html`<button @click=${() => this.openSheet(q.key)}><span style="font-size:18px">${q.label}</span><span class="muted">${q.hint}</span></button>`)}
       </div>
-    </div>`;
+    </div>
+    ${this.sheet ? this.sheetView() : nothing}`;
   }
 }
 customElements.define('ch-familj', ChFamilj);

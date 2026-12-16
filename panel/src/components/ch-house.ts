@@ -1,7 +1,6 @@
 import { LitElement, css, html, nothing, svg } from 'lit';
 import { deg } from '../data/format';
 import type { HouseFloor, HouseRoom } from '../data/house';
-import { FLOOR_LABEL } from '../data/layout';
 import { kindIcon } from '../icons';
 import { shared, tokens } from '../styles';
 
@@ -82,7 +81,7 @@ export class ChHouse extends LitElement {
     return html`
       <div class="roof">${svg`<svg viewBox="0 0 400 34" preserveAspectRatio="none"><path d="M1 33 L200 2 L399 33" fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>`}</div>
       <div class="walls">
-        ${inside.map((f) => html`<div class="floor ${f.rooms.some((r) => r.devices.length) ? 'has' : ''}" aria-label=${FLOOR_LABEL[f.floor]}>${inside.length > 1 ? html`<span class="lbl" aria-hidden="true">${FLOOR_LABEL[f.floor]}</span>` : nothing}${f.rooms.map((r) => this.room(r))}</div>`)}
+        ${inside.map((f) => html`<div class="floor ${f.rooms.some((r) => r.devices.length) ? 'has' : ''}" aria-label=${f.name}>${inside.length > 1 ? html`<span class="lbl" aria-hidden="true">${f.name}</span>` : nothing}${f.rooms.map((r) => this.room(r))}</div>`)}
       </div>
       ${out ? html`<div class="ute" aria-label="Ute">${inside.length > 1 ? html`<span class="lbl" aria-hidden="true">Ute</span>` : nothing}${out.rooms.map((r) => this.room(r))}</div>` : nothing}
     `;

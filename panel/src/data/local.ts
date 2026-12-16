@@ -33,11 +33,16 @@ import { KiaClient, KiaError } from './kia';
 import { ageText, distanceM, PlatsClient, PlatsError, whereIs, type PlatsPerson, type Where } from './plats';
 import { deg } from './format';
 import type {
-  Actions, AlarmMode, AlarmState, CalEvent, DeviceView, HeatPlan, HomeState, JournalEntry, Machine, Permission, Room, ShopItem,
+  Actions, AlarmMode, AlarmState, CalEvent, DeviceView, HeatPlan, HomeState, JournalEntry, Machine, MusicInfo, Permission, Room, ShopItem,
   DefaInfo, SmartThingsInfo, SourceStatus, KiaInfo, PersonView,
 } from './model';
 import { SmartThingsClient, SmartThingsError, stFriendly } from './smartthings';
-import { checkCode, hashCode, loadSettings, onSettings, saveSettings, type LocalSettings } from './settings';
+import { checkCode, hashCode, isNightAt, loadSettings, onSettings, saveSettings, type LocalSettings } from './settings';
+import { describePlan, type HomePlan } from './beskriv';
+import { addFloor, addRoom, floorList, renameRoom as renameRoomLayout } from './layout';
+import { SpotifyClient, SpotifyError, type SpotifyPlaylist } from './spotify';
+import { LarmClient, LarmError, type LarmEvent } from './larm';
+import { getLapp, lappFor, playLapp, setLapp } from './rostlapp';
 import { chime, notify, siren } from './sound';
 import { fetchSpotPrices, fetchWeather, pruneCache, staleWeather, weatherWord, ymd, type Weather } from './sources';
 import { Backend, emptyConversation } from './store';
@@ -242,6 +247,12 @@ export class LocalBackend extends Backend {
   private defaCheckedAt = 0;
   private defaPolledAt = 0;
   private defaBusy = false;
+  private spotify: SpotifyClient;
+  private music: MusicInfo = { available: true, configured: false, connected: false, user: '', redirect: '', error: '', now: null, devices: [] };
+  private musicPolledAt = 0;
+  private musicCheckedAt = 0;
+  private devicesAt = 0;
+  private musicBusy = false;
   private kia: KiaClient;
   private kiaInfo: KiaInfo = { configured: false, email: null, error: '', available: true, vehicles: 0 };
   private kiaStatus: Record<string, KiaVehicle> = {};
@@ -256,13 +267,27 @@ export class LocalBackend extends Backend {
   /** Närvarogivare i SmartThings (telefoner): id → namn, och om de är hemma. */
   private stPresence: { id: string; label: string }[] = [];
   private presence: Record<string, boolean> = {};
+  // Larmet: servern som iPad och telefoner delar, kameravakten och fördröjningarna.
+  private larm: LarmClient;
+  private larmInfo = { available: true, error: '', phones: [] as string[], events: [] as LarmEvent[], codeSet: false };
+  private larmPolledAt = 0;
+  private larmBusy = false;
+  /** När panelen själv senast ändrade larmläget (ms), så att äldre serverläge inte skriver över. */
+  private alarmChangedAt = 0;
+  private armingUntil = 0;
+  private alarmSince = Date.now();
+  private camStatus = { text: 'Kameran är av', ok: false };
+  /** Ett riktigt larm (från kameran) pågår, inte en övning. */
+  private realAlarm = false;
 
   constructor(private fetcher: typeof fetch = (...a) => fetch(...a)) {
     super();
     this.st = new SmartThingsClient(fetcher);
     this.kia = new KiaClient(fetcher);
     this.plats = new PlatsClient(fetcher);
+    this.larm = new LarmClient(fetcher);
     this.defa = new DefaClient(fetcher);
+    this.spotify = new SpotifyClient(fetcher);
     const now = new Date();
     this.p = this.load(now);
     this.state = this.compose(now);
@@ -336,6 +361,8 @@ export class LocalBackend extends Backend {
     void this.pollDefa(true);
     void this.pollKia(true);
     void this.pollPlats();
+    void this.pollLarm();
+    void this.pollMusic(true);
   }
 
   stop(): void {
@@ -377,8 +404,21 @@ export class LocalBackend extends Backend {
     const charging = Object.values(this.defaStatus).some((c) => c.chargingState === 'Charging');
     if (now.getTime() - this.defaPolledAt > (charging ? 20_000 : 60_000) && (typeof document === 'undefined' || document.visibilityState !== 'hidden'))
       void this.pollDefa();
+    if (this.music.connected && now.getTime() - this.musicPolledAt > (this.music.now?.playing ? 8_000 : 20_000) && (typeof document === 'undefined' || document.visibilityState !== 'hidden'))
+      void this.pollMusic();
     if (now.getTime() - this.kiaPolledAt > 5 * 60_000 && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) void this.pollKia();
     if (now.getTime() - this.platsPolledAt > 60_000 && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) void this.pollPlats();
+    // Larmet: tätt när det är larmat, så att telefonens beslut syns direkt.
+    const armed = this.p.alarm !== 'disarmed' || this.state.alarm === 'pending' || this.state.alarm === 'triggered';
+    if (now.getTime() - this.larmPolledAt > (armed ? 5_000 : 30_000)) void this.pollLarm();
+    if (this.armingUntil && now.getTime() >= this.armingUntil) {
+      this.armingUntil = 0;
+      this.log('Bortalarmet är på. Kameran vakar.', 'Larmet');
+      this.save();
+      this.refreshState();
+    }
+    // Ingen stängde av inom inpasseringstiden: larma.
+    if (this.realAlarm && this.state.alarm === 'pending' && this.state.alarmEvent?.countdown === 0) void this.escalate('ingen stängde av med kod');
 
     if (now.getMinutes() !== this.lastMinute) {
       this.lastMinute = now.getMinutes();
@@ -575,7 +615,9 @@ export class LocalBackend extends Backend {
     const devices = this.deviceViews(now);
     const sources = this.sourceStatus(now);
     const codeSet = !!this.cfg.alarmCodeHash;
-    const alarm: AlarmState = this.state?.alarm === 'pending' || this.state?.alarm === 'triggered' ? this.state.alarm : this.p.alarm;
+    const alarm: AlarmState = this.state?.alarm === 'pending' || this.state?.alarm === 'triggered' ? this.state.alarm : this.armingUntil ? 'arming' : this.p.alarm;
+    const night = isNightAt(now, this.cfg.nightFrom, this.cfg.nightTo);
+    const watching = this.p.alarm === 'armed_away' || (this.p.alarm === 'armed_night' && this.cfg.nightCamera);
     const issues = [
       ...(!this.cfg.apiKey ? [{ id: 'key', text: 'Claude har ingen API-nyckel än', action: 'Inställningar' }] : []),
       ...(!codeSet ? [{ id: 'code', text: 'Ingen larmkod vald', action: 'Inställningar' }] : []),
@@ -583,6 +625,19 @@ export class LocalBackend extends Backend {
       ...this.deviceIssues(devices),
     ];
     return {
+      vakt: {
+        camera: this.cfg.camera && watching && !this.armingUntil && alarm !== 'triggered',
+        sens: this.cfg.cameraSens,
+        status: this.cfg.camera ? (watching && !this.armingUntil ? this.camStatus.text : 'Kameran vakar när det är larmat') : 'Kameran används inte',
+        ok: this.camStatus.ok,
+        available: this.larmInfo.available,
+        error: this.larmInfo.error,
+        phones: this.larmInfo.phones,
+        events: this.larmInfo.events,
+        exitLeft: this.armingUntil ? Math.max(0, Math.ceil((this.armingUntil - now.getTime()) / 1000)) : null,
+        since: this.alarmSince,
+      },
+      rest: { afterMin: this.cfg.restAfterMin, night, nightFrom: this.cfg.nightFrom, nightTo: this.cfg.nightTo },
       demo: false,
       source: 'local',
       sources,
@@ -614,12 +669,13 @@ export class LocalBackend extends Backend {
       devices,
       smartthings: { ...this.stInfo },
       defa: { ...this.defaInfo, connectors: Object.keys(this.defaStatus).length },
+      music: { ...this.music },
       security: {
         checks: codeSet
           ? [{ id: 'sens', text: 'Dörrar, fönster och rök ansluts via Home Assistant', ok: true }]
           : [{ id: 'code', text: 'Välj en larmkod innan larmet kan användas', ok: false, action: 'Inställningar' }],
         groups: [
-          { label: 'Larmet', value: codeSet ? 'Fristående: kräver kod, ingen siren ansluten' : 'Ingen kod vald', warn: !codeSet },
+          { label: 'Larmet', value: codeSet ? 'Kräver kod. Kameran på panelen vakar, telefonerna får notis' : 'Ingen kod vald', warn: !codeSet },
           { label: 'Dörrar och lås', value: 'Ansluts via Home Assistant', warn: false },
           { label: 'Fönster', value: 'Ansluts via Home Assistant', warn: false },
           { label: 'Rök och kolmonoxid', value: 'Ansluts via Home Assistant', warn: false },
@@ -662,10 +718,11 @@ export class LocalBackend extends Backend {
       { name: 'Värmepumpen', ok: false, state: 'Inte ansluten · egen kurva 37/22' },
       { name: 'SmartThings', ok: this.stInfo.configured && !this.stInfo.error, state: this.stState() },
       { name: 'DEFA-laddaren', ok: this.defaInfo.configured && !this.defaInfo.error, state: this.defaState() },
+      { name: 'Musik (Spotify)', ok: this.music.connected && !this.music.error, state: !this.music.available ? 'Bara på den publicerade panelen' : !this.music.configured ? 'Inte kopplat' : !this.music.connected ? 'Inte inloggat' : this.music.error || `Inloggat${this.music.user ? ' som ' + this.music.user : ''}` },
       { name: 'Bilen (Kia)', ok: this.kiaInfo.configured && !this.kiaInfo.error, state: !this.kiaInfo.available ? 'Bara på den publicerade panelen' : !this.kiaInfo.configured ? 'Inte inloggat' : this.kiaInfo.error || `${this.kiaInfo.vehicles === 1 ? 'En bil' : this.kiaInfo.vehicles + ' bilar'} · ${this.kiaInfo.email ?? ''}` },
       { name: 'Platser', ok: !this.platsInfo.error, state: !this.platsInfo.available ? 'Bara på den publicerade panelen' : this.platsInfo.error || (this.people.length ? `${this.people.length} ${this.people.length === 1 ? 'person' : 'personer'} · ${this.people.filter((p) => p.pos || p.stId).length} delar` : 'Ingen tillagd') },
       { name: 'Dreame och Nest', ok: (this.p.devices ?? []).some((d) => d.via === 'genvag'), state: 'Kortkommandon på iPaden' },
-      { name: 'Larm', ok: !!this.cfg.alarmCodeHash, state: this.cfg.alarmCodeHash ? 'Kod vald · ingen siren' : 'Ingen kod vald' },
+      { name: 'Larm och telefoner', ok: !!this.cfg.alarmCodeHash && this.larmInfo.phones.length > 0, state: !this.cfg.alarmCodeHash ? 'Ingen kod vald' : `${this.cfg.camera ? 'Kameran vakar när det är larmat' : 'Utan kamera'} · ${this.larmInfo.phones.length ? (this.larmInfo.phones.length === 1 ? 'en telefon får notiser' : this.larmInfo.phones.length + ' telefoner får notiser') : 'ingen telefon får notiser än'}` },
       { name: 'Lagring', ok: true, state: 'Bara på den här enheten' },
     ];
   }
@@ -883,6 +940,69 @@ export class LocalBackend extends Backend {
     }
   }
 
+  // ---- Musik (Spotify Connect) ----------------------------------------------
+  private async pollMusic(checkServer = false): Promise<void> {
+    if (this.musicBusy) return;
+    this.musicBusy = true;
+    this.musicPolledAt = Date.now();
+    try {
+      if (checkServer || !this.music.connected || Date.now() - this.musicCheckedAt > 10 * 60_000) {
+        this.musicCheckedAt = Date.now();
+        try {
+          const st = await this.spotify.status();
+          this.music = { ...this.music, ...st, available: true, error: '' };
+        } catch (err) {
+          const missing = err instanceof SpotifyError && err.status === 404;
+          this.music = { ...this.music, configured: false, connected: false, available: !missing, error: missing ? '' : (err as Error).message };
+        }
+      }
+      if (!this.music.connected) return;
+      try {
+        this.music.now = await this.spotify.now();
+        if (Date.now() - this.devicesAt > 45_000 || !this.music.devices.length) {
+          this.devicesAt = Date.now();
+          this.music.devices = await this.spotify.devices();
+        }
+        this.music.error = '';
+      } catch (err) {
+        this.music.error = (err as Error).message;
+        if (err instanceof SpotifyError && err.status === 401) this.music.connected = false;
+      }
+    } finally {
+      this.musicBusy = false;
+      this.refreshState();
+    }
+  }
+
+  /** Styr musiken. Returnerar ett felmeddelande, eller '' om det gick. */
+  private async musicCmd(cmd: 'play' | 'pause' | 'next' | 'prev' | 'volume' | 'speaker' | 'playlist', arg?: string | number): Promise<string> {
+    const sp = this.spotify;
+    const cur = this.music.now;
+    try {
+      if (cmd === 'play') await sp.play(cur?.device ? {} : { deviceId: this.music.devices[0]?.id });
+      else if (cmd === 'pause') await sp.pause();
+      else if (cmd === 'next') await sp.next();
+      else if (cmd === 'prev') await sp.previous();
+      else if (cmd === 'volume') await sp.volume(Number(arg));
+      else if (cmd === 'speaker') await sp.transfer(String(arg), true);
+      else if (cmd === 'playlist') await sp.play({ context: String(arg), deviceId: cur?.device?.id || this.music.devices.find((d) => d.active)?.id || this.music.devices[0]?.id });
+      // Optimistiskt: visa ändringen direkt, hämta sanningen strax efter.
+      if (cur && (cmd === 'play' || cmd === 'pause')) this.music.now = { ...cur, playing: cmd === 'play' };
+      if (cur?.device && cmd === 'volume') this.music.now = { ...cur, device: { ...cur.device, volume: Number(arg) } };
+      this.refreshState();
+      window.setTimeout(() => void this.pollMusic(), cmd === 'volume' ? 1500 : 700);
+      return '';
+    } catch (err) {
+      const e = err as SpotifyError;
+      if (e.status === 404 && cmd === 'speaker') {
+        this.devicesAt = 0;
+        void this.pollMusic();
+        return 'Högtalaren svarar inte. Starta något på den från Spotify-appen en gång, så syns den här.';
+      }
+      return e.message;
+    }
+  }
+
   // ---- DEFA-laddaren ---------------------------------------------------------
   private defaState(): string {
     const i = this.defaInfo;
@@ -1054,9 +1174,11 @@ export class LocalBackend extends Backend {
   }
 
   private nowItems(now: Date) {
+    const m = this.music.now;
     const items = this.timers(now)
       .slice(0, 2)
       .map((t) => ({ name: t.name, value: t.remaining <= 0 ? 'Klar' : `${pad(Math.floor(t.remaining / 60))}:${pad(t.remaining % 60)}`, note: t.paused ? 'Pausad' : 'Timer i köket' }));
+    if (m?.playing && m.track) items.unshift({ name: 'Musik', value: m.track, note: [m.artist, m.device?.name].filter(Boolean).join(' · ') });
     for (const d of this.deviceViews(now).filter((x) => x.running || x.active).sort((a, b) => Number(b.running) - Number(a.running)).slice(0, 3)) {
       const done = d.note.match(/Klar (\d\d:\d\d)/)?.[1];
       items.push(done ? { name: d.name, value: done, note: d.state } : { name: d.name, value: d.state.split(' · ')[0], note: [d.state.split(' · ').slice(1).join(' · '), d.note].filter(Boolean).join(' · ') });
@@ -1130,10 +1252,12 @@ export class LocalBackend extends Backend {
       `Timers: ${s.timers.map((t) => `${t.name} ${Math.ceil(t.remaining / 60)} min`).join(', ') || 'inga'}.`,
       `Lampor: ${this.lamps().map((d) => `${d.name} (${d.room}) ${d.state}`).join(', ') || 'inga anslutna (hemlägen finns inte än)'}.`,
       `Larm: ${this.p.alarm}.`,
+      `Musik (Spotify, styr med styr_musik): ${!this.music.connected ? 'inte kopplad' : this.music.now?.track ? `${this.music.now.playing ? 'spelar' : 'pausad'} ${this.music.now.track} – ${this.music.now.artist} på ${this.music.now.device?.name ?? '?'}` : 'tyst'}. Högtalare: ${this.music.devices.map((d) => d.name).join(', ') || 'inga synliga'}.`,
       `Familjen: ${this.peopleViews(now).map((p) => `${p.name} ${p.where === 'hemma' ? 'hemma' : p.where === 'borta' ? (this.p.claudeSeesPlaces ? p.text.toLowerCase() : 'borta') : 'okänt var'}`).join(', ') || 'inga platser delas'}.`,
       `Husets önskemål (från familjen): ${this.regler().onskemal.join(' ') || 'inga'}`,
       `Rutiner som finns: ${(this.p.rutiner ?? []).map((r) => `${r.namn}${r.pa ? '' : ' (avstängd)'}: ${describeRutin(r)}`).join(' ') || 'inga'}`,
       `Husets regler: rutiner får ${this.regler().maskiner ? '' : 'inte '}trycka på knappar för maskiner.`,
+      `Husets våningar och rum (ändra med andra_hemmet): ${floorList().map((f) => f.name).join(', ')}. Rum med enheter: ${[...new Set((this.p.devices ?? []).map((d) => d.room).filter(Boolean))].join(', ') || 'inga'}.`,
       `Hemmets enheter (styr med styr_enhet; knapparna som finns står inom hakparentes): ${this.deviceViews(now).map((d) => `${d.name} (${d.kindLabel}, ${d.room || 'okänt rum'}, ${d.viaLabel}): ${d.state}${d.note ? ', ' + (d.kind === 'bil' && !this.p.claudeSeesPlaces ? d.note.replace(/[\d,]+ k?m hemifrån/, 'inte hemma') : d.note) : ''}${d.service ? ', underhåll: ' + d.service : ''} [${d.controls.map((c) => c.label).join(', ')}]`).join('; ') || 'inga'}.`,
     ].join('\n');
   }
@@ -1237,6 +1361,46 @@ export class LocalBackend extends Backend {
         const entry = this.log(`${dev.name} lades till i Hemmet.`, who, { kind: 'device', id: dev.id });
         return { ok: true, result: `Tillagd. Koppla den till SmartThings eller kortkommandon i Hemmet → Ändra.`, entry };
       }
+      case 'styr_musik': {
+        if (!this.music.connected) return { ok: false, result: 'Spotify är inte kopplat. Logga in under Kopplingar.' };
+        const gor = String(i.gor ?? '');
+        let err = '';
+        if (i.hogtalare) {
+          const want = String(i.hogtalare).toLowerCase();
+          const d = this.music.devices.find((x) => x.name.toLowerCase().includes(want));
+          if (!d) return { ok: false, result: `Hittar ingen högtalare som heter ${String(i.hogtalare)}. Synliga: ${this.music.devices.map((x) => x.name).join(', ') || 'inga'}.` };
+          err = await this.musicCmd('speaker', d.id);
+        }
+        if (!err && i.spellista) {
+          const want = String(i.spellista).toLowerCase();
+          const pl = (await this.spotify.playlists().catch(() => [])).find((x) => x.name.toLowerCase().includes(want));
+          if (!pl) return { ok: false, result: `Hittar ingen spellista som heter ${String(i.spellista)}.` };
+          err = await this.musicCmd('playlist', pl.uri);
+        } else if (!err && gor && gor !== 'byt_hogtalare') {
+          const map = { spela: 'play', pausa: 'pause', nasta: 'next', forra: 'prev', volym: 'volume' } as const;
+          const c = map[gor as keyof typeof map];
+          if (!c) return { ok: false, result: 'Okänd musikåtgärd.' };
+          err = await this.musicCmd(c, Number(i.volym ?? 40));
+        }
+        if (err) return { ok: false, result: err };
+        const entry = this.log(`Musiken: ${describeCall(call)}`, who);
+        return { ok: true, result: 'Klart.', entry };
+      }
+      case 'andra_hemmet': {
+        const devs = this.p.devices ?? [];
+        const floors = ((i.vaningar as { namn?: string; rum?: string[] }[]) ?? []).map((f) => {
+          const name = String(f.namn ?? '').trim();
+          const known = floorList().find((x) => x.name.toLowerCase() === name.toLowerCase());
+          return { id: known?.id ?? name.toLowerCase(), name: known?.name ?? name, rooms: (f.rum ?? []).map((r) => String(r).trim()).filter(Boolean) };
+        }).filter((f) => f.name);
+        const moves = ((i.flytta as { enhet?: string; rum?: string }[]) ?? []).flatMap((m) => {
+          const d = devs.find((x) => x.name.toLowerCase() === String(m.enhet ?? '').toLowerCase()) ?? devs.find((x) => x.name.toLowerCase().includes(String(m.enhet ?? '').toLowerCase()));
+          return d && m.rum ? [{ deviceId: d.id, device: d.name, room: String(m.rum).trim() }] : [];
+        });
+        if (!floors.length && !moves.length) return { ok: false, result: 'Inget att ändra.' };
+        const entry = this.applyHomePlan({ floors, moves }, who);
+        return { ok: true, result: 'Klart: ' + describePlan({ floors, moves }).join('. '), entry };
+      }
       case 'skapa_rutin': {
         const u = this.rutinUtkast(i);
         if (typeof u === 'string') return { ok: false, result: u };
@@ -1247,6 +1411,29 @@ export class LocalBackend extends Backend {
       default:
         return { ok: false, result: 'Okänt verktyg.' };
     }
+  }
+
+  /** Lägg in våningar, rum och flyttar från en beskrivning. Returnerar dagboksradens id. */
+  private applyHomePlan(plan: HomePlan, who: string): string {
+    for (const f of plan.floors) {
+      let list = floorList();
+      let fid = list.find((x) => x.id === f.id || x.name.toLowerCase() === f.name.toLowerCase())?.id;
+      if (!fid) {
+        addFloor(f.name);
+        list = floorList();
+        fid = list.find((x) => x.name === f.name)?.id ?? list[0].id;
+      }
+      for (const r of f.rooms) addRoom(r, fid);
+    }
+    let entry = '';
+    this.mut((p) => {
+      for (const m of plan.moves) {
+        const d = (p.devices ?? []).find((x) => x.id === m.deviceId);
+        if (d) d.room = m.room;
+      }
+      entry = this.log(`Hemmets upplägg ändrades: ${describePlan(plan).join('. ')}.`, who);
+    });
+    return entry;
   }
 
   /** Riktiga lampor (SmartThings) i Hemmet. */
@@ -1468,6 +1655,14 @@ export class LocalBackend extends Backend {
       if (!prev || prev === w) continue;
       changed = true;
       this.log(w === 'hemma' ? `${p.name} kom hem.` : `${p.name} gick hemifrån.`, p.stId ? 'SmartThings' : 'Platser');
+      if (w === 'hemma') {
+        const lapp = getLapp();
+        if (lapp && lappFor(lapp, p.name)) {
+          playLapp(lapp);
+          setLapp(null);
+          this.log(`Röstlappen${lapp.to ? ` till ${lapp.to}` : ''} spelades när ${p.name} kom hem.`, 'Familjen');
+        }
+      }
       void this.rutinEvent(w === 'hemma' ? 'kommer_hem' : 'gar_hemifran', p.name);
     }
     const all = this.people.length > 0 && this.people.every((p) => was[p.id] === 'borta');
@@ -1722,6 +1917,106 @@ export class LocalBackend extends Backend {
     }
   }
 
+  // ---- larmet ------------------------------------------------------------------
+  /** Skicka det nya läget till servern, så att telefonerna ser samma sak. */
+  private async syncAlarm(mode: AlarmMode, code: string, wasReal: boolean): Promise<void> {
+    try {
+      try {
+        await this.larm.setMode(mode, code, 'panelen');
+      } catch (err) {
+        // Koden finns bara på panelen än: lämna över den och försök igen.
+        if (err instanceof LarmError && err.status === 403 && /Ingen larmkod/.test(err.message) && this.cfg.alarmCodeHash) {
+          await this.larm.setCode(this.cfg.alarmCodeHash);
+          await this.larm.setMode(mode, code, 'panelen');
+        } else throw err;
+      }
+      if (mode === 'disarmed' && wasReal) await this.larm.event('avstangt', `Larmet stängdes av med kod på panelen ${hhmm(new Date())}.`);
+      this.larmInfo.error = '';
+    } catch (err) {
+      if (!(err instanceof LarmError && err.status === 404)) this.larmInfo.error = (err as Error).message;
+    }
+    void this.pollLarm();
+  }
+
+  private async pollLarm(): Promise<void> {
+    if (this.larmBusy) return;
+    this.larmBusy = true;
+    this.larmPolledAt = Date.now();
+    try {
+      const r = await this.larm.get();
+      this.larmInfo = { ...this.larmInfo, available: true, error: '', phones: r.phones, events: r.events, codeSet: r.codeSet };
+      if (!r.codeSet && this.cfg.alarmCodeHash) void this.larm.setCode(this.cfg.alarmCodeHash).catch(() => undefined);
+      // Någon ändrade läget från telefonen.
+      if (r.mode !== this.p.alarm && r.since > this.alarmChangedAt && r.by && r.by !== 'panelen') {
+        const label = { disarmed: 'Larmet stängdes av', armed_night: 'Nattlarmet slogs på', armed_away: 'Bortalarmet slogs på' }[r.mode];
+        this.p.alarm = r.mode;
+        this.alarmChangedAt = r.since;
+        this.alarmSince = r.since;
+        this.armingUntil = 0;
+        this.realAlarm = false;
+        this.log(`${label} från ${r.by}.`, 'Telefonen');
+        this.save();
+        this.update({ alarm: r.mode, alarmEvent: null });
+      }
+      if (r.siren && this.p.alarm !== 'disarmed') {
+        await this.larm.sirenDone().catch(() => undefined);
+        if (this.state.alarm !== 'triggered') await this.escalate('någon startade sirenen från telefonen', false);
+      }
+    } catch (err) {
+      const missing = err instanceof LarmError && err.status === 404;
+      this.larmInfo = { ...this.larmInfo, available: !missing, error: missing ? '' : (err as Error).message };
+    } finally {
+      this.larmBusy = false;
+      this.refreshState();
+    }
+  }
+
+  /** Kameran såg rörelse medan det var larmat: inpasseringstid, bild och notis. */
+  private async onMotion(image: string): Promise<void> {
+    if (this.p.alarm === 'disarmed' || this.armingUntil || this.state.alarm === 'pending' || this.state.alarm === 'triggered') return;
+    const t = hhmm(new Date());
+    const delay = Math.max(10, this.cfg.entryDelay);
+    this.realAlarm = true;
+    this.log(`Kameran på panelen såg rörelse ${t}. Bilden skickades till telefonerna.`, 'Larmet');
+    this.save();
+    this.update({
+      alarm: 'pending',
+      alarmEvent: {
+        title: `Rörelse framför panelen ${t}.`,
+        explanation: `Kameran såg någon medan ${this.p.alarm === 'armed_away' ? 'bortalarmet' : 'nattlarmet'} var på. Är det ni: stäng av med koden. Annars larmar panelen och telefonerna får veta.`,
+        facts: [
+          { t: hhmm(new Date(this.alarmSince)), text: `${this.p.alarm === 'armed_away' ? 'Bortalarmet' : 'Nattlarmet'} slogs på.`, warn: false },
+          { t, text: 'Rörelse framför panelen. En bild skickades till telefonerna.', warn: true },
+        ],
+        countdown: delay,
+      },
+    });
+    try {
+      const r = await this.larm.event('rorelse', `Kameran såg rörelse ${t}. Stäng av med koden inom ${delay} s, annars larmar panelen.`, image);
+      if (!r.sent) this.log('Ingen telefon har slagit på notiser än (Kopplingar → Larm och telefoner).', 'Larmet');
+    } catch (err) {
+      this.log(`Bilden kunde inte skickas: ${(err as Error).message}`, 'Larmet');
+    }
+    this.refreshState();
+  }
+
+  /** Larmet går: sirenljud i panelen och notis till telefonerna. */
+  private async escalate(why: string, notifyPhones = true): Promise<void> {
+    if (this.state.alarm === 'triggered') return;
+    this.realAlarm = true;
+    if (this.cfg.sound) siren(30);
+    this.log(`Larmet gick: ${why}. Sirenljudet spelades i panelen.`, 'Larmet');
+    this.save();
+    this.update((s) => ({
+      alarm: 'triggered',
+      alarmEvent: s.alarmEvent
+        ? { ...s.alarmEvent, countdown: 0, facts: [...s.alarmEvent.facts, { t: hhmm(new Date()), text: `Larmet gick: ${why}.`, warn: true }] }
+        : { title: 'Larmet går.', explanation: `Larmet gick: ${why}.`, facts: [], countdown: 0 },
+    }));
+    if (notifyPhones) await this.larm.event('larm', `Larmet går hemma (${why}). Öppna för att se bilden.`).catch(() => undefined);
+    this.refreshState();
+  }
+
   // ---- larmövning --------------------------------------------------------------
   /** Fristående: visa larmvyn som en övning. */
   triggerDrill(): void {
@@ -1851,14 +2146,24 @@ export class LocalBackend extends Backend {
       // En övning utan vald kod går att avsluta ändå; annars krävs alltid koden.
       const drillWithoutCode = this.drill && mode === 'disarmed' && !this.cfg.alarmCodeHash;
       if (!drillWithoutCode && (!this.cfg.alarmCodeHash || !(await checkCode(code, this.cfg.alarmCodeHash)))) return false;
+      const wasReal = this.realAlarm;
       this.drill = false;
+      this.realAlarm = false;
       window.clearTimeout(this.alarmTimer);
       this.p.alarm = mode;
+      this.alarmChangedAt = Date.now();
+      this.alarmSince = Date.now();
+      this.armingUntil = mode === 'armed_away' && this.cfg.exitDelay > 0 ? Date.now() + this.cfg.exitDelay * 1000 : 0;
       const label = { disarmed: 'Larmet stängdes av', armed_night: 'Nattlarmet slogs på', armed_away: 'Bortalarmet slogs på' }[mode];
-      this.log(`${label} (fristående, ingen siren ansluten).`, 'Med kod i panelen');
+      const cam = mode !== 'disarmed' && this.cfg.camera && (mode === 'armed_away' || this.cfg.nightCamera);
+      this.log(
+        `${label}${this.armingUntil ? ` – ${this.cfg.exitDelay} sekunder att gå ut` : ''}.${cam ? ' Kameran på panelen vakar.' : ''}`,
+        'Med kod i panelen',
+      );
       this.save();
-      this.update({ alarm: mode, alarmEvent: null });
+      this.update({ alarm: this.armingUntil ? 'arming' : mode, alarmEvent: null });
       this.refreshState();
+      void this.syncAlarm(mode, code, wasReal);
       return true;
     },
     alarmAction: (kind) => {
@@ -1963,6 +2268,24 @@ export class LocalBackend extends Backend {
       if (clean.via === 'smartthings' && clean.stId) void this.pollSmartThings();
       return did;
     },
+    moveDevice: (did, room) =>
+      this.mut((p) => {
+        const d = (p.devices ?? []).find((x) => x.id === did);
+        if (!d || d.room === room) return;
+        const from = d.room;
+        d.room = room.trim();
+        this.log(`${d.name} flyttades${from ? ` från ${from}` : ''} till ${d.room || 'utan rum'}.`, 'I panelen');
+      }),
+    renameRoom: (from, to) => {
+      const name = to.trim();
+      if (!name || name === from) return;
+      renameRoomLayout(from, name);
+      this.mut((p) => {
+        for (const d of p.devices ?? []) if (d.room === from) d.room = name;
+        this.log(`Rummet ${from} heter nu ${name}.`, 'I panelen');
+      });
+    },
+    applyHomePlan: (plan) => this.applyHomePlan(plan, 'I panelen'),
     removeDevice: (did) =>
       this.mut((p) => {
         const d = (p.devices ?? []).find((x) => x.id === did);
@@ -1983,6 +2306,23 @@ export class LocalBackend extends Backend {
       }
       return this.control(did, key, 'Med kod i panelen', true);
     },
+    motion: (image) => void this.onMotion(image),
+    vaktStatus: (text, ok) => {
+      if (this.camStatus.text === text && this.camStatus.ok === ok) return;
+      this.camStatus = { text, ok };
+      if (!ok && this.p.alarm !== 'disarmed' && /tillåten|kunde inte|ger inte/.test(text)) this.log(text, 'Larmet');
+      this.refreshState();
+    },
+    notifyPhones: async (title, body) => {
+      try {
+        const r = await this.larm.notify(title, body);
+        this.mut(() => this.log(`Utrop till telefonerna: ”${body}” (${r.sent} fick det).`, 'I panelen'));
+        return r.sent;
+      } catch (err) {
+        return (err as Error).message;
+      }
+    },
+    larmImage: (eid) => this.larm.imageUrl(eid),
     kiaLogin: async (email, password, pin) => {
       try {
         const r = await this.kia.login(email, password, pin);
@@ -2181,6 +2521,28 @@ export class LocalBackend extends Backend {
       }),
     dismissNotice: () => this.mut((p) => (p.notice = null)),
     claudeContext: () => this.context(new Date()),
+    music: (cmd, arg) => this.musicCmd(cmd, arg),
+    musicPlaylists: (): Promise<SpotifyPlaylist[]> => this.spotify.playlists(),
+    spotifySetup: async (clientId) => {
+      try {
+        await this.spotify.setClientId(clientId);
+        this.musicBusy = false;
+        await this.pollMusic(true);
+        return '';
+      } catch (err) {
+        return (err as Error).message;
+      }
+    },
+    spotifyLogout: async () => {
+      try {
+        await this.spotify.logout();
+      } catch {
+        /* redan utloggat */
+      }
+      this.music = { ...this.music, connected: false, now: null, devices: [] };
+      this.log('Spotify loggades ut.', 'I panelen');
+      this.refreshState();
+    },
     defaLogout: async () => {
       try {
         await this.defa.logout();
@@ -2205,8 +2567,11 @@ export class LocalBackend extends Backend {
     setAlarmCode: async (oldCode, newCode) => {
       if (!/^\d{4,8}$/.test(newCode)) return false;
       if (this.cfg.alarmCodeHash && !(await checkCode(oldCode, this.cfg.alarmCodeHash))) return false;
-      saveSettings({ alarmCodeHash: await hashCode(newCode) });
+      const hash = await hashCode(newCode);
+      saveSettings({ alarmCodeHash: hash });
       this.mut(() => this.log('Larmkoden ändrades.', 'I panelen'));
+      // Servern behöver koden för att telefonen ska kunna stänga av larmet.
+      void this.larm.setCode(hash, oldCode).then(() => (this.larmInfo.codeSet = true)).catch(() => undefined);
       return true;
     },
   };

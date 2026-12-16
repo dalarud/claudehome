@@ -17,11 +17,14 @@ import './views/ch-installningar';
 import './views/ch-hemmet';
 import './views/ch-anpassa';
 import './views/ch-karta';
+import './views/ch-musik';
+import './views/ch-mobil';
+import './components/ch-vakt';
 import { getMode, setMode } from './data/settings';
 import { unlockAudio } from './data/sound';
 import { keepAwake } from './pwa';
 
-export const ROUTES = ['hem', 'hemmet', 'varme', 'familjen', 'trygghet', 'dagboken', 'kopplingar', 'samtal', 'larm', 'vila', 'installningar', 'anpassa', 'claude', 'karta'] as const;
+export const ROUTES = ['hem', 'hemmet', 'varme', 'familjen', 'trygghet', 'dagboken', 'kopplingar', 'samtal', 'larm', 'vila', 'installningar', 'anpassa', 'claude', 'karta', 'mobil', 'musik'] as const;
 export type Route = (typeof ROUTES)[number];
 
 /** Gamla adresser som fortfarande ska fungera (bokmärken, Samsungs inloggning). */
@@ -34,6 +37,11 @@ export function parseRoute(hash: string): Route {
 }
 
 const IDLE_MS = 3 * 60 * 1000;
+
+/** En telefon (smal skärm): då visas telefonvyn för larm och notiser, inte väggpanelen. */
+export function isPhone(): boolean {
+  return Math.min(window.innerWidth, window.innerHeight) < 600;
+}
 
 /** Serveras panelen från Home Assistant (under /local eller via HACS)? */
 export function servedByHa(path = location.pathname): boolean {
@@ -59,8 +67,11 @@ export class ChApp extends LitElement {
   private idleTimer?: number;
 
   static styles = css`
-    :host { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #1c1b19; overflow: hidden; }
-    .stage { width: 1280px; height: 800px; flex-shrink: 0; transform-origin: center center; position: relative; }
+    :host {
+      position: fixed; inset: 0; top: env(safe-area-inset-top, 0px); display: flex; align-items: center; justify-content: center;
+      background: #1c1b19; overflow: hidden;
+    }
+    .stage { flex-shrink: 0; transform-origin: center center; position: relative; }
     .stage > * { position: absolute; inset: 0; }
     .loading { color: #a39e93; font: 18px Inter, system-ui, sans-serif; display: flex; align-items: center; justify-content: center; }
   `;
@@ -77,6 +88,7 @@ export class ChApp extends LitElement {
     });
     keepAwake();
     this.fit();
+    requestAnimationFrame(this.fit);
     this.poke();
     void this.boot();
   }
@@ -89,6 +101,7 @@ export class ChApp extends LitElement {
   }
 
   private async boot() {
+    if (isPhone()) return; // telefonvyn hämtar själv från servern
     const params = new URLSearchParams(location.search);
     let wanted: string =
       params.get('demo') !== null ? 'demo' : params.get('ha') !== null ? 'ha' : params.get('lokal') !== null || params.get('local') !== null ? 'local' : getMode();
@@ -127,7 +140,11 @@ export class ChApp extends LitElement {
   private watch(backend: Backend) {
     return backend.subscribe((s) => {
       const wasAlarm = this.hs && (this.hs.alarm === 'pending' || this.hs.alarm === 'triggered');
+      const before = this.hs?.alarm;
       this.hs = s;
+      // Pålarmning: panelen går direkt till larmcentralen.
+      if ((before === 'disarmed' || before === undefined) && (s.alarm === 'arming' || s.alarm === 'armed_away' || s.alarm === 'armed_night') && before !== undefined)
+        location.hash = '#/vila';
       const alarm = s.alarm === 'pending' || s.alarm === 'triggered';
       if (alarm && this.route !== 'larm') location.hash = '#/larm';
       if (!alarm && wasAlarm && this.route === 'larm') location.hash = '#/trygghet';
@@ -144,20 +161,39 @@ export class ChApp extends LitElement {
     this.route = parseRoute(location.hash);
   };
 
+  /**
+   * Scenen följer skärmens format: på iPaden (1080×810 eller 1024×768) ritas allt i verklig
+   * storlek utan svarta kanter. Bredare skärmar skalas upp från högst 1366 punkter.
+   */
+  stageW = 1280;
+  stageH = 800;
   private fit = () => {
-    this.scale = Math.min(window.innerWidth / 1280, window.innerHeight / 800);
+    const w = this.clientWidth || window.innerWidth;
+    const h = this.clientHeight || window.innerHeight;
+    const W = Math.min(1366, Math.max(1024, w));
+    this.stageW = W;
+    this.stageH = Math.max(680, Math.round((W * h) / w));
+    this.scale = Math.min(w / this.stageW, h / this.stageH);
+    this.requestUpdate();
   };
 
   private poke = () => {
     unlockAudio();
     window.clearTimeout(this.idleTimer);
+    const r = this.hs?.rest;
+    const armed = this.hs && this.hs.alarm !== 'disarmed' && this.hs.alarm !== 'unknown';
+    // Familjens val: efter X minuter, på natten efter 30 sekunder, larmat efter 30 sekunder.
+    const ms = armed || r?.night ? 30_000 : r ? r.afterMin * 60_000 : IDLE_MS;
+    if (!ms) return;
     this.idleTimer = window.setTimeout(() => {
       const alarm = this.hs && (this.hs.alarm === 'pending' || this.hs.alarm === 'triggered');
-      if (!alarm && this.route !== 'samtal' && this.route !== 'installningar' && this.route !== 'kopplingar' && this.route !== 'anpassa' && this.route !== 'claude' && this.route !== 'karta') location.hash = '#/vila';
-    }, IDLE_MS);
+      const busy = ['samtal', 'installningar', 'anpassa', 'mobil'].includes(this.route);
+      if (!alarm && (!busy || armed)) location.hash = '#/vila';
+    }, ms);
   };
 
   render() {
+    if (isPhone()) return html`<ch-mobil></ch-mobil>`;
     const s = this.hs;
     const a = this.backend?.actions;
     let view;
@@ -173,6 +209,7 @@ export class ChApp extends LitElement {
         case 'trygghet': view = html`<ch-trygghet .state=${s} .actions=${a}></ch-trygghet>`; break;
         case 'larm': view = html`<ch-larm .state=${s} .actions=${a}></ch-larm>`; break;
         case 'samtal': view = html`<ch-samtal .state=${s} .actions=${a}></ch-samtal>`; break;
+        case 'musik': view = html`<ch-musik .state=${s} .actions=${a}></ch-musik>`; break;
         case 'karta': view = html`<ch-karta .state=${s} .actions=${a}></ch-karta>`; break;
         case 'claude': view = html`<ch-claude .state=${s} .actions=${a}></ch-claude>`; break;
         case 'dagboken': view = html`<ch-dagbok .state=${s} .actions=${a}></ch-dagbok>`; break;
@@ -183,7 +220,12 @@ export class ChApp extends LitElement {
         default: view = html`<ch-hem .state=${s} .actions=${a}></ch-hem>`;
       }
     }
-    return html`<div class="stage" style="transform: scale(${this.scale})">${view}</div>`;
+    return html`<div class="stage" style="width:${this.stageW}px;height:${this.stageH}px;transform: scale(${this.scale})">${view}</div>
+      ${s?.vakt && a
+        ? html`<ch-vakt .active=${s.vakt.camera} .sensitivity=${s.vakt.sens}
+            @motion=${(e: CustomEvent<string>) => a.motion?.(e.detail)}
+            @vakt-status=${(e: CustomEvent<{ text: string; ok: boolean }>) => a.vaktStatus?.(e.detail.text, e.detail.ok)}></ch-vakt>`
+        : null}`;
   }
 }
 customElements.define('ch-app', ChApp);

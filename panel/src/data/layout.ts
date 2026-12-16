@@ -2,7 +2,8 @@
 // vilken våning rummen ligger på och panelens färger. Sparas på plattan.
 
 export type HomeTile = 'huset' | 'claude' | 'folk' | 'varme' | 'elpris' | 'pagar' | 'favoriter' | 'trygghet' | 'familjen';
-export type Floor = 'over' | 'entre' | 'kallare' | 'ute';
+/** Våningens id: 'over', 'entre', 'kallare', 'ute' eller en egen ('vind', 'plan-3' …). */
+export type Floor = string;
 export type Theme = 'lera' | 'hav' | 'salvia' | 'sand';
 export type Surface = 'varm' | 'kol' | 'skiffer';
 
@@ -13,9 +14,17 @@ export interface Layout {
   favorites: string[];
   /** Rummets nyckel (se roomKey) → våning. */
   floors: Record<string, Floor>;
+  /** Husets våningar i ordning uppifrån. Saknas = standard (över, entré, källare, ute). */
+  floorList?: { id: Floor; name: string }[];
+  /** Rum som familjen lagt till själv, även utan enheter. */
+  extraRooms?: { name: string; floor: Floor }[];
+  /** Rum som tagits bort (rumsnyckel). */
+  hiddenRooms?: string[];
   theme: Theme;
   surface: Surface;
   showBrief: boolean;
+  /** Lugnare Hem (dec 2026): elpriset flyttades till Värme. Sätts en gång. */
+  calm?: boolean;
 }
 
 export const TILE_LABEL: Record<HomeTile, string> = {
@@ -50,6 +59,80 @@ export const FLOOR_LABEL: Record<Floor, string> = {
 };
 export const FLOORS: Floor[] = ['over', 'entre', 'kallare', 'ute'];
 
+/** Våningarna i det här huset, uppifrån och ner, med Ute sist. */
+export function floorList(l: Layout = getLayout()): { id: Floor; name: string }[] {
+  return l.floorList?.length ? l.floorList : FLOORS.map((id) => ({ id, name: FLOOR_LABEL[id] }));
+}
+
+export function floorName(id: Floor, l: Layout = getLayout()): string {
+  return floorList(l).find((f) => f.id === id)?.name ?? FLOOR_LABEL[id] ?? id;
+}
+
+const slug = (name: string) =>
+  name.toLowerCase().replace(/å|ä/g, 'a').replace(/ö/g, 'o').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'vaning';
+
+export function addFloor(name: string, l: Layout = getLayout()): Layout {
+  const list = [...floorList(l)];
+  let id = slug(name);
+  while (list.some((f) => f.id === id)) id += '-2';
+  // Nya våningar hamnar ovanför Ute.
+  const ute = list.findIndex((f) => f.id === 'ute');
+  list.splice(ute < 0 ? list.length : ute, 0, { id, name: name.trim() });
+  return saveLayout({ floorList: list });
+}
+
+export function renameFloor(id: Floor, name: string): Layout {
+  return saveLayout({ floorList: floorList().map((f) => (f.id === id ? { ...f, name: name.trim() || f.name } : f)) });
+}
+
+export function moveFloor(id: Floor, dir: -1 | 1): Layout {
+  const list = [...floorList()];
+  const i = list.findIndex((f) => f.id === id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= list.length) return getLayout();
+  [list[i], list[j]] = [list[j], list[i]];
+  return saveLayout({ floorList: list });
+}
+
+/** Ta bort en våning; dess rum flyttas till våningen under (eller över). */
+export function removeFloor(id: Floor): Layout {
+  const l = getLayout();
+  const list = floorList(l);
+  const i = list.findIndex((f) => f.id === id);
+  if (i < 0 || list.length <= 1) return l;
+  const to = (list[i + 1] ?? list[i - 1]).id;
+  const floors = Object.fromEntries(Object.entries(l.floors).map(([k, f]) => [k, f === id ? to : f]));
+  const extraRooms = (l.extraRooms ?? []).map((r) => (r.floor === id ? { ...r, floor: to } : r));
+  return saveLayout({ floorList: list.filter((f) => f.id !== id), floors, extraRooms });
+}
+
+/** Lägg till ett rum (eller ta fram ett borttaget) på en våning. */
+export function addRoom(name: string, floor: Floor): Layout {
+  const l = getLayout();
+  const key = roomKey(name);
+  const extraRooms = [...(l.extraRooms ?? []).filter((r) => roomKey(r.name) !== key), { name: name.trim(), floor }];
+  return saveLayout({ extraRooms, hiddenRooms: (l.hiddenRooms ?? []).filter((k) => k !== key), floors: { ...l.floors, [key]: floor } });
+}
+
+export function hideRoom(name: string): Layout {
+  const l = getLayout();
+  const key = roomKey(name);
+  return saveLayout({ extraRooms: (l.extraRooms ?? []).filter((r) => roomKey(r.name) !== key), hiddenRooms: [...new Set([...(l.hiddenRooms ?? []), key])] });
+}
+
+/** Byt namn på ett rum i upplägget (enheterna flyttas av panelen). */
+export function renameRoom(from: string, to: string): Layout {
+  const l = getLayout();
+  const a = roomKey(from);
+  const b = roomKey(to);
+  const floor = l.floors[a] ?? floorOf(from, l);
+  const floors = { ...l.floors, [b]: floor };
+  delete floors[a];
+  const extraRooms = (l.extraRooms ?? []).map((r) => (roomKey(r.name) === a ? { name: to.trim(), floor: r.floor } : r));
+  if (!extraRooms.some((r) => roomKey(r.name) === b)) extraRooms.push({ name: to.trim(), floor });
+  return saveLayout({ floors, extraRooms, hiddenRooms: [...new Set([...(l.hiddenRooms ?? []).filter((k) => k !== b), a])] });
+}
+
 export const THEMES: Record<Theme, { label: string; accent: string; accentText: string }> = {
   lera: { label: 'Lera', accent: '#d97757', accentText: '#e8946a' },
   hav: { label: 'Hav', accent: '#6f9fc8', accentText: '#9cc0e0' },
@@ -73,7 +156,7 @@ export function defaultLayout(): Layout {
       { key: 'claude', on: true },
       { key: 'folk', on: true },
       { key: 'pagar', on: true },
-      { key: 'elpris', on: true },
+      { key: 'elpris', on: false },
       { key: 'varme', on: false },
       { key: 'trygghet', on: false },
       { key: 'favoriter', on: false },
@@ -84,6 +167,7 @@ export function defaultLayout(): Layout {
     theme: 'lera',
     surface: 'varm',
     showBrief: true,
+    calm: true,
   };
 }
 
@@ -117,7 +201,11 @@ export function getLayout(): Layout {
         const varme = tiles.find((t) => t.key === 'varme');
         if (small > 4 && tiles.some((t) => t.on && t.key === 'huset') && varme?.on) varme.on = false;
       }
-      current = { ...base, ...saved, tiles, v: 1 };
+      // Lugnare Hem: huset, Claude, folk och det som pågår. Elpriset finns kvar under Värme.
+      if (!saved.calm && tiles.some((t) => t.on && t.key === 'huset')) {
+        for (const t of tiles) if (t.key === 'elpris' || t.key === 'varme' || t.key === 'familjen') t.on = false;
+      }
+      current = { ...base, ...saved, tiles, v: 1, calm: true };
       return current;
     }
   } catch {
@@ -211,7 +299,11 @@ export function guessFloor(name: string): Floor {
 }
 
 export function floorOf(name: string, l: Layout = getLayout()): Floor {
-  return l.floors[roomKey(name)] ?? guessFloor(name);
+  const f = l.floors[roomKey(name)];
+  if (f && floorList(l).some((x) => x.id === f)) return f;
+  const g = guessFloor(name);
+  const list = floorList(l);
+  return list.some((x) => x.id === g) ? g : (list.find((x) => x.id !== 'ute') ?? list[0]).id;
 }
 
 export function setFloor(name: string, floor: Floor): void {

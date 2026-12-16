@@ -1,7 +1,7 @@
 import { LitElement, css, html } from 'lit';
 import { clock, shortDate, deg } from '../data/format';
 import type { AlarmState } from '../data/model';
-import { sliders, spark } from '../icons';
+import { moon, note, sliders, spark } from '../icons';
 import { shared, tokens } from '../styles';
 
 export const TABS: [string, string][] = [
@@ -33,7 +33,9 @@ export class ChHeader extends LitElement {
     demo: { type: Boolean },
     badge: {},
     connected: { type: Boolean },
+    playing: { type: Boolean },
   };
+  playing = false;
   active = 'hem';
   now = new Date();
   outdoor: number | null = null;
@@ -57,10 +59,11 @@ export class ChHeader extends LitElement {
       .right { display: flex; align-items: center; gap: 6px; }
       nav { display: flex; }
       nav a, .icon {
-        min-height: 48px; padding: 0 14px; display: flex; align-items: center; font-size: 17px; color: var(--text2);
+        min-height: 48px; padding: 0 11px; display: flex; align-items: center; font-size: 17px; color: var(--text2);
         border-bottom: 2px solid transparent;
       }
       nav a[aria-current='page'], .icon[aria-current='page'] { color: var(--text); border-bottom-color: var(--accent); }
+      .icon.playing { color: var(--ok); }
       .icon { width: 48px; height: 48px; justify-content: center; padding: 0; }
       .claude {
         width: 48px; height: 48px; margin-left: 6px; border-radius: 24px; background: #d97757; /* Claudes färg, oavsett tema */
@@ -75,9 +78,9 @@ export class ChHeader extends LitElement {
     return html`<header>
       <div class="left">
         <span class="time">${clock(this.now)}</span>
-        <span class="date">${shortDate(this.now)} · ${deg(this.outdoor)} ute</span>
-        <a class="chip ${alarmClass}" href="#/trygghet">${ALARM_LABEL[this.alarm]}</a>
-        ${this.demo || this.badge ? html`<a class="chip demo" href="#/kopplingar">${this.badge || 'Demo'}</a>` : null}
+        <span class="date">${this.outdoor === null ? shortDate(this.now) : `${deg(this.outdoor)} ute`}</span>
+        ${this.alarm !== 'disarmed' ? html`<a class="chip ${alarmClass}" href="#/trygghet">${ALARM_LABEL[this.alarm]}</a>` : null}
+        ${this.demo ? html`<a class="chip demo" href="#/kopplingar">Demo</a>` : null}
         ${!this.connected ? html`<span class="chip alert">Ingen kontakt med huset</span>` : null}
       </div>
       <div class="right">
@@ -86,6 +89,8 @@ export class ChHeader extends LitElement {
             ([k, l]) => html`<a href="#/${k}" aria-current=${this.active === k ? 'page' : 'false'}>${l}</a>`,
           )}
         </nav>
+        <a class="icon ${this.playing ? 'playing' : ''}" href="#/musik" aria-label="Musik" aria-current=${this.active === 'musik' ? 'page' : 'false'}>${note}</a>
+        <a class="icon" href="#/vila" aria-label="Vila nu">${moon}</a>
         <a class="icon" href="#/kopplingar" aria-label="Kopplingar och inställningar" aria-current=${this.active === 'kopplingar' ? 'page' : 'false'}>${sliders}</a>
         <a class="claude" href="#/claude" aria-label="Claude: förslag, rutiner och samtal" aria-current=${this.active === 'claude' ? 'page' : 'false'}>${spark(20, '#1C1B19')}</a>
       </div>

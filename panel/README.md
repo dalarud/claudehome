@@ -144,6 +144,44 @@ Hem visar och i vilken ordning, vilken våning varje rum ligger på, favoriter (
 enhet) och färgtema och bakgrund. Upplägget sparas i webbläsaren (`claude-home-layout`,
 `panel/src/data/layout.ts`). Husbilden byggs i `panel/src/data/house.ts`.
 
+### Våningar, rum och "Beskriv ditt hem" (Hemmet → Våningar och rum)
+
+Våningar läggs till, döps om, flyttas och tas bort; rum läggs till (även utan enheter), döps om
+(enheterna följer med) och tas bort när de är tomma. En enhet byter rum med väljaren **Rum** i
+dess detaljvy. Under **Beskriv ditt hem** skriver man fritt, till exempel ”På övervåningen har vi
+tre sovrum och badrummet. I källaren finns tvättstugan och gymmet. Tvättmaskinen står i
+tvättstugan.” Panelen tolkar texten lokalt (`src/data/beskriv.ts`), visar vad som ändras och gör
+det först efter **Använd**. Med en API-nyckel kan man också be Claude i samtalet; verktyget
+`andra_hemmet` gör samma sak efter ert ja.
+
+### Musik (`#/musik`, noten i headern)
+
+Spotify Connect via `netlify/edge-functions/spotify.ts`: det som spelas, play/paus/nästa, volym,
+byt högtalare (Nest-högtalaren, tv:n, telefonerna) och familjens spellistor. Kräver Spotify Premium
+och en egen gratis app på developer.spotify.com (Kopplingar → Musik visar stegen och vilken
+Redirect URI som ska anges). Inloggningen är PKCE, nycklarna ligger på servern. Chromecast går inte
+att styra direkt från en webbsida; Cast-högtalare syns för Spotify en stund efter att de använts.
+
+### Vila och larmcentral
+
+Skärmen går till vila efter vald tid (Inställningar → Vila: 1, 3, 5, 10 min eller aldrig) och
+direkt via månen i headern. Nattetid dimmas klockan. När larmet slås på blir vilan en
+larmcentral med bara larmets läge, kamera, telefoner och händelser.
+
+### Larmet: iPadens kamera och notiser till telefonerna
+
+Utan larmkomponenter används iPadens framkamera som rörelsevakt (`src/components/ch-vakt.ts`,
+`src/data/motion.ts`): små gråskalebilder jämförs mot bakgrunden, ljusskiften räknas inte.
+Bortalarm har 45 s utpassering; rörelse ger 30 s inpassering, en bild och en push-notis till
+telefonerna. Stängs larmet inte med kod går det till sirenläge. Telefonen kan svara ”Det är vi –
+stäng av” (kräver larmkoden), ”Starta sirenen” eller ringa 112. Servern (`larm.ts`, Netlify
+Blobs) är sanningen om larmläget och skickar Web Push själv (`netlify/lib/webpush.ts`, VAPID).
+Bilder raderas efter två dygn.
+
+Telefonerna: öppna panelens adress i Safari på iPhone (iOS 16.4 eller senare), logga in, Dela →
+Lägg till på hemskärmen, öppna från hemskärmen och tryck **Slå på notiser**. Varje person gör
+det på sin egen telefon. Larmkoden väljs under Inställningar.
+
 ## Kör lokalt
 
 ```bash
@@ -241,6 +279,8 @@ public/
 
 Panelen ligger på https://claude-home-panel.netlify.app (byggs från `panel/` med `netlify.toml`).
 Netlifys gratisplan saknar lösenordsskydd, så `netlify/edge-functions/gate.ts` visar en
-inloggningssida tills man skrivit sifferkoden. Koden ligger i miljövariabeln
-`PANEL_CODE` hos Netlify, aldrig i koden. Byt kod genom att ändra variabeln och
+inloggningssida tills man skrivit sifferkoden (fyra siffror). Koden ligger i miljövariabeln
+`PANEL_CODE` hos Netlify, aldrig i koden. Kakan är en HMAC med en slumpad serverhemlighet, och
+gissningar spärras: 5 fel per adress per kvart och 20 fel totalt per timme. Spärren deklareras i
+`netlify.toml` så att den alltid körs före de andra edge-funktionerna. Byt kod genom att ändra variabeln och
 publicera om; alla inloggade enheter måste då logga in igen. Saknas variabeln släpps ingen in.

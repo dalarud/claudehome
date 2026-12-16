@@ -216,8 +216,19 @@ export class ChInstallningar extends View {
             <button class="choice" @click=${this.askNotify}>Notiser</button>
           </div>
           ${this.m('notify')}
-          <h2 style="margin-top:8px">På iPaden</h2>
-          <span class="txt">Öppna sidan i Safari, tryck på Dela och välj ”Lägg till på hemskärmen”. Då startar panelen i helskärm, fungerar utan nät en stund och skärmen hålls tänd medan den visas.</span>
+          <h2 style="margin-top:8px">Vila</h2>
+          <span class="txt">Vila efter</span>
+          <div class="seg" style="grid-template-columns:repeat(5,1fr)">
+            ${[1, 3, 5, 10, 0].map((n) => html`<button class="choice" aria-pressed=${c.restAfterMin === n ? 'true' : 'false'} @click=${() => this.save({ restAfterMin: n }, 'rest', n ? `Vilar efter ${n} min utan tryck.` : 'Vilar bara när ni väljer det (månen uppe till höger).')}>${n ? `${n} min` : 'Aldrig'}</button>`)}
+          </div>
+          <span class="txt">Natt (dämpad, vilar efter 30 s)</span>
+          <div class="row2">
+            <input type="time" .value=${c.nightFrom} @change=${(e: Event) => this.save({ nightFrom: (e.target as HTMLInputElement).value || '22:00' }, 'rest')} aria-label="Natten börjar" />
+            <span class="txt">till</span>
+            <input type="time" .value=${c.nightTo} @change=${(e: Event) => this.save({ nightTo: (e.target as HTMLInputElement).value || '06:30' }, 'rest')} aria-label="Natten slutar" />
+          </div>
+          <span class="txt">När larmet slås på går panelen direkt till vila och visar bara larmet.</span>
+          ${this.m('rest')}
           <div class="grow"></div>
           ${this.confirmWipe
             ? html`<div class="row2"><span class="txt">Radera inställningar, nyckel, dagbok och listor?</span>

@@ -2,7 +2,8 @@ import { css, html, nothing } from 'lit';
 import { KINDS, suggestShortcuts, VIA_LABEL, type DeviceKind, type DeviceVia, type Shortcut } from '../data/devices';
 import type { DeviceInput, DeviceView, StChoice } from '../data/model';
 import { houseRooms } from '../data/house';
-import { FLOOR_LABEL, toggleFavorite } from '../data/layout';
+import { addFloor, addRoom, floorList, hideRoom, moveFloor, removeFloor, renameFloor, toggleFavorite } from '../data/layout';
+import { describePlan, parseHome, type HomePlan } from '../data/beskriv';
 import { kindIcon, plus } from '../icons';
 import { shared, tokens } from '../styles';
 import { View } from './base';
@@ -27,7 +28,20 @@ export class ChHemmet extends View {
     room: { state: true },
     codeFor: { state: true },
     code: { state: true },
+    shape: { state: true },
+    describe: { state: true },
+    plan: { state: true },
+    newRoomFor: { state: true },
+    renaming: { state: true },
   };
+  /** "Ändra hemmet": våningar, rum och beskrivning. */
+  shape = false;
+  describe = '';
+  plan: HomePlan | null = null;
+  /** Våningen som just får ett nytt rum (inmatning öppen). */
+  newRoomFor = '';
+  /** Rummet eller våningen vars namn ändras just nu. */
+  renaming = '';
   /** Knappen som väntar på panelens kod (bilens lås). */
   codeFor: { id: string; key: string; label: string } | null = null;
   code = '';
@@ -113,6 +127,23 @@ export class ChHemmet extends View {
         display: flex; align-items: center; justify-content: center; gap: 10px; cursor: pointer;
       }
       .danger { border-color: #6a3b2c; color: var(--accent-text); }
+      .fl { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--divider); padding-top: 10px; }
+      .flh { display: flex; align-items: center; gap: 6px; }
+      .flh h4 { margin: 0; font-size: 18px; font-weight: 500; flex-grow: 1; }
+      .ib { min-width: 48px; min-height: 48px; border-radius: 12px; border: 1px solid var(--line); background: transparent; color: var(--text2); font-size: 17px; cursor: pointer; }
+      .rooms { display: flex; flex-wrap: wrap; gap: 6px; }
+      .rchip { min-height: 48px; display: inline-flex; align-items: center; gap: 2px; border-radius: 24px; background: var(--surface2); padding-left: 16px; font-size: 16px; }
+      .rchip button { min-width: 44px; min-height: 48px; border: 0; background: transparent; color: var(--text3); font-size: 17px; cursor: pointer; }
+      .rchip .rn { background: transparent; border: 0; color: var(--text); font: inherit; padding: 0; min-width: 0; cursor: pointer; }
+      .inline { display: flex; gap: 6px; }
+      .inline input { flex-grow: 1; }
+      .plan { background: var(--surface2); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; font-size: 16px; }
+      .moveto { display: flex; align-items: center; gap: 10px; }
+      .moveto select { flex-grow: 1; }
+      @media (max-width: 1200px) {
+        aside { width: 330px; }
+        main { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      }
       .empty { grid-column: 1 / -1; }
       .empty { color: var(--text3); font-size: 17px; padding: 20px 0; line-height: 1.5; }
     `,
@@ -194,7 +225,7 @@ export class ChHemmet extends View {
     const [head, ...rest] = d.state.split(' · ');
     const sub = [rest.join(' · '), d.note].filter(Boolean).join(' · ');
     return html`<button class="dev ${d.warn || d.serviceDue ? 'warn' : ''}" aria-pressed=${this.selected === d.id ? 'true' : 'false'}
-      @click=${() => { this.selected = d.id; this.edit = null; }}>
+      @click=${() => { this.selected = d.id; this.edit = null; this.shape = false; }}>
       <span class="hd"><span class="ico ${d.active ? 'on' : d.warn ? 'warn' : ''}">${kindIcon(d.kind, 22)}</span><span class="name one">${d.name}</span></span>
       <span class="st one ${d.active ? 'on' : head ? '' : 'soft'}">${head || (d.via === 'genvag' ? 'Kortkommandon' : d.kindLabel)}</span>
       ${d.meter && (d.running || !sub)
@@ -210,7 +241,7 @@ export class ChHemmet extends View {
       <div class="dhead">
         <span class="ico ${d.active ? 'on' : d.warn ? 'warn' : ''}">${kindIcon(d.kind, 28)}</span>
         <span style="display:flex;flex-direction:column;min-width:0"><h3>${d.name}</h3>
-          <span class="muted">${[d.kindLabel, d.room, d.brand, d.viaLabel].filter(Boolean).join(' · ')}</span></span>
+          <span class="muted">${[d.kindLabel, d.brand, d.viaLabel].filter(Boolean).join(' · ')}</span></span>
         <button class="star" aria-pressed=${this.layout.favorites.includes(d.id) ? 'true' : 'false'}
           aria-label=${this.layout.favorites.includes(d.id) ? 'Ta bort från favoriter på Hem' : 'Visa bland favoriter på Hem'}
           @click=${() => toggleFavorite(d.id)}>${this.layout.favorites.includes(d.id) ? '★' : '☆'}</button>
@@ -219,9 +250,10 @@ export class ChHemmet extends View {
       ${d.meter ? html`<span class="meter bigmeter">${d.meter.value !== null ? html`<span class="bar"><i style="width:${Math.round(d.meter.value * 100)}%"></i></span>` : nothing}<span class="lbl">${d.meter.label}</span></span>` : nothing}
       ${d.note ? html`<span class="soft" style="font-size:16px">${d.note}</span>` : nothing}
       ${d.controls.length ? html`<div class="ctl">${d.controls.map((c) => this.button(d, c))}</div>` : nothing}
+      ${(d.kind === 'hogtalare' || d.kind === 'tv') && this.state.music?.connected ? html`<a class="btn1" style="align-self:flex-start" href="#/musik">Musik</a>` : nothing}
       ${this.codeForm(d)}
       ${err ? html`<span class="err">${err}</span>` : nothing}
-      ${d.geo ? html`<a class="btn2 small" style="align-self:flex-start" href="#/karta">Visa på kartan</a>` : nothing}
+      ${d.geo ? html`<a class="btn2 small" style="align-self:flex-start" href="#/karta">Visa på kartan</a>` : d.kind === 'foremal' ? nothing : this.moveTo(d)}
       ${d.limits ? html`<span class="limits">${d.limits}</span>` : nothing}
       ${d.notes ? html`<span class="txt">${d.notes}</span>` : nothing}
       ${d.service
@@ -240,14 +272,101 @@ export class ChHemmet extends View {
     const df = this.state.defa;
     return html`<section class="tile">
         <h3>${active.length ? `${active.length} ${active.length === 1 ? 'sak är igång' : 'saker är igång'}` : 'Allt står still'}</h3>
-        <span class="txt">${active.length ? active.map((d) => `${d.name}: ${d.state[0].toLowerCase() + d.state.slice(1)}`).join('. ') + '.' : 'Ingen maskin går och tv:n är av.'}</span>
-        <span class="txt">Tryck på en enhet för alla knappar, underhåll och vad panelen kan se.</span>
+        ${active.length ? html`<span class="txt">${active.map((d) => d.name).join(', ')}</span>` : nothing}
       </section>
       <button class="add" @click=${() => this.startEdit()}>${plus}Lägg till maskin eller föremål</button>
+      <button class="add" @click=${() => this.openShape()}>Våningar och rum</button>
       ${!st?.configured || !df?.configured
-        ? html`<section class="tile"><span class="txt">${[!st?.configured ? 'SmartThings (tv, tvätt, tork)' : '', !df?.configured ? 'DEFA-laddaren' : ''].filter(Boolean).join(' och ')} är inte inloggat än. Allt som finns där kommer in här av sig självt när du loggat in.</span>
-            <a class="btn1" href="#/kopplingar">Till Kopplingar</a></section>`
+        ? html`<a class="btn2" href="#/kopplingar">Logga in ${[!st?.configured ? 'SmartThings' : '', !df?.configured ? 'DEFA' : ''].filter(Boolean).join(' och ')}</a>`
         : nothing}`;
+  }
+
+  // ---- husets upplägg ------------------------------------------------------------
+  private openShape() {
+    this.shape = true;
+    this.edit = null;
+    this.selected = '';
+    this.plan = null;
+  }
+
+  private allRooms(): string[] {
+    const names = houseRooms(this.state, this.layout, true).flatMap((f) => f.rooms.map((r) => r.name));
+    for (const d of this.state.devices ?? []) if (d.room && !names.includes(d.room)) names.push(d.room);
+    return names;
+  }
+
+  private shapeEditor() {
+    const floors = houseRooms(this.state, this.layout, true);
+    const list = floorList(this.layout);
+    const val = (ev: Event) => (ev.target as HTMLInputElement).value;
+    const enter = (ev: KeyboardEvent, fn: (v: string) => void) => {
+      if (ev.key !== 'Enter') return;
+      ev.preventDefault();
+      const v = (ev.target as HTMLInputElement).value.trim();
+      if (v) fn(v);
+    };
+    return html`<section class="tile" aria-label="Våningar och rum">
+      <div class="flh"><h3 style="flex-grow:1">Våningar och rum</h3><button class="btn2 small" @click=${() => (this.shape = false)}>Klar</button></div>
+      <label>Beskriv ditt hem
+        <textarea .value=${this.describe} placeholder="Till exempel: På övervåningen har vi tre sovrum och badrummet. I källaren finns tvättstugan och allrummet. Tvättmaskinen står i tvättstugan."
+          @input=${(ev: Event) => { this.describe = val(ev); this.plan = null; }}></textarea></label>
+      ${this.plan
+        ? this.plan.floors.length || this.plan.moves.length
+          ? html`<div class="plan">${describePlan(this.plan).map((l) => html`<span>${l}</span>`)}</div>
+              <div class="ctl"><button class="btn1" @click=${() => { this.actions.applyHomePlan?.(this.plan!); this.plan = null; this.describe = ''; }}>Använd</button>
+              <button class="btn2" @click=${() => (this.plan = null)}>Ändra texten</button></div>`
+          : html`<span class="txt">Jag hittade inga rum i texten. Skriv till exempel ”I källaren finns tvättstugan och gymmet”.</span>`
+        : html`<button class="btn2" ?disabled=${!this.describe.trim()} @click=${() => (this.plan = parseHome(this.describe, this.state.devices ?? []))}>Visa vad som ändras</button>`}
+      ${list.map((f, i) => {
+        const rooms = floors.find((x) => x.floor === f.id)?.rooms ?? [];
+        return html`<div class="fl">
+          <div class="flh">
+            ${this.renaming === 'f:' + f.id
+              ? html`<input .value=${f.name} aria-label="Våningens namn" @keydown=${(ev: KeyboardEvent) => enter(ev, (v) => { renameFloor(f.id, v); this.renaming = ''; })}
+                  @blur=${(ev: Event) => { renameFloor(f.id, val(ev)); this.renaming = ''; }} />`
+              : html`<h4><button class="rn" style="font-size:18px" @click=${() => (this.renaming = 'f:' + f.id)}>${f.name}</button></h4>`}
+            <button class="ib" aria-label=${`Flytta ${f.name} upp`} ?disabled=${i === 0} @click=${() => moveFloor(f.id, -1)}>↑</button>
+            <button class="ib" aria-label=${`Flytta ${f.name} ner`} ?disabled=${i === list.length - 1} @click=${() => moveFloor(f.id, 1)}>↓</button>
+            <button class="ib" aria-label=${`Ta bort ${f.name}`} ?disabled=${list.length <= 1} @click=${() => removeFloor(f.id)}>×</button>
+          </div>
+          <div class="rooms">
+            ${rooms.map((r) => this.renaming === 'r:' + r.name
+              ? html`<input style="width:180px" .value=${r.name} aria-label="Rummets nya namn"
+                  @keydown=${(ev: KeyboardEvent) => enter(ev, (v) => { this.actions.renameRoom?.(r.name, v); this.renaming = ''; })}
+                  @blur=${(ev: Event) => { this.actions.renameRoom?.(r.name, val(ev)); this.renaming = ''; }} />`
+              : html`<span class="rchip"><button class="rn" @click=${() => (this.renaming = 'r:' + r.name)}>${r.name}</button>
+                  ${r.devices.length ? html`<span class="muted" style="padding-left:6px">${r.devices.length}</span>` : nothing}
+                  <button aria-label=${`Ta bort ${r.name}`} title=${r.devices.length ? 'Flytta enheterna först' : ''} ?disabled=${r.devices.length > 0} @click=${() => hideRoom(r.name)}>×</button></span>`)}
+            ${this.newRoomFor === f.id
+              ? html`<input style="width:180px" placeholder="Rummets namn" aria-label="Nytt rum" autofocus
+                  @keydown=${(ev: KeyboardEvent) => enter(ev, (v) => { addRoom(v, f.id); this.newRoomFor = ''; })} @blur=${() => (this.newRoomFor = '')} />`
+              : html`<button class="ib" style="padding:0 14px" @click=${() => (this.newRoomFor = f.id)}>＋ Rum</button>`}
+          </div>
+        </div>`;
+      })}
+      <div class="fl"><div class="inline">
+        <input placeholder="Ny våning, t.ex. Vind" aria-label="Ny våning" @keydown=${(ev: KeyboardEvent) => enter(ev, (v) => { addFloor(v); (ev.target as HTMLInputElement).value = ''; })} />
+        <button class="btn2" @click=${(ev: Event) => { const i = (ev.target as HTMLElement).previousElementSibling as HTMLInputElement; if (i.value.trim()) { addFloor(i.value); i.value = ''; } }}>＋ Våning</button>
+      </div></div>
+    </section>`;
+  }
+
+  private moveTo(d: DeviceView) {
+    const rooms = this.allRooms();
+    return html`<label class="moveto"><span>Rum</span>
+      <select aria-label=${`Rum för ${d.name}`} @change=${(ev: Event) => {
+        const sel = ev.target as HTMLSelectElement;
+        let room = sel.value;
+        if (room === '__ny') {
+          room = (prompt('Vad heter rummet?') ?? '').trim();
+          if (!room) { sel.value = d.room; return; }
+        }
+        this.actions.moveDevice?.(d.id, room);
+      }}>
+        <option value="" ?selected=${!d.room}>Inget rum</option>
+        ${rooms.map((r) => html`<option value=${r} ?selected=${d.room === r}>${r}</option>`)}
+        <option value="__ny">Nytt rum …</option>
+      </select></label>`;
   }
 
   // ---- redigering ----------------------------------------------------------------
@@ -258,7 +377,7 @@ export class ChHemmet extends View {
       return;
     }
     this.edit = {
-      id: d.id, name: d.name, kind: d.kind, brand: d.brand, room: d.room, via: d.via, stId: d.stId, defaId: d.defaId,
+      id: d.id, name: d.name, kind: d.kind, brand: d.brand, room: d.room, via: d.via, stId: d.stId, defaId: d.defaId, kiaId: d.kiaId,
       shortcuts: d.shortcuts.map((x) => ({ ...x })), notes: d.notes, serviceDays: d.serviceDays, serviceText: d.serviceText, lastService: d.lastService,
     };
     if (d.via === 'smartthings' && !this.choices) void this.loadChoices();
@@ -303,7 +422,8 @@ export class ChHemmet extends View {
         <label>Typ<select @change=${(ev: Event) => this.set('kind', val(ev) as DeviceKind)}>
           ${kinds.map(([k, v]) => html`<option value=${k} ?selected=${e.kind === k}>${v.label}</option>`)}
         </select></label>
-        <label>Rum<input .value=${e.room} placeholder="t.ex. Köket" @input=${(ev: Event) => this.set('room', val(ev))} /></label>
+        <label>Rum<input .value=${e.room} list="rumlista" placeholder="t.ex. Köket" @input=${(ev: Event) => this.set('room', val(ev))} />
+          <datalist id="rumlista">${this.allRooms().map((r) => html`<option value=${r}></option>`)}</datalist></label>
       </div>
       <div class="two">
         <label>Märke<input .value=${e.brand} placeholder="t.ex. Samsung" @input=${(ev: Event) => this.set('brand', val(ev))} /></label>
@@ -378,7 +498,7 @@ export class ChHemmet extends View {
     const others = list.filter((d) => d.kind === 'foremal' || !d.room);
     const shown = this.room ? floors.map((f) => ({ ...f, rooms: f.rooms.filter((r) => r.name === this.room) })).filter((f) => f.rooms.length) : floors;
     const roomSection = (name: string, devs: DeviceView[]) => {
-      const n = Math.min(3, Math.max(1, devs.length));
+      const n = Math.min(window.innerWidth <= 1200 ? 2 : 3, Math.max(1, devs.length));
       const on = devs.filter((d) => d.active).length;
       return html`<section class="room" aria-label=${name} style="grid-column: span ${n}">
         <h2><span>${name}</span><span>${on ? `${on} igång` : ''}</span></h2>
@@ -397,13 +517,13 @@ export class ChHemmet extends View {
                 ${shown.map((f) => {
                   const rooms = f.rooms.filter((r) => r.devices.length);
                   if (!rooms.length) return nothing;
-                  return html`${shown.length > 1 ? html`<span class="floorlbl">${FLOOR_LABEL[f.floor]}</span>` : nothing}${rooms.map((r) => roomSection(r.name, r.devices))}`;
+                  return html`${shown.length > 1 ? html`<span class="floorlbl">${f.name}</span>` : nothing}${rooms.map((r) => roomSection(r.name, r.devices))}`;
                 })}
                 ${!this.room && others.length ? html`<span class="floorlbl">Föremål och övrigt</span>${roomSection('Utan rum', others)}` : nothing}`
             : html`<span class="empty">Inget i Hemmet än. Logga in på SmartThings och DEFA under Kopplingar, så kommer allt in av sig självt, eller lägg till en maskin för hand.</span>`}
         </main>
         <aside>
-          ${this.edit ? this.editor() : sel ? this.detail(sel) : this.overview(list)}
+          ${this.shape ? this.shapeEditor() : this.edit ? this.editor() : sel ? this.detail(sel) : this.overview(list)}
         </aside>
       </div>
     </div>`;

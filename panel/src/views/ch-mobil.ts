@@ -1,0 +1,286 @@
+import { LitElement, css, html, nothing } from 'lit';
+import { LarmClient, type LarmEvent, type LarmServer } from '../data/larm';
+import type { AlarmMode } from '../data/model';
+import { b64ToBytes } from '../data/push';
+import { shared, tokens } from '../styles';
+
+const NAME_KEY = 'claude-home-phone-name';
+const LABEL: Record<AlarmMode, string> = { disarmed: 'Larmet är av', armed_night: 'Nattlarmet är på', armed_away: 'Bortalarmet är på' };
+const time = (t: number) => new Date(t).toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' });
+const day = (t: number) => {
+  const d = new Date(t);
+  const today = new Date();
+  if (d.toDateString() === today.toDateString()) return 'i dag';
+  today.setDate(today.getDate() - 1);
+  return d.toDateString() === today.toDateString() ? 'i går' : d.toLocaleDateString('sv-SE', { day: 'numeric', month: 'short' });
+};
+
+/**
+ * Telefonen: larmet på distans. Visas när panelen öppnas på en telefon.
+ * Notisen om rörelse leder hit, med bilden från iPadens kamera och tre val.
+ */
+export class ChMobil extends LitElement {
+  static properties = {
+    data: { state: true },
+    error: { state: true },
+    asking: { state: true },
+    code: { state: true },
+    msg: { state: true },
+    busy: { state: true },
+    name: { state: true },
+    pushOn: { state: true },
+    open: { state: true },
+  };
+  data: LarmServer | null = null;
+  error = '';
+  /** Vad koden ska användas till. */
+  asking: { kind: 'mode'; mode: AlarmMode } | { kind: 'ok'; id: string } | null = null;
+  code = '';
+  msg = '';
+  busy = false;
+  name = localStorage.getItem(NAME_KEY) ?? '';
+  pushOn: boolean | null = null;
+  open = '';
+
+  private client = new LarmClient();
+  private timer?: number;
+
+  static styles = [
+    tokens,
+    shared,
+    css`
+      :host { display: block; position: absolute; inset: 0; overflow: auto; background: var(--bg); color: var(--text); -webkit-overflow-scrolling: touch; }
+      main { max-width: 520px; margin: 0 auto; padding: 22px 18px 60px; display: flex; flex-direction: column; gap: 16px; font-size: 17px; }
+      h1 { font-size: 20px; font-weight: 500; display: flex; justify-content: space-between; align-items: center; }
+      .card { background: var(--surface); border-radius: 20px; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+      .state { font-size: 28px; font-weight: 300; }
+      .muted { color: var(--text3); font-size: 15px; }
+      .row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+      button, a.btn {
+        min-height: 52px; border-radius: 14px; border: 1px solid var(--line); background: transparent; color: var(--text);
+        font: inherit; font-size: 16px; cursor: pointer; display: flex; align-items: center; justify-content: center; text-align: center; padding: 0 10px;
+      }
+      button.primary { background: var(--text); color: var(--bg); border: none; font-weight: 500; }
+      button.on { border-color: var(--text); }
+      .sos { border-color: var(--accent); color: var(--accent-text); }
+      img { width: 100%; border-radius: 14px; display: block; background: #000; }
+      .alert { border: 2px solid var(--accent); }
+      input {
+        min-height: 52px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface2); color: var(--text);
+        font: inherit; font-size: 22px; padding: 0 14px; width: 100%; box-sizing: border-box; outline: none;
+      }
+      input.code { letter-spacing: 0.4em; text-align: center; }
+      .ev { display: flex; gap: 12px; align-items: center; min-height: 56px; border-top: 1px solid var(--divider); }
+      .ev:first-of-type { border-top: none; }
+      .ev .t { width: 64px; color: var(--text3); font-size: 15px; flex-shrink: 0; }
+      .thumb { width: 64px; height: 48px; border-radius: 8px; object-fit: cover; flex-shrink: 0; }
+      .err { color: var(--accent-text); font-size: 15px; }
+      .ok { color: var(--ok); font-size: 15px; }
+      ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; color: var(--text2); font-size: 15px; line-height: 1.45; }
+    `,
+  ];
+
+  connectedCallback(): void {
+    super.connectedCallback();
+    const m = location.hash.match(/[?&]h=([0-9a-f]+)/);
+    if (m) this.open = m[1];
+    void this.load();
+    this.timer = window.setInterval(() => void this.load(), 5000);
+    void this.checkPush();
+  }
+
+  disconnectedCallback(): void {
+    super.disconnectedCallback();
+    window.clearInterval(this.timer);
+  }
+
+  private async load() {
+    try {
+      this.data = await this.client.get();
+      this.error = '';
+    } catch (err) {
+      this.error = (err as Error).message;
+    }
+  }
+
+  private async checkPush() {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+      this.pushOn = false;
+      return;
+    }
+    const reg = await navigator.serviceWorker.getRegistration();
+    this.pushOn = !!(await reg?.pushManager.getSubscription());
+  }
+
+  private standalone(): boolean {
+    return (navigator as Navigator & { standalone?: boolean }).standalone === true || matchMedia('(display-mode: standalone)').matches;
+  }
+
+  private async enablePush() {
+    this.msg = '';
+    if (!this.name.trim()) {
+      this.msg = '!Skriv ditt namn först, så syns det vem som tar ställning.';
+      return;
+    }
+    localStorage.setItem(NAME_KEY, this.name.trim());
+    if (!('PushManager' in window)) {
+      this.msg = this.standalone()
+        ? '!Telefonen stöder inte notiser från webbappar. Uppdatera iOS till 16.4 eller senare.'
+        : '!Lägg först till panelen på hemskärmen (se stegen nedan) och öppna den därifrån.';
+      return;
+    }
+    this.busy = true;
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') throw new Error('Notiser är inte tillåtna. Ändra under Inställningar › Notiser › Claude Home.');
+      const reg = await navigator.serviceWorker.ready;
+      const key = this.data?.vapidKey ?? (await this.client.get()).vapidKey;
+      const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) as BufferSource }));
+      await this.client.subscribe(sub.toJSON(), this.name.trim());
+      this.pushOn = true;
+      this.msg = 'Klart. En provnotis är på väg.';
+      void this.load();
+    } catch (err) {
+      this.msg = '!' + (err as Error).message;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async disablePush() {
+    const reg = await navigator.serviceWorker.getRegistration();
+    const sub = await reg?.pushManager.getSubscription();
+    if (sub) {
+      await this.client.unsubscribe(sub.endpoint).catch(() => undefined);
+      await sub.unsubscribe();
+    }
+    this.pushOn = false;
+    void this.load();
+  }
+
+  private who(): string {
+    return this.name.trim() || 'telefonen';
+  }
+
+  private async sendCode(e: Event) {
+    e.preventDefault();
+    const a = this.asking;
+    if (!a || !this.code) return;
+    this.busy = true;
+    this.msg = '';
+    try {
+      if (a.kind === 'mode') await this.client.setMode(a.mode, this.code, this.who());
+      else await this.client.decide(a.id, 'ok', this.who(), this.code);
+      this.asking = null;
+      this.msg = a.kind === 'mode' ? `${LABEL[a.mode]}.` : 'Larmet stängdes av.';
+      await this.load();
+    } catch (err) {
+      this.msg = '!' + (err as Error).message;
+    } finally {
+      this.code = '';
+      this.busy = false;
+    }
+  }
+
+  private async siren(id: string) {
+    this.busy = true;
+    try {
+      await this.client.decide(id, 'siren', this.who());
+      this.msg = 'Sirenen startar på panelen.';
+      await this.load();
+    } catch (err) {
+      this.msg = '!' + (err as Error).message;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private codeForm(label: string) {
+    return html`<form @submit=${(e: Event) => this.sendCode(e)} style="display:flex;flex-direction:column;gap:10px">
+      <span class="muted">${label}</span>
+      <input class="code" type="password" inputmode="numeric" autocomplete="off" .value=${this.code} @input=${(e: Event) => (this.code = (e.target as HTMLInputElement).value)} aria-label="Larmkod" />
+      <div class="row3" style="grid-template-columns:1fr 1fr">
+        <button class="primary" type="submit" ?disabled=${this.busy || !this.code}>${this.busy ? '…' : 'OK'}</button>
+        <button type="button" @click=${() => ((this.asking = null), (this.code = ''))}>Avbryt</button>
+      </div>
+    </form>`;
+  }
+
+  private focusEvent(ev: LarmEvent) {
+    const live = (ev.kind === 'rorelse' || ev.kind === 'larm') && !ev.decided && this.data?.mode !== 'disarmed';
+    return html`<section class="card ${live ? 'alert' : ''}">
+      <span style="font-size:20px">${ev.kind === 'larm' ? 'Larmet går' : ev.kind === 'rorelse' ? 'Rörelse hemma' : 'Händelse'} · ${time(ev.at)} ${day(ev.at)}</span>
+      ${ev.image ? html`<img src=${this.client.imageUrl(ev.id)} alt="Bild från panelens kamera" />` : nothing}
+      <span>${ev.text}</span>
+      ${ev.decided ? html`<span class="ok">${ev.decided}.</span>` : nothing}
+      ${live
+        ? this.asking?.kind === 'ok' && this.asking.id === ev.id
+          ? this.codeForm('Larmkoden, samma som på panelen:')
+          : html`<button class="primary" @click=${() => ((this.asking = { kind: 'ok', id: ev.id }), (this.code = ''))}>Det är vi – stäng av</button>
+              <div class="row3" style="grid-template-columns:1fr 1fr">
+                <button @click=${() => this.siren(ev.id)} ?disabled=${this.busy}>Starta sirenen</button>
+                <a class="btn sos" href="tel:112">Ring 112</a>
+              </div>`
+        : nothing}
+      <button @click=${() => (this.open = '')}>Stäng</button>
+    </section>`;
+  }
+
+  render() {
+    const d = this.data;
+    const focus = d?.events.find((e) => e.id === this.open);
+    return html`<main>
+      <h1><span>Claude Home</span><span class="muted">${d ? 'Uppdateras själv' : ''}</span></h1>
+      ${this.error ? html`<span class="err">${this.error}</span>` : nothing}
+      ${focus ? this.focusEvent(focus) : nothing}
+      ${d
+        ? html`<section class="card">
+            <span class="state">${LABEL[d.mode]}</span>
+            <span class="muted">${d.mode === 'disarmed' ? '' : `Sedan ${time(d.since)} ${day(d.since)}${d.by ? `, av ${d.by}` : ''}.`}</span>
+            ${this.asking?.kind === 'mode'
+              ? this.codeForm(`${this.asking.mode === 'disarmed' ? 'Stäng av' : 'Slå på'} med larmkoden:`)
+              : html`<div class="row3">
+                  ${(['armed_away', 'armed_night', 'disarmed'] as AlarmMode[]).map(
+                    (m) => html`<button class=${d.mode === m ? 'on' : ''} ?disabled=${d.mode === m}
+                      @click=${() => ((this.asking = { kind: 'mode', mode: m }), (this.code = ''))}>${m === 'armed_away' ? 'Borta' : m === 'armed_night' ? 'Natt' : 'Av'}</button>`,
+                  )}
+                </div>`}
+            ${!d.codeSet ? html`<span class="muted">Välj en larmkod på panelen först (Inställningar).</span>` : nothing}
+          </section>`
+        : html`<section class="card"><span class="muted">Hämtar larmet …</span></section>`}
+      ${this.msg ? html`<span class=${this.msg.startsWith('!') ? 'err' : 'ok'}>${this.msg.replace(/^!/, '')}</span>` : nothing}
+
+      ${d?.events.length
+        ? html`<section class="card">
+            <span class="muted">Senaste händelser (sparas i två dygn)</span>
+            ${d.events.slice(0, 10).map(
+              (e) => html`<div class="ev" @click=${() => (this.open = e.id)}>
+                <span class="t">${time(e.at)}<br />${day(e.at)}</span>
+                <span style="flex-grow:1;font-size:15px">${e.text}${e.decided ? html`<br /><span class="ok">${e.decided}</span>` : nothing}</span>
+                ${e.image ? html`<img class="thumb" src=${this.client.imageUrl(e.id)} alt="" loading="lazy" />` : nothing}
+              </div>`,
+            )}
+          </section>`
+        : nothing}
+
+      <section class="card">
+        <span style="font-size:18px">Notiser till den här telefonen</span>
+        ${this.pushOn
+          ? html`<span class="ok">Notiser är på${this.name ? ` för ${this.name}` : ''}.</span>
+              <button @click=${() => this.disablePush()}>Stäng av notiser</button>`
+          : html`<span class="muted">Du får en notis med bild när kameran ser rörelse medan det är larmat, och när någon gör ett utrop från panelen.</span>
+              <input placeholder="Ditt namn" .value=${this.name} @input=${(e: Event) => (this.name = (e.target as HTMLInputElement).value)} />
+              <button class="primary" ?disabled=${this.busy} @click=${() => this.enablePush()}>Slå på notiser</button>
+              ${this.standalone()
+                ? nothing
+                : html`<ol>
+                    <li>Tryck på <b>Dela</b> i Safari och välj <b>Lägg till på hemskärmen</b>.</li>
+                    <li>Öppna <b>Claude Home</b> från hemskärmen och skriv panelens kod.</li>
+                    <li>Tryck på <b>Slå på notiser</b> här och tillåt dem.</li>
+                  </ol>`}`}
+        ${d?.phones.length ? html`<span class="muted">Får notiser: ${d.phones.join(', ')}</span>` : nothing}
+      </section>
+    </main>`;
+  }
+}
+customElements.define('ch-mobil', ChMobil);

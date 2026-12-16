@@ -11,9 +11,9 @@ const ST_MSG: Record<string, string> = {
   'ingen-app': '!Ingen SmartThings-app är konfigurerad på servern.',
 };
 
-const PRIVACY = ['Inloggningar sparas på panelens server, aldrig i webbläsaren', 'Ljud sparas aldrig', 'Ingen kamera i hubben', 'Ingen reklam, ingen dataförsäljning'];
+const PRIVACY = ['Inloggningar sparas på panelens server, aldrig i webbläsaren', 'Ljud sparas aldrig', 'Kameran tittar bara när larmet är på; bilder raderas efter två dygn', 'Ingen reklam, ingen dataförsäljning'];
 
-type Pick = 'SmartThings' | 'DEFA-laddaren' | 'Bilen (Kia)' | 'Platser' | 'Dreame och Nest' | 'Claude' | 'Panelen';
+type Pick = 'Musik (Spotify)' | 'SmartThings' | 'DEFA-laddaren' | 'Bilen (Kia)' | 'Platser' | 'Dreame och Nest' | 'Claude' | 'Panelen';
 
 /** Kopplingar: allt panelen hämtar från eller styr, och husets hälsa. */
 export class ChKopplingar extends View {
@@ -38,7 +38,11 @@ export class ChKopplingar extends View {
     platsMsg: { state: true },
     showUrl: { state: true },
     confirmPerson: { state: true },
+    spId: { state: true },
+    spMsg: { state: true },
   };
+  spId = '';
+  spMsg = '';
   kiaEmail = '';
   kiaPass = '';
   kiaPin = '';
@@ -118,6 +122,58 @@ export class ChKopplingar extends View {
       history.replaceState(null, '', '#/kopplingar');
       this.actions?.refreshSmartThings?.();
     }
+    const sp = location.hash.match(/[?&]spotify=([^&]+)/);
+    if (sp) {
+      const k = decodeURIComponent(sp[1]);
+      this.pick = 'Musik (Spotify)';
+      this.spMsg = k === 'ok' ? 'Spotify är kopplat. Musiken finns under noten uppe till höger.' : '!' + k;
+      history.replaceState(null, '', '#/kopplingar');
+    }
+  }
+
+  // ---- Spotify -------------------------------------------------------------------
+  private async saveSpotify() {
+    this.busy = 'spotify';
+    const err = (await this.actions.spotifySetup?.(this.spId.trim())) ?? 'Går inte här.';
+    this.busy = '';
+    if (err) {
+      this.spMsg = '!' + err;
+      return;
+    }
+    location.href = '/spotify/login';
+  }
+
+  private spotifyPanel() {
+    const m = this.state.music;
+    if (!m) return nothing;
+    if (!m.available)
+      return html`<section class="tile"><h2>Musik (Spotify)</h2><span class="txt">Spotify går via panelens server och fungerar på den publicerade panelen.</span></section>`;
+    if (m.connected)
+      return html`<section class="tile">
+        <h2>Musik (Spotify)</h2>
+        <span class="txt">Inloggat${m.user ? ' som ' + m.user : ''}. ${m.devices.length ? `Högtalare som syns nu: ${m.devices.map((d) => d.name).join(', ')}.` : 'Ingen högtalare syns just nu.'}</span>
+        ${m.error ? html`<span class="err">${m.error}</span>` : nothing}
+        ${this.msgLine(this.spMsg)}
+        <div class="ctl"><a class="btn1" href="#/musik">Till musiken</a><button class="btn2 small danger" @click=${() => this.actions.spotifyLogout?.()}>Logga ut</button></div>
+        <span class="txt" style="color:var(--text3)">Nest-högtalaren syns för Spotify en stund efter att den använts. Syns den inte: spela något på den från Spotify-appen en gång.</span>
+      </section>`;
+    return html`<section class="tile">
+      <h2>Musik (Spotify)</h2>
+      ${m.configured
+        ? html`<span class="txt">Appen är sparad. Logga in med ditt Spotify-konto.</span>
+            <a class="btn1" href="/spotify/login">Logga in hos Spotify</a>
+            <button class="btn2 small" @click=${() => this.actions.spotifySetup?.('')}>Byt app</button>`
+        : html`<span class="txt">Spotify kräver en egen liten app (gratis, tar två minuter):</span>
+            <ol class="txt" style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:4px">
+              <li>Gå till <b>developer.spotify.com/dashboard</b> och logga in med ditt Spotify-konto.</li>
+              <li>Create app. Namn: Claude Home. Kryssa i <b>Web API</b>.</li>
+              <li>Redirect URI: <b>${m.redirect || location.origin + '/spotify/callback'}</b></li>
+              <li>Spara, öppna Settings och kopiera <b>Client ID</b> hit.</li>
+            </ol>
+            <label>Client ID<input autocomplete="off" spellcheck="false" .value=${this.spId} @input=${(ev: Event) => (this.spId = (ev.target as HTMLInputElement).value)} /></label>
+            <button class="btn1" ?disabled=${this.spId.trim().length < 32 || this.busy === 'spotify'} @click=${() => this.saveSpotify()}>${this.busy === 'spotify' ? 'Sparar …' : 'Spara och logga in'}</button>`}
+      ${this.msgLine(this.spMsg)}
+    </section>`;
   }
 
   private issue(i: { id: string; text: string; action: string }) {
@@ -131,7 +187,7 @@ export class ChKopplingar extends View {
   }
 
   private card(c: SourceStatus) {
-    const map: Record<string, Pick> = { SmartThings: 'SmartThings', 'DEFA-laddaren': 'DEFA-laddaren', 'Bilen (Kia)': 'Bilen (Kia)', Platser: 'Platser', 'Dreame och Nest': 'Dreame och Nest', Claude: 'Claude' };
+    const map: Record<string, Pick> = { 'Musik (Spotify)': 'Musik (Spotify)', SmartThings: 'SmartThings', 'DEFA-laddaren': 'DEFA-laddaren', 'Bilen (Kia)': 'Bilen (Kia)', Platser: 'Platser', 'Dreame och Nest': 'Dreame och Nest', Claude: 'Claude' };
     const p = map[c.name];
     const inner = html`<span style="font-size:17px;display:flex;align-items:center;gap:8px"><i class="dot ${c.ok ? 'ok' : ''}"></i>${c.name}</span><span class="muted">${c.state}</span>`;
     return p
@@ -427,7 +483,7 @@ export class ChKopplingar extends View {
           </div>
         </main>
         <aside>
-          ${cur === 'SmartThings' ? this.stPanel() : cur === 'DEFA-laddaren' ? this.defaPanel() : cur === 'Bilen (Kia)' ? this.kiaPanel() : cur === 'Platser' ? this.platsPanel() : cur === 'Dreame och Nest' ? this.shortcutsPanel() : cur === 'Claude' ? this.claudePanel() : this.panelPanel()}
+          ${cur === 'Musik (Spotify)' ? this.spotifyPanel() : cur === 'SmartThings' ? this.stPanel() : cur === 'DEFA-laddaren' ? this.defaPanel() : cur === 'Bilen (Kia)' ? this.kiaPanel() : cur === 'Platser' ? this.platsPanel() : cur === 'Dreame och Nest' ? this.shortcutsPanel() : cur === 'Claude' ? this.claudePanel() : this.panelPanel()}
         </aside>
       </div>
     </div>`;

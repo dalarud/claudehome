@@ -85,6 +85,19 @@ export interface DefaInfo {
   connectors: number;
 }
 
+/** Musiken via Spotify Connect. */
+export interface MusicInfo {
+  /** Finns servern alls (publicerad panel)? */
+  available: boolean;
+  configured: boolean;
+  connected: boolean;
+  user: string;
+  redirect: string;
+  error: string;
+  now: import('./spotify').SpotifyNow | null;
+  devices: import('./spotify').SpotifyDevice[];
+}
+
 export interface SmartThingsInfo {
   configured: boolean;
   kind: 'pat' | 'oauth' | null;
@@ -298,7 +311,33 @@ export interface KiaInfo {
   vehicles: number;
 }
 
+/** Larmet i fristående läge: kameravakten, telefonerna och händelserna. */
+export interface VaktInfo {
+  /** Ska kameran vara igång just nu? */
+  camera: boolean;
+  sens: 'lag' | 'normal' | 'hog';
+  status: string;
+  ok: boolean;
+  /** Finns larmservern (publicerad panel)? */
+  available: boolean;
+  error: string;
+  phones: string[];
+  events: { id: string; at: number; kind: string; text: string; image: boolean; decided?: string }[];
+  /** Sekunder kvar att lämna huset (bortalarm), annars null. */
+  exitLeft: number | null;
+  since: number;
+}
+
+export interface RestInfo {
+  afterMin: number;
+  night: boolean;
+  nightFrom: string;
+  nightTo: string;
+}
+
 export interface HomeState {
+  vakt?: VaktInfo;
+  rest?: RestInfo;
   kia?: KiaInfo;
   people?: PersonView[];
   plats?: PlatsInfo;
@@ -311,6 +350,7 @@ export interface HomeState {
   devices?: DeviceView[];
   smartthings?: SmartThingsInfo;
   defa?: DefaInfo;
+  music?: MusicInfo;
   connected: boolean;
   error: string | null;
   name: string;
@@ -380,6 +420,12 @@ export interface Actions {
   /** Lägg till eller ändra en maskin/ett föremål. Returnerar id. */
   saveDevice?(d: DeviceInput): string;
   removeDevice?(id: string): void;
+  /** Flytta en enhet till ett annat rum. */
+  moveDevice?(id: string, room: string): void;
+  /** Byt namn på ett rum; enheterna följer med. */
+  renameRoom?(from: string, to: string): void;
+  /** Genomför ett godkänt förslag från "Beskriv ditt hem". */
+  applyHomePlan?(plan: import('./beskriv').HomePlan): string;
   /** Tryck på en knapp. Returnerar ett felmeddelande, eller null om det gick. */
   deviceControl?(id: string, key: string): Promise<string | null>;
   markServiced?(id: string): void;
@@ -391,6 +437,12 @@ export interface Actions {
   setupSmartThingsOAuth?(manual?: { id: string; secret: string }): Promise<string>;
   refreshSmartThings?(): void;
   /** DEFA: be om sms-kod. Returnerar meddelande; "!" först = fel. */
+  /** Musik: play, pause, next, prev, volume (arg = procent), speaker (arg = enhetens id), playlist (arg = uri). Returnerar fel eller ''. */
+  music?(cmd: 'play' | 'pause' | 'next' | 'prev' | 'volume' | 'speaker' | 'playlist', arg?: string | number): Promise<string>;
+  musicPlaylists?(): Promise<import('./spotify').SpotifyPlaylist[]>;
+  /** Spara Spotify-appens Client ID. Returnerar fel eller ''. */
+  spotifySetup?(clientId: string): Promise<string>;
+  spotifyLogout?(): Promise<void>;
   defaSendCode?(phone: string): Promise<string>;
   defaLogin?(code: string): Promise<string>;
   defaLogout?(): Promise<void>;
@@ -422,4 +474,11 @@ export interface Actions {
   /** Kia: logga in med appens e-post, lösenord och pinkod. Returnerar meddelande; "!" först = fel. */
   kiaLogin?(email: string, password: string, pin: string): Promise<string>;
   kiaLogout?(): Promise<void>;
+  // Larm och vila (fristående läge)
+  /** Kameran såg rörelse: bilden som data-URL. */
+  motion?(image: string): void;
+  vaktStatus?(text: string, ok: boolean): void;
+  /** Notis till familjens telefoner (utrop). Returnerar hur många som fick den, eller fel. */
+  notifyPhones?(title: string, body: string): Promise<number | string>;
+  larmImage?(id: string): string;
 }

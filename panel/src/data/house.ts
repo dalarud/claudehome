@@ -1,7 +1,7 @@
 // Huset som rum och våningar: slår ihop värmens rum (temperatur) med enheterna
 // (rummet de står i) så att panelen kan rita huset. Ren logik, testbar.
 
-import { floorOf, FLOORS, roomKey, type Floor, type Layout } from './layout';
+import { floorList, floorOf, roomKey, type Floor, type Layout } from './layout';
 import type { DeviceView, HomeState } from './model';
 import { roomOrder } from './devices';
 
@@ -18,12 +18,14 @@ export interface HouseRoom {
 
 export interface HouseFloor {
   floor: Floor;
+  name: string;
   rooms: HouseRoom[];
 }
 
 // Värmens rum heter kort ("Kök"); enheternas rum med bestämd form ("Köket").
 // Namnet från enheterna används när båda finns, det är det familjen skrivit.
-export function houseRooms(s: HomeState, layout: Layout): HouseFloor[] {
+export function houseRooms(s: HomeState, layout: Layout, withEmpty = false): HouseFloor[] {
+  const hidden = new Set(layout.hiddenRooms ?? []);
   const map = new Map<string, HouseRoom>();
   const get = (name: string) => {
     const key = roomKey(name);
@@ -35,11 +37,12 @@ export function houseRooms(s: HomeState, layout: Layout): HouseFloor[] {
     return r;
   };
   for (const r of s.rooms) {
-    if (r.isMachines) continue;
+    if (r.isMachines || hidden.has(roomKey(r.name))) continue;
     const h = get(r.name);
     h.temp = r.temp;
     h.estimated = /beräkn/i.test(r.climate) || s.source === 'local';
   }
+  for (const x of layout.extraRooms ?? []) get(x.name);
   for (const d of s.devices ?? []) {
     if (d.kind === 'foremal' || !d.room) continue;
     const h = get(d.room);
@@ -51,9 +54,11 @@ export function houseRooms(s: HomeState, layout: Layout): HouseFloor[] {
     if (d.active) h.active++;
   }
   // Källaren och Ute har inte alltid något att visa; tomma rum utan temperatur hoppas över.
-  const rooms = [...map.values()].filter((r) => r.devices.length || r.temp !== null);
-  return FLOORS.map((floor) => ({
-    floor,
-    rooms: rooms.filter((r) => r.floor === floor).sort((a, b) => roomOrder(a.name, b.name)),
-  })).filter((f) => f.rooms.length);
+  const extra = new Set((layout.extraRooms ?? []).map((x) => roomKey(x.name)));
+  const rooms = [...map.values()].filter((r) => r.devices.length || r.temp !== null || extra.has(r.key));
+  return floorList(layout).map((f) => ({
+    floor: f.id,
+    name: f.name,
+    rooms: rooms.filter((r) => r.floor === f.id).sort((a, b) => roomOrder(a.name, b.name)),
+  })).filter((f) => withEmpty || f.rooms.length);
 }
