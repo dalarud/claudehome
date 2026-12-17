@@ -147,11 +147,10 @@ export default async (req: Request) => {
     if (!t) return json({ error: 'Spotify är inte inloggat.' }, 401);
     const init: RequestInit = { method: req.method, headers: { authorization: `Bearer ${t.access}` } };
     if (req.method !== 'GET' && req.method !== 'HEAD') {
-      const body = await req.text();
-      if (body) {
-        init.body = body;
-        (init.headers as Record<string, string>)['content-type'] = 'application/json';
-      }
+      // Skicka alltid en kropp: utan den svarar Spotify ibland 411 (Length Required)
+      // på paus, nästa, föregående och volym.
+      init.body = (await req.text()) || '{}';
+      (init.headers as Record<string, string>)['content-type'] = 'application/json';
     }
     let res: Response;
     try {

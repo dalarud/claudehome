@@ -79,6 +79,8 @@ export interface Weather {
   now: number | null;
   /** Utetemperatur per timme från midnatt i dag, 48 timmar. */
   hourly: number[];
+  /** WMO-väderkod per timme, samma timmar som hourly (saknas i gamla cachade värden). */
+  codes?: number[];
   /** WMO-väderkod just nu. */
   code: number | null;
   fetchedAt: number;
@@ -87,19 +89,20 @@ export interface Weather {
 export async function fetchWeather(lat: number, lon: number, fetcher: typeof fetch = fetch): Promise<Weather> {
   const key = `vader:${lat.toFixed(2)}:${lon.toFixed(2)}`;
   const cached = cacheGet<Weather>(key, 45 * 60_000);
-  if (cached) return cached;
+  if (cached?.codes) return cached;
   const url =
     `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
-    '&hourly=temperature_2m&current=temperature_2m,weather_code&timezone=Europe%2FStockholm&forecast_days=2';
+    '&hourly=temperature_2m,weather_code&current=temperature_2m,weather_code&timezone=Europe%2FStockholm&forecast_days=2';
   const res = await fetcher(url);
   if (!res.ok) throw new Error(`vädret: HTTP ${res.status}`);
   const j = (await res.json()) as {
     current?: { temperature_2m?: number; weather_code?: number };
-    hourly?: { temperature_2m?: number[] };
+    hourly?: { temperature_2m?: number[]; weather_code?: number[] };
   };
   const w: Weather = {
     now: j.current?.temperature_2m ?? null,
     hourly: j.hourly?.temperature_2m ?? [],
+    codes: j.hourly?.weather_code ?? [],
     code: j.current?.weather_code ?? null,
     fetchedAt: Date.now(),
   };

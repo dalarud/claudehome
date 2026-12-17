@@ -26,7 +26,9 @@ export interface LocalSettings {
   sound: boolean;
   /** Vila efter så många minuter utan tryck (0 = aldrig). */
   restAfterMin: number;
-  /** Natt: skärmen vilar efter 30 sekunder och dämpas. "HH:MM". */
+  /** Vilans urtavla. */
+  restFace?: 'modular' | 'simple';
+  /** Natt: vilan dämpas. "HH:MM". */
   nightFrom: string;
   nightTo: string;
   /** Kameran vakar när bortalarmet är på, och nattlarmet om nightCamera. */
@@ -86,7 +88,9 @@ export function loadSettings(): LocalSettings {
       const saved = JSON.parse(raw) as Partial<LocalSettings> & { restV?: number };
       // Vilan kom för snabbt med 3 min som standard: gamla standardvärdet blir 10 min.
       if (!saved.restV && (saved.restAfterMin === 3 || saved.restAfterMin === undefined)) saved.restAfterMin = 10;
-      return { ...DEFAULT_SETTINGS, ...saved, restV: 2 } as LocalSettings;
+      // Och fortfarande för snabbt: allt under 10 min (de gamla valen 1, 3, 5) blir 10 min en gång.
+      if ((saved.restV ?? 0) < 3 && saved.restAfterMin !== undefined && saved.restAfterMin > 0 && saved.restAfterMin < 10) saved.restAfterMin = 10;
+      return { ...DEFAULT_SETTINGS, ...saved, restV: 3 } as LocalSettings;
     }
   } catch {
     /* trasig lagring → standardvärden */

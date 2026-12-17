@@ -332,6 +332,8 @@ export interface VaktInfo {
 
 export interface RestInfo {
   afterMin: number;
+  /** Vilans urtavla: modulär (klocka med rutor) eller enkel. */
+  face?: 'modular' | 'simple';
   night: boolean;
   nightFrom: string;
   nightTo: string;
@@ -359,7 +361,7 @@ export interface HomeState {
   now: Date;
   outdoor: number | null;
   /** Vädret i ord och dagens spann, för vilan. */
-  weather?: { word: string; min: number | null; max: number | null; code: number | null };
+  weather?: { word: string; min: number | null; max: number | null; code: number | null; hours?: { h: number; t: number; code: number | null }[] };
   alarm: AlarmState;
   alarmEvent: AlarmEvent | null;
   brief: { text: string; proposal: string; answered: '' | 'ja' | 'nej' };

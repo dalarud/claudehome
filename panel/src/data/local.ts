@@ -638,7 +638,7 @@ export class LocalBackend extends Backend {
         exitLeft: this.armingUntil ? Math.max(0, Math.ceil((this.armingUntil - now.getTime()) / 1000)) : null,
         since: this.alarmSince,
       },
-      rest: { afterMin: this.cfg.restAfterMin, night, nightFrom: this.cfg.nightFrom, nightTo: this.cfg.nightTo },
+      rest: { afterMin: this.cfg.restAfterMin, face: this.cfg.restFace ?? 'modular', night, nightFrom: this.cfg.nightFrom, nightTo: this.cfg.nightTo },
       demo: false,
       source: 'local',
       sources,
@@ -656,6 +656,10 @@ export class LocalBackend extends Backend {
               code: this.weather.code,
               min: rest.length ? Math.round(Math.min(...rest)) : null,
               max: rest.length ? Math.round(Math.max(...rest)) : null,
+              // De närmaste timmarna, var tredje timme (som Väder-widgeten).
+              hours: [1, 3, 5, 7, 9, 11]
+                .map((d) => ({ h: (h + d) % 24, t: this.weather!.hourly[h + d], code: this.weather!.codes?.[h + d] ?? null }))
+                .filter((x) => typeof x.t === 'number'),
             };
           })()
         : undefined,
@@ -992,13 +996,19 @@ export class LocalBackend extends Backend {
     const sp = this.spotify;
     const cur = this.music.now;
     try {
-      if (cmd === 'play') await sp.play(cur?.device ? {} : { deviceId: this.music.devices[0]?.id });
+      const target = cur?.device?.id || this.music.devices.find((d) => d.active)?.id || this.music.devices[0]?.id;
+      if ((cmd === 'play' || cmd === 'playlist') && !target) {
+        this.devicesAt = 0;
+        void this.pollMusic();
+        return 'Ingen högtalare syns för Spotify just nu. Spela något en gång från Spotify-appen på högtalaren eller telefonen, så dyker den upp här.';
+      }
+      if (cmd === 'play') await sp.play(cur?.device ? {} : { deviceId: target });
       else if (cmd === 'pause') await sp.pause();
       else if (cmd === 'next') await sp.next();
       else if (cmd === 'prev') await sp.previous();
       else if (cmd === 'volume') await sp.volume(Number(arg));
       else if (cmd === 'speaker') await sp.transfer(String(arg), true);
-      else if (cmd === 'playlist') await sp.play({ context: String(arg), deviceId: cur?.device?.id || this.music.devices.find((d) => d.active)?.id || this.music.devices[0]?.id });
+      else if (cmd === 'playlist') await sp.play({ context: String(arg), deviceId: target });
       // Optimistiskt: visa ändringen direkt, hämta sanningen strax efter.
       if (cur && (cmd === 'play' || cmd === 'pause')) this.music.now = { ...cur, playing: cmd === 'play' };
       if (cur?.device && cmd === 'volume') this.music.now = { ...cur, device: { ...cur.device, volume: Number(arg) } };
@@ -1012,6 +1022,12 @@ export class LocalBackend extends Backend {
         void this.pollMusic();
         return 'Högtalaren svarar inte. Starta något på den från Spotify-appen en gång, så syns den här.';
       }
+      if (e.status === 404) {
+        this.devicesAt = 0;
+        void this.pollMusic();
+        return 'Högtalaren svarar inte längre. Välj en annan, eller starta något på den från Spotify-appen.';
+      }
+      if (e.status === 403) return 'Spotify tillät inte det just nu (högtalaren eller kontot begränsar det).';
       return e.message;
     }
   }

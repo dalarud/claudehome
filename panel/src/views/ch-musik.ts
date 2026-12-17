@@ -44,7 +44,7 @@ export class ChMusik extends View {
       .dev[aria-pressed='true'] { border-color: var(--ok); }
       .dev[aria-pressed='true'] .ico { color: var(--ok); }
       .dev .n { flex-grow: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .lists { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+      .lists { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px 10px; }
       .pl { display: flex; flex-direction: column; gap: 6px; background: transparent; border: 0; padding: 0; color: var(--text); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
       .pl img, .pl .ph { width: 100%; aspect-ratio: 1; border-radius: 14px; object-fit: cover; background: var(--surface); }
       .pl[aria-pressed='true'] img { outline: 2px solid var(--ok); outline-offset: 2px; }
@@ -115,12 +115,13 @@ export class ChMusik extends View {
           ${m.devices.length
             ? m.devices.map((d) => html`<button class="dev" aria-pressed=${d.id === dev?.id ? 'true' : 'false'} @click=${() => this.cmd('speaker', d.id)}>
                 <span class="ico">${kindIcon(DEVICE_KIND[d.type] ?? 'hogtalare', 22)}</span><span class="n">${d.name}</span>${d.id === dev?.id && now?.playing ? html`<span class="muted">spelar</span>` : nothing}</button>`)
-            : html`<span class="hint">Ingen högtalare syns just nu. Nest-högtalaren visar sig efter att du spelat på den en gång från Spotify-appen.</span>`}
+            : html`<span class="hint">Ingen högtalare syns just nu.</span>`}
+          <span class="hint">Saknas en högtalare? Google Nest och tv:n syns för Spotify bara en stund efter att de använts. Spela något på den från Spotify-appen en gång, så dyker den upp här.</span>
           <h2>Spellistor</h2>
           ${this.lists === null
             ? html`<span class="hint">Hämtar …</span>`
             : this.lists.length
-              ? html`<div class="lists">${this.lists.slice(0, 12).map((p) => html`<button class="pl" aria-pressed=${now?.context === p.uri ? 'true' : 'false'} @click=${() => this.cmd('playlist', p.uri)}>
+              ? html`<div class="lists">${this.lists.slice(0, 18).map((p) => html`<button class="pl" aria-pressed=${now?.context === p.uri ? 'true' : 'false'} @click=${() => this.cmd('playlist', p.uri)}>
                   ${p.image ? html`<img src=${p.image} alt="" loading="lazy" />` : html`<span class="ph"></span>`}<span>${p.name}</span></button>`)}</div>`
               : html`<span class="hint">Inga spellistor.</span>`}
         </aside>

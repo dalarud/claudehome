@@ -38,7 +38,7 @@ export function parseRoute(hash: string): Route {
   return (ROUTES as readonly string[]).includes(r) ? r : 'hem';
 }
 
-const IDLE_MS = 3 * 60 * 1000;
+const IDLE_MS = 10 * 60 * 1000;
 
 /** En telefon (smal skärm): då visas telefonvyn för larm och notiser, inte väggpanelen. */
 export function isPhone(): boolean {
@@ -67,6 +67,7 @@ export class ChApp extends LitElement {
   private backend: Backend | null = null;
   private unsub?: () => void;
   private idleTimer?: number;
+  private restKey = '';
 
   static styles = css`
     :host {
@@ -143,6 +144,13 @@ export class ChApp extends LitElement {
     return backend.subscribe((s) => {
       const wasAlarm = this.hs && (this.hs.alarm === 'pending' || this.hs.alarm === 'triggered');
       const before = this.hs?.alarm;
+      const restKey = `${s.rest?.afterMin}|${s.alarm}`;
+      if (restKey !== this.restKey) {
+        // Första läget, nytt val under Inställningar eller larmet ändrat: räkna om tiden till vila.
+        this.restKey = restKey;
+        this.hs = s;
+        this.rearm();
+      }
       this.hs = s;
       if (isPhone() || parseKoppla(location.hash)) return; // telefonen och kopplingssidan styrs inte av larmet
       // Pålarmning: panelen går direkt till larmcentralen.
@@ -183,18 +191,22 @@ export class ChApp extends LitElement {
 
   private poke = () => {
     unlockAudio();
+    this.rearm();
+  };
+
+  /** Starta om nedräkningen till vila. Familjens val gäller dygnet runt (natten dimmar bara vilan); larmat efter en minut. */
+  private rearm() {
     window.clearTimeout(this.idleTimer);
     const r = this.hs?.rest;
     const armed = this.hs && this.hs.alarm !== 'disarmed' && this.hs.alarm !== 'unknown';
-    // Familjens val: efter X minuter, på natten efter 30 sekunder, larmat efter 30 sekunder.
-    const ms = armed || r?.night ? 30_000 : r ? r.afterMin * 60_000 : IDLE_MS;
+    const ms = armed ? 60_000 : r ? r.afterMin * 60_000 : IDLE_MS;
     if (!ms) return;
     this.idleTimer = window.setTimeout(() => {
       const alarm = this.hs && (this.hs.alarm === 'pending' || this.hs.alarm === 'triggered');
       const busy = ['samtal', 'installningar', 'anpassa', 'mobil'].includes(this.route);
       if (!alarm && (!busy || armed) && !parseKoppla(location.hash)) location.hash = '#/vila';
     }, ms);
-  };
+  }
 
   render() {
     const kp = parseKoppla(location.hash);

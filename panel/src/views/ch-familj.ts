@@ -174,7 +174,7 @@ export class ChFamilj extends View {
   }
 
   private events(list: { time: string; title: string; id?: string }[]) {
-    if (!list.length) return html`<div class="row ev"><span></span><span class="muted">Inget inbokat</span></div>`;
+    if (!list.length) return html`<span class="muted" style="padding:10px 0 6px">Inget inbokat</span>`;
     const rm = this.actions.removeEvent;
     return list.map(
       (e) => html`<div class="row ev"><span>${e.time}</span><span style="flex-grow:1">${e.title}</span>
@@ -300,7 +300,7 @@ export class ChFamilj extends View {
                 <span class="box"></span>${i.name}
               </button>`,
             )}
-            ${!s.shopping.length ? html`<span class="muted" style="padding:12px 2px">Listan är tom</span>` : null}
+            ${!s.shopping.length ? html`<span class="muted" style="padding:10px 0">Listan är tom. Skriv nedan, eller säg till Claude.</span>` : null}
           </div>
           <div class="grow"></div>
           ${a.addShop

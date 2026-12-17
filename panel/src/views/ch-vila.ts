@@ -2,7 +2,7 @@ import { css, html, nothing } from 'lit';
 import { unsafeSVG } from 'lit/directives/unsafe-svg.js';
 import '../components/ch-codepad';
 import { clock, deg, longDate } from '../data/format';
-import { spark } from '../icons';
+import { kindIcon, spark } from '../icons';
 import { tokens } from '../styles';
 import { View } from './base';
 
@@ -101,6 +101,47 @@ export class ChVila extends View {
       .st i.warn { background: #e5897a; }
       .exit { font-size: 112px; font-weight: 200; font-variant-numeric: tabular-nums; line-height: 1; color: #f3efe6; }
       .hint { position: absolute; bottom: 26px; left: 60px; font-size: 15px; color: #6f6a62; }
+      /* Modulär urtavla (som HomeView/StandBy): klocka med väder till vänster, en Smart Stack och små rutor till höger. */
+      .wrap.mod { grid-template-columns: minmax(0, 1fr) 410px; gap: 40px; padding: 40px 44px 40px 56px; }
+      .mod .clock { font-size: 156px; }
+      .hours { display: flex; gap: 26px; margin-top: 26px; }
+      .hr { display: flex; flex-direction: column; align-items: center; gap: 6px; color: #cfc9bd; font-size: 19px; font-variant-numeric: tabular-nums; }
+      .hr .h { color: #8e897f; font-size: 15px; }
+      .hr svg { width: 26px; height: 26px; }
+      .mod .say { margin-top: 28px; }
+      .mod .right { gap: 14px; padding-top: 0; height: 100%; }
+      .card { background: rgba(255, 255, 255, 0.045); border-radius: 26px; padding: 20px 22px; position: relative; overflow: hidden; }
+      .stack { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+      .stack .lbl { display: flex; align-items: center; gap: 8px; }
+      .dots { position: absolute; right: 18px; top: 22px; display: flex; gap: 6px; }
+      .dots i { width: 6px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.16); }
+      .dots i.on { background: rgba(255, 255, 255, 0.6); }
+      .music { display: flex; gap: 16px; align-items: center; }
+      .music img, .music .art { width: 150px; height: 150px; border-radius: 16px; object-fit: cover; background: rgba(255, 255, 255, 0.06); flex-shrink: 0; display: flex; align-items: center; justify-content: center; color: #8e897f; }
+      .music .t { font-size: 24px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+      .music .a { font-size: 17px; color: #a39e93; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .bar { height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.1); overflow: hidden; margin-top: auto; }
+      .bar i { display: block; height: 100%; background: #f3efe6; border-radius: 2px; }
+      .dev { font-size: 15px; color: #8e897f; display: flex; align-items: center; gap: 8px; }
+      .dev .d { width: 7px; height: 7px; border-radius: 4px; background: #7fa98a; }
+      .ev { display: flex; gap: 14px; align-items: baseline; font-size: 20px; min-width: 0; }
+      .ev .k { color: #d97757; font-variant-numeric: tabular-nums; width: 56px; flex-shrink: 0; font-size: 18px; }
+      .ev .v { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .big { font-size: 46px; font-weight: 300; line-height: 1; font-variant-numeric: tabular-nums; }
+      .big small { font-size: 18px; color: #a39e93; margin-left: 6px; }
+      .spark { display: flex; align-items: flex-end; gap: 3px; height: 70px; margin-top: auto; }
+      .spark i { flex: 1; border-radius: 2px; background: rgba(255, 255, 255, 0.16); min-height: 3px; }
+      .spark i.cheap { background: rgba(127, 169, 138, 0.55); }
+      .spark i.dear { background: rgba(217, 119, 87, 0.55); }
+      .spark i.now { background: #f3efe6; }
+      .tick { display: flex; justify-content: space-between; font-size: 13px; color: #6f6a62; font-variant-numeric: tabular-nums; }
+      .mini { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+      .mini .card { height: 136px; padding: 16px 18px; display: flex; flex-direction: column; gap: 4px; }
+      .mini .lbl { font-size: 12px; }
+      .mini .v { font-size: 30px; font-weight: 300; line-height: 1.1; font-variant-numeric: tabular-nums; margin-top: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .mini .n { font-size: 15px; color: #8e897f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .mini .ok { color: #9cc2a5; }
+      .mini .warn { color: #e5a08f; }
       .padwrap { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: #0f0e0c; }
       .pad { width: 420px; }
     `,
@@ -115,7 +156,7 @@ export class ChVila extends View {
     } else this.codeError = 'Fel kod. Försök igen.';
   }
 
-  private left(night: boolean, line: string) {
+  private left(night: boolean, line: string, mod = false) {
     const s = this.state;
     const w = s.weather;
     const clockColor = night ? '#9c6650' : '#f3efe6';
@@ -127,6 +168,7 @@ export class ChVila extends View {
         ? html`<div class="wx" style=${night ? 'color:#7d5e52' : ''}>${sky(w?.code ?? null)}<span>${deg(s.outdoor)}${w?.word ? ` · ${w.word}` : ''}</span>
             ${!night && w && w.min !== null && w.max !== null && w.min !== w.max ? html`<span class="span">${deg(w.min)} till ${deg(w.max)} resten av dagen</span>` : nothing}</div>`
         : nothing}
+      ${mod && !night ? this.hours() : nothing}
       ${night || !line ? nothing : html`<div class="say"><span style="margin-top:8px">${spark(22)}</span><span class="t">${line}</span></div>`}
     </div>`;
   }
@@ -170,6 +212,119 @@ export class ChVila extends View {
     </div>`;
   }
 
+  /** Små rutor (komplikationer): det man annars går fram för att kolla. */
+  private minis() {
+    const s = this.state;
+    const temps = s.rooms.filter((r) => !r.isMachines && r.key !== 'ute' && typeof r.temp === 'number').map((r) => r.temp as number);
+    const inne = temps.length ? temps.reduce((a, b) => a + b, 0) / temps.length : null;
+    const cold = s.rooms.filter((r) => r.warm && !r.isMachines);
+    const out: { lbl: string; v: string; n: string; cls?: string }[] = [];
+    if (inne !== null) out.push({ lbl: 'Inne', v: deg(inne), n: cold.length ? `Kallt i ${cold[0].name.toLowerCase()}` : 'Jämnt i huset', cls: cold.length ? 'warn' : '' });
+    const p = s.heat.prices;
+    const cur = p[s.heat.nowHour];
+    if (typeof cur === 'number') {
+      const day = p.filter((x): x is number => typeof x === 'number');
+      const avg = day.reduce((a, b) => a + b, 0) / day.length;
+      const word = cur < avg * 0.85 ? 'billigt nu' : cur > avg * 1.2 ? 'dyrt nu' : 'normalt';
+      out.push({ lbl: 'Elpris', v: `${(cur / 100).toFixed(2).replace('.', ',')} kr`, n: word, cls: word === 'billigt nu' ? 'ok' : word === 'dyrt nu' ? 'warn' : '' });
+    }
+    const alarm = s.alarm === 'disarmed' || s.alarm === 'unknown' ? null : s.alarm;
+    const home = (s.people ?? []).filter((x) => x.where === 'hemma').length;
+    out.push({ lbl: 'Larmet', v: alarm ? 'På' : 'Av', n: alarm === 'armed_night' ? 'Nattlarm' : alarm ? 'Bortalarm' : home ? `${home} hemma` : 'Slå på i Trygghet', cls: alarm ? 'ok' : '' });
+    for (const it of s.nowItems) {
+      if (out.length >= 4) break;
+      if (/^(Ute|Musik|Elpris)/i.test(it.name)) continue;
+      const parts = it.value.split(' · ');
+      out.push({ lbl: it.name, v: parts.find((x) => /%|\d/.test(x)) ?? parts[0], n: parts.filter((x) => x !== (parts.find((y) => /%|\d/.test(y)) ?? parts[0])).join(' · ') || it.note });
+    }
+    if (out.length < 4 && s.outdoor !== null) out.push({ lbl: 'Ute', v: deg(s.outdoor), n: s.weather?.word ?? '' });
+    return html`<div class="mini">${out.slice(0, 4).map((c) => html`<div class="card"><span class="lbl">${c.lbl}</span><span class="v ${c.cls ?? ''}">${c.v}</span><span class="n">${c.n}</span></div>`)}</div>`;
+  }
+
+  private stackPick = 0;
+
+  /** Smart Stack: ett kort i taget som byter av sig självt (tryck för nästa). Musiken först när den spelar. */
+  private stack() {
+    const s = this.state;
+    const cards: { key: string; body: unknown }[] = [];
+    const m = s.music?.now;
+    if (m && m.track && m.playing) {
+      const pct = m.durationMs ? Math.min(100, (m.progressMs / m.durationMs) * 100) : 0;
+      cards.push({
+        key: 'musik',
+        body: html`<span class="lbl">Spelas nu</span>
+          <div class="music">${m.image ? html`<img src=${m.image} alt="" />` : html`<span class="art">${kindIcon('hogtalare', 40)}</span>`}
+            <div style="min-width:0;display:flex;flex-direction:column;gap:6px"><span class="t">${m.track}</span><span class="a">${m.artist}</span>
+              ${m.device ? html`<span class="dev"><i class="d"></i>${m.device.name}</span>` : nothing}</div></div>
+          <div class="bar"><i style="width:${pct}%"></i></div>`,
+      });
+    }
+    const nowHm = clock(s.now);
+    const today = s.calendar.today.filter((e) => !/^\d\d:\d\d$/.test(e.time) || e.time >= nowHm);
+    const evs = today.length ? today : s.calendar.tomorrow;
+    if (evs.length) cards.push({
+      key: 'kalender',
+      body: html`<span class="lbl">${today.length ? 'I dag' : 'I morgon'}</span>
+        ${evs.slice(0, 4).map((e) => html`<div class="ev"><span class="k">${e.time}</span><span class="v">${e.title}</span></div>`)}`,
+    });
+    const p = s.heat.prices;
+    if (p.some((x) => typeof x === 'number')) {
+      const nums = p.map((x) => (typeof x === 'number' ? x : 0));
+      const max = Math.max(...nums, 1);
+      const sorted = [...nums].filter((x) => x > 0).sort((a, b) => a - b);
+      const lo = sorted[Math.floor(sorted.length * 0.25)] ?? 0;
+      const hi = sorted[Math.floor(sorted.length * 0.8)] ?? max;
+      const cur = p[s.heat.nowHour];
+      const mn = Math.min(...nums.filter((x) => x > 0));
+      const hgt = (x: number) => (x ? 12 + ((x - mn) / Math.max(1, max - mn)) * 88 : 4);
+      // Billigaste tre timmarna i följd som är kvar i dag.
+      let best = -1;
+      let bestSum = Infinity;
+      for (let h = s.heat.nowHour; h + 3 <= 24; h++) {
+        const w = p.slice(h, h + 3);
+        if (w.some((x) => typeof x !== 'number')) continue;
+        const sum = (w as number[]).reduce((a, b) => a + b, 0);
+        if (sum < bestSum) (bestSum = sum), (best = h);
+      }
+      const two = (h: number) => String(h % 24).padStart(2, '0');
+      const cheapLine = best < 0 ? '' : best === s.heat.nowHour ? 'Billigast just nu och de närmaste timmarna.' : `Billigast resten av dagen kl ${two(best)}–${two(best + 3)}.`;
+      cards.push({
+        key: 'el',
+        body: html`<span class="lbl">Elpriset i dag</span>
+          <span class="big">${typeof cur === 'number' ? (cur / 100).toFixed(2).replace('.', ',') : '–'}<small>kr/kWh nu</small></span>
+          ${cheapLine ? html`<span class="soft">${cheapLine}</span>` : nothing}
+          <div class="spark">${nums.map((x, h) => html`<i class=${h === s.heat.nowHour ? 'now' : x && x <= lo ? 'cheap' : x >= hi ? 'dear' : ''} style="height:${hgt(x)}%"></i>`)}</div>
+          <div class="tick"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>`,
+      });
+    }
+    const people = s.people ?? [];
+    if (people.length)
+      cards.push({
+        key: 'familj',
+        body: html`<span class="lbl">Familjen</span><div class="people">
+          ${people.slice(0, 4).map((x) => html`<div class="p ${x.where === 'hemma' ? '' : 'away'}"><i style="background:${x.color}">${x.initial}</i>${x.name}<span class="w">${x.where === 'hemma' ? 'hemma' : x.where === 'borta' ? x.text.replace(/^Borta · /, '').replace(/ bort$/, '') : '–'}</span></div>`)}</div>`,
+      });
+    if (!cards.length) cards.push({ key: 'lugnt', body: html`<span class="lbl">Huset</span><span class="big" style="font-size:34px">Allt är lugnt.</span><span class="soft">Inget i kalendern, ingen musik och inget som pågår.</span>` });
+    const i = (Math.floor(s.now.getTime() / 12_000) + this.stackPick) % cards.length;
+    const card = cards[i];
+    const tap = (e: Event) => {
+      e.stopPropagation();
+      if (card.key === 'musik') location.hash = '#/musik';
+      else this.stackPick++;
+      this.requestUpdate();
+    };
+    return html`<div class="card stack" role="button" aria-label="Nästa kort" @click=${tap}>
+      ${cards.length > 1 ? html`<span class="dots">${cards.map((_, j) => html`<i class=${j === i ? 'on' : ''}></i>`)}</span>` : nothing}
+      ${card.body}
+    </div>`;
+  }
+
+  private hours() {
+    const hs = this.state.weather?.hours ?? [];
+    if (!hs.length) return nothing;
+    return html`<div class="hours">${hs.map((x) => html`<div class="hr"><span class="h">${String(x.h).padStart(2, '0')}</span>${sky(x.code)}<span>${Math.round(x.t)}°</span></div>`)}</div>`;
+  }
+
   private guardCol() {
     const s = this.state;
     const v = s.vakt;
@@ -206,9 +361,10 @@ export class ChVila extends View {
     const cold = s.rooms.filter((r) => r.warm && !r.isMachines).map((r) => r.name);
     const line = s.brief.text ? firstSentence(s.brief.text) : restLine(cold, night);
     const tap = () => (armed && away ? (this.coding = true) : (location.hash = '#/hem'));
-    return html`<div class="wrap ${night ? 'night' : ''} ${armed ? 'armed' : ''}" role="button" aria-label=${armed && away ? 'Stäng av larmet med koden' : 'Väck skärmen'} @click=${tap}>
-      ${this.left(night, armed ? '' : line)}
-      ${armed ? this.guardCol() : night ? this.nightCol() : this.glance()}
+    const mod = !armed && !night && (s.rest?.face ?? 'modular') === 'modular';
+    return html`<div class="wrap ${night ? 'night' : ''} ${armed ? 'armed' : ''} ${mod ? 'mod' : ''}" role="button" aria-label=${armed && away ? 'Stäng av larmet med koden' : 'Väck skärmen'} @click=${tap}>
+      ${this.left(night, armed ? '' : line, mod)}
+      ${armed ? this.guardCol() : night ? this.nightCol() : mod ? html`<div class="right">${this.stack()}${this.minis()}</div>` : this.glance()}
       ${armed ? html`<div class="hint">${away ? 'Tryck för att stänga av med koden' : 'Tryck för att använda panelen'}</div>` : nothing}
     </div>`;
   }

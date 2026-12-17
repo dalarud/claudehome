@@ -22,6 +22,7 @@ export class ChAnpassa extends View {
       .screen { gap: 18px; }
       .wrap { flex-grow: 1; display: grid; grid-template-columns: 1.05fr 1.15fr 0.9fr; gap: 16px; min-height: 0; }
       .col { background: var(--surface); border-radius: 22px; padding: 18px 20px; display: flex; flex-direction: column; gap: 4px; overflow: auto; min-height: 0; }
+      .col > * { flex-shrink: 0; } /* rader får aldrig tryckas ihop; spalten rullar i stället */
       h2 { font-size: 21px; font-weight: 400; margin: 0 0 4px; }
       .sub { font-size: 15px; color: var(--text3); margin-bottom: 8px; line-height: 1.4; }
       .item { min-height: 60px; display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--divider); }
@@ -63,7 +64,12 @@ export class ChAnpassa extends View {
       .swatch[aria-pressed='true'] { border: 2px solid var(--text); }
       .dot { width: 26px; height: 26px; border-radius: 13px; flex-shrink: 0; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.15); }
       .label { margin-top: 6px; margin-bottom: 6px; }
-      .room-name { font-size: 17px; }
+      .room-name { font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      /* Smal spalt: namnet på en rad, våningarna under, så att inget krockar. */
+      .item.room { flex-wrap: wrap; padding: 10px 0 8px; row-gap: 8px; }
+      .item.room .t { flex-basis: 100%; }
+      .item.room .floors { flex-basis: 100%; }
+      .item.room .floors button { flex: 1; }
     `,
   ];
 
@@ -96,7 +102,7 @@ export class ChAnpassa extends View {
       <span class="sub">Våning per rum och stjärna för Favoriter. Nya våningar och rum lägger du till i Hemmet.</span>
       ${rooms.length ? nothing : html`<span class="sub">Inga rum än.</span>`}
       ${rooms.map(
-        (r) => html`<div class="item">
+        (r) => html`<div class="item room">
             <span class="t"><span class="room-name">${r.name}</span></span>
             <span class="floors" role="group" aria-label=${`Våning för ${r.name}`}>
               ${floorList(this.layout).map((f) => html`<button aria-pressed=${r.floor === f.id ? 'true' : 'false'} @click=${() => setFloor(r.name, f.id)}>${short(f.name)}</button>`)}

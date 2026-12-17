@@ -176,15 +176,26 @@ Genvägar i sin egen telefon. Länkarna skapas bara av en inloggad panel (`gate.
 ### Vila och larmcentral
 
 Skärmen går till vila efter vald tid (Inställningar → Vila: 3, 10, 20, 30 min eller aldrig;
-10 min från början) och direkt via månen i headern. Vilan visar klocka, datum, vädret med dagens
-min/max, en rad från Claude, och till höger dagens kalender, var familjen är och det som pågår
-(musik, tvätt, laddning). Nattetid dimmas allt och visar bara morgondagen. När larmet slås på
-blir samma bild en larmcentral: sköld, läge, sedan när, kameran, telefonerna och händelser, med
-en grön ton i stället för den varma.
+10 min från början, även på natten) och direkt via månen i headern. Larmat: efter en minut.
 
-Skärmen hålls tänd med Screen Wake Lock och, där det inte räcker, en liten ljudlös video som
-loopar (`src/data/wake.ts`). Båda behöver ett första tryck. Ställ också in iPaden:
-Inställningar → Skärm och ljusstyrka → Automatisk låsning: **Aldrig**.
+Vilan har två urtavlor (Inställningar → Vila → Urtavla), med Apples HomeView och StandBy som
+förebild:
+- **Modulär** (standard): stor klocka, vädret nu och var annan timme framåt, en rad från Claude,
+  en *Smart Stack* som byter kort var tolfte sekund (spelas nu med skivomslag, dagens kalender,
+  elpriset i dag med billigaste timmarna, familjen; tryck för nästa, musikkortet öppnar Musik)
+  och fyra små rutor: inne, elpris, larmet och det som pågår (bilen, tvätten).
+- **Enkel**: klocka och väder med kalender, familjen och det som pågår i en spalt.
+
+Nattetid dimmas vilan och visar bara morgondagen. När larmet slås på blir samma bild en
+larmcentral i grön ton: sköld, läge, sedan när, kameran, telefonerna och händelser.
+
+**Håll skärmen tänd** (`src/data/wake.ts`): Screen Wake Lock och, på iPad alltid samtidigt, en
+liten svart video med tyst ljudspår, startad vid ett riktigt tryck (touchend/click; pointerdown
+räknas inte som tryck på pekskärm). Videon loopar inte, eftersom Safari låter skärmen somna när
+en video loopar; den hoppar tillbaka själv. Tar en annan app ljudet fortsätter videon utan ljud.
+Inställningar → Skärmen visar vad som håller skärmen tänd just nu. Ställ också in iPaden:
+Inställningar → Skärm och ljusstyrka → Automatisk låsning: **Aldrig**, och stäng av Låg
+strömförbrukning (den tvingar låsning efter 30 sekunder).
 
 ### Larmet: iPadens kamera och notiser till telefonerna
 

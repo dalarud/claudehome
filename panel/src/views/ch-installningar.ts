@@ -47,6 +47,8 @@ export class ChInstallningar extends View {
       .choice .sub { font-size: 14px; }
       .seg { display: flex; gap: 6px; flex-wrap: wrap; }
       .seg .choice { min-height: 48px; flex: 1 1 0; min-width: 56px; padding: 0 6px; align-items: center; white-space: nowrap; }
+      .seg.tight { flex-wrap: nowrap; gap: 4px; }
+      .seg.tight .choice { min-width: 0; font-size: 15px; padding: 0 2px; }
       label { display: flex; flex-direction: column; gap: 6px; font-size: 15px; color: var(--text3); }
       input {
         min-height: 52px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface2); color: var(--text);
@@ -131,6 +133,12 @@ export class ChInstallningar extends View {
     const t = this.msg[key];
     if (!t) return html`<span class="msg"></span>`;
     return t.startsWith('!') ? html`<span class="msg err">${t.slice(1)}</span>` : html`<span class="msg">${t}</span>`;
+  }
+
+  private wakeLine(): string {
+    const w = wakeState();
+    const how = [w.lock ? 'Wake Lock' : '', w.video !== 'av' ? 'video' : ''].filter(Boolean).join(' och ');
+    return how ? `Panelen håller skärmen tänd just nu (${how}).` : 'Panelen håller inte skärmen tänd än: tryck en gång var som helst på skärmen.';
   }
 
   render() {
@@ -221,10 +229,14 @@ export class ChInstallningar extends View {
           ${this.m('notify')}
           <h2 style="margin-top:8px">Vila</h2>
           <span class="txt">Vila efter</span>
-          <div class="seg" style="grid-template-columns:repeat(5,1fr)">
+          <div class="seg tight">
             ${[3, 10, 20, 30, 0].map((n) => html`<button class="choice" aria-pressed=${c.restAfterMin === n ? 'true' : 'false'} @click=${() => this.save({ restAfterMin: n }, 'rest', n ? `Vilar efter ${n} min utan tryck.` : 'Vilar bara när ni väljer det (månen uppe till höger).')}>${n ? `${n} min` : 'Aldrig'}</button>`)}
           </div>
-          <span class="txt">Natt (dämpad, vilar efter 30 s)</span>
+          <span class="txt">Urtavla</span>
+          <div class="seg" style="grid-template-columns:repeat(2,1fr)">
+            ${([['modular', 'Modulär', 'Klocka, väder per timme, ett kort som byter (musik, kalender, elpris, familjen) och fyra små rutor.'], ['simple', 'Enkel', 'Klocka och väder, med dagens kalender, familjen och det som pågår i en spalt.']] as const).map(([k, label, msg]) => html`<button class="choice" aria-pressed=${(c.restFace ?? 'modular') === k ? 'true' : 'false'} @click=${() => this.save({ restFace: k }, 'rest', msg)}>${label}</button>`)}
+          </div>
+          <span class="txt">Natt (vilan dämpas)</span>
           <div class="row2">
             <input type="time" .value=${c.nightFrom} @change=${(e: Event) => this.save({ nightFrom: (e.target as HTMLInputElement).value || '22:00' }, 'rest')} aria-label="Natten börjar" />
             <span class="txt">till</span>
@@ -233,7 +245,7 @@ export class ChInstallningar extends View {
           <span class="txt">När larmet slås på går panelen direkt till vila och visar bara larmet.</span>
           ${this.m('rest')}
           <h2 style="margin-top:8px">Skärmen</h2>
-          <span class="txt">${wakeState() === 'av' ? 'Panelen håller skärmen tänd efter första trycket.' : 'Panelen håller skärmen tänd.'} Ställ också in på iPaden: <b>Inställningar → Skärm och ljusstyrka → Automatisk låsning: Aldrig</b>. Låt laddaren sitta i.</span>
+          <span class="txt">${this.wakeLine()} Ställ också in på iPaden: <b>Inställningar → Skärm och ljusstyrka → Automatisk låsning: Aldrig</b>. Låt laddaren sitta i.</span>
           <div class="grow"></div>
           ${this.confirmWipe
             ? html`<div class="row2"><span class="txt">Radera inställningar, nyckel, dagbok och listor?</span>

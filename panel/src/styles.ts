@@ -53,6 +53,17 @@ export const shared = css`
   .grow { flex-grow: 1; }
   .tabnum { font-variant-numeric: tabular-nums; }
 
+  /* Kryssrutor ritas som samma reglage som i Anpassa och Dagboken. */
+  input[type='checkbox'] {
+    appearance: none; -webkit-appearance: none; margin: 0; flex-shrink: 0; cursor: pointer;
+    width: 60px !important; height: 34px !important; min-height: 34px !important; border-radius: 17px; position: relative;
+    background: var(--surface2); box-shadow: inset 0 0 0 1px var(--line); transition: background 0.15s;
+  }
+  input[type='checkbox']::after { content: ''; position: absolute; top: 4px; left: 4px; width: 26px; height: 26px; border-radius: 13px; background: var(--text3); transition: left 0.15s; }
+  input[type='checkbox']:checked { background: var(--accent); box-shadow: none; }
+  input[type='checkbox']:checked::after { left: 30px; background: var(--bg); }
+  input[type='checkbox']:disabled { opacity: 0.4; }
+
   /* Symbol i en rund platta; .on = igång. */
   .ico {
     width: 44px; height: 44px; border-radius: 22px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
