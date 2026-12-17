@@ -1,3 +1,4 @@
+import { shortcutName } from '../data/devices';
 import '../components/ch-par';
 import { css, html, nothing } from 'lit';
 import type { SourceStatus } from '../data/model';
@@ -78,6 +79,9 @@ export class ChKopplingar extends View {
         min-height: 62px; padding: 8px 14px; border-radius: 14px; min-width: 0; background: var(--surface); display: flex; flex-direction: column;
         justify-content: center; gap: 2px; border: 1px solid transparent; color: var(--text); font: inherit; text-align: left;
       }
+      .scrow { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--divider); }
+      .scn { flex-grow: 1; min-width: 0; display: flex; flex-direction: column; font-size: 16px; }
+      .scn .url { font-size: 15px; color: var(--text3); overflow-wrap: anywhere; }
       .cat .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
       button.cat { cursor: pointer; }
       .cat[aria-pressed='true'] { border-color: var(--text3); background: var(--surface2); }
@@ -201,7 +205,7 @@ export class ChKopplingar extends View {
   private card(c: SourceStatus) {
     const map: Record<string, Pick> = { 'Musik (Spotify)': 'Musik (Spotify)', SmartThings: 'SmartThings', 'DEFA-laddaren': 'DEFA-laddaren', 'Bilen (Kia)': 'Bilen (Kia)', Telefonerna: 'Telefonerna', 'Dreame och Nest': 'Dreame och Nest', Claude: 'Claude' };
     const p = map[c.name];
-    const inner = html`<span style="font-size:16px;display:flex;align-items:center;gap:8px;white-space:nowrap;overflow:hidden"><i class="dot ${c.ok ? 'ok' : ''}"></i>${c.name}</span><span class="muted">${c.state}</span>`;
+    const inner = html`<span style="font-size:16px;display:flex;align-items:center;gap:8px;min-width:0"><i class="dot ${c.ok ? 'ok' : ''}" style="flex-shrink:0"></i><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0">${c.name}</span></span><span class="muted">${c.state}</span>`;
     return p
       ? html`<button class="cat" aria-pressed=${this.current() === p ? 'true' : 'false'} @click=${() => (this.pick = p)}>${inner}</button>`
       : html`<div class="cat">${inner}</div>`;
@@ -486,6 +490,17 @@ export class ChKopplingar extends View {
       <h2>Dreame och Google Nest</h2>
       <span class="txt">Dreame och Google har inget öppet gränssnitt som panelen kan nå. Knapparna för robotdammsugaren, gräsklipparen och Nest-högtalaren kör i stället kortkommandon i appen Genvägar på iPaden. Där lägger du Dreamehome-appens åtgärder (starta, skicka hem) och Google Home-appens (spela, volym) under exakt de namn som står under Ändra i Hemmet.</span>
       <span class="txt">Läget (städar, laddar, spelar) syns därför inte i panelen, bara i tillverkarens app.</span>
+      ${(() => {
+        const rows = (this.state.devices ?? []).filter((d) => d.via === 'genvag').flatMap((d) => d.controls.filter((c) => c.href).map((c) => ({ d, c, name: shortcutName(c.href!) })));
+        return rows.length
+          ? html`<span class="label">Genvägarna panelen kör</span>
+              <span class="txt">Skapa var och en i appen Genvägar: lägg till tillverkarens åtgärd (Dreamehome › Starta städning, Google Home › …) och döp den till namnet nedan. Tryck <b>Kopiera</b> och klistra in, så blir tecknen rätt. <b>Prova</b> kör den och säger till om den saknas.</span>
+              ${rows.map(({ d, c, name }) => html`<div class="scrow"><span class="scn"><b>${d.name}</b> · ${c.label}<span class="url">${name}</span></span>
+                <button class="btn2 small" @click=${(ev: Event) => { void navigator.clipboard?.writeText(name); (ev.target as HTMLElement).textContent = 'Kopierat ✓'; }}>Kopiera</button>
+                <a class="btn2 small" href=${c.href}>Prova</a></div>`)}
+              <span class="muted">Fungerar inte Dreamehome-åtgärderna? Öppna Dreamehome-appen en gång efter en uppdatering, så dyker de upp i Genvägar igen. En fullständig koppling med läge och karta kommer med Home Assistant.</span>`
+          : html`<span class="txt">Inga enheter använder kortkommandon än. Lägg till robotdammsugaren eller gräsklipparen i Hemmet och välj Kortkommandon.</span>`;
+      })()}
       <a class="btn2" href="#/hemmet">Till Hemmet</a>
     </section>`;
   }

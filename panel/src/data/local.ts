@@ -800,7 +800,7 @@ export class LocalBackend extends Backend {
         note: `Läget syns i ${d.brand === 'Google' ? 'Google Home' : d.brand === 'Dreame' ? 'Dreamehome' : 'tillverkarens app'}`,
         warn: false, running: false, doneAt: null,
         limits: `${d.brand || 'Tillverkaren'} har inget öppet gränssnitt som panelen kan läsa, så läget syns inte här. Knapparna kör kortkommandon i appen Genvägar på iPaden – de måste finnas där med exakt samma namn (Ändra visar namnen).`,
-        controls: d.shortcuts.filter((x) => x.name.trim()).map((x, i) => ({ key: `sc:${i}`, label: x.label || x.name, href: shortcutUrl(x.name), primary: i === 0 })),
+        controls: d.shortcuts.filter((x) => x.name.trim()).map((x, i) => ({ key: `sc:${i}`, label: x.label || x.name, href: shortcutUrl(x.name, typeof location !== 'undefined' && /^https?:/.test(String(location.protocol)) ? location.origin : ''), primary: i === 0 })),
       };
     }
     return { state: d.kind === 'foremal' ? '' : 'Bara i listan', note: '', warn: false, running: false, doneAt: null, controls: [] };

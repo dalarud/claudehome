@@ -90,7 +90,7 @@ export class ChTrygghet extends View {
             <span class="label">Händelser</span>
             ${v.events.length ? nothing : html`<span class="muted">Inget har hänt. Rörelser som kameran ser hamnar här med en bild.</span>`}
             ${v.events.slice(0, 8).map(
-              (e) => html`<div class="ev">${e.image ? html`<img src=${img(e.id)} alt="" />` : html`<i></i>`}
+              (e) => html`<div class="ev">${e.image ? html`<img src=${img(e.id)} alt="" @error=${(ev: Event) => ((ev.target as HTMLElement).style.visibility = 'hidden')} />` : html`<i></i>`}
                 <span><span class="muted">${clock(new Date(e.at))}</span> ${e.text}</span></div>`,
             )}
           </section>`}

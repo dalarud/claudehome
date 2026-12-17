@@ -25,6 +25,13 @@ import './components/ch-vakt';
 import './components/ch-vackning';
 import { getMode, setMode } from './data/settings';
 import { unlockAudio } from './data/sound';
+
+/** Är en textruta, lista eller ett val i fokus, även inne i vyernas shadow DOM? */
+function typing(): boolean {
+  let el: Element | null = document.activeElement;
+  while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+  return !!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || (el as HTMLElement).isContentEditable);
+}
 import { keepAwake } from './pwa';
 
 export const ROUTES = ['hem', 'hemmet', 'varme', 'familjen', 'trygghet', 'dagboken', 'kopplingar', 'samtal', 'larm', 'vila', 'installningar', 'anpassa', 'claude', 'karta', 'mobil', 'musik'] as const;
@@ -87,7 +94,7 @@ export class ChApp extends LitElement {
     super.connectedCallback();
     window.addEventListener('hashchange', this.onHash);
     window.addEventListener('resize', this.fit);
-    for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, this.poke, { passive: true });
+    for (const ev of ['pointerdown', 'keydown', 'input', 'focusin']) window.addEventListener(ev, this.poke, { passive: true });
     this.addEventListener('switch-mode', this.switchMode);
     this.addEventListener('demo-alarm', () => {
       const b = this.backend as (Backend & { triggerDemoAlarm?: () => void; triggerDrill?: () => void }) | null;
@@ -208,6 +215,8 @@ export class ChApp extends LitElement {
     this.idleTimer = window.setTimeout(() => {
       const alarm = this.hs && (this.hs.alarm === 'pending' || this.hs.alarm === 'triggered');
       const busy = ['samtal', 'installningar', 'anpassa', 'mobil'].includes(this.route);
+      // Skriver någon (tangentbordet uppe på paddan) går panelen aldrig till vila mitt i.
+      if (!alarm && typing()) return this.rearm();
       if (!alarm && (!busy || armed) && !parseKoppla(location.hash)) location.hash = '#/vila';
     }, ms);
   }

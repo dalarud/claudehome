@@ -19,6 +19,7 @@ function blank(kind: DeviceKind = 'annat'): DeviceInput {
 export class ChHemmet extends View {
   static properties = {
     ...View.properties,
+    shortcutError: { state: true },
     selected: { state: true },
     edit: { state: true },
     errors: { state: true },
@@ -76,7 +77,12 @@ export class ChHemmet extends View {
       }
       .dev[aria-pressed='true'] { border-color: var(--text3); background: var(--surface2); }
       .dev.warn { box-shadow: inset 0 0 0 1px #6a3b2c; }
-      .dev .name { font-size: 17px; }
+      .dev .name { font-size: 17px; line-height: 1.25; }
+      .clamp2 { display: block; overflow: hidden; line-height: 1.3; max-height: 2.6em; overflow-wrap: break-word; word-break: break-word; }
+      .dev .hd .name { flex: 1 1 auto; min-width: 0; }
+      .dev { width: 100%; align-items: stretch; }
+      .dev > * { width: 100%; box-sizing: border-box; }
+      .grid > * { min-width: 0; }
       .dev .hd { display: flex; align-items: center; gap: 10px; min-width: 0; }
       .dev .ico { width: 40px; height: 40px; }
       .dev .meter { margin-top: 4px; }
@@ -134,6 +140,8 @@ export class ChHemmet extends View {
       .rooms { display: flex; flex-wrap: wrap; gap: 6px; }
       .rchip { min-height: 48px; display: inline-flex; align-items: center; gap: 2px; border-radius: 24px; background: var(--surface2); padding-left: 16px; font-size: 16px; }
       .rchip button { min-width: 44px; min-height: 48px; border: 0; background: transparent; color: var(--text3); font-size: 17px; cursor: pointer; }
+      .flname { background: transparent; border: 0; color: var(--text); font: inherit; font-size: 18px; font-weight: 500; padding: 0; min-height: 48px; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+      .flname::after { content: ' ✎'; color: var(--text3); font-size: 15px; }
       .rchip .rn { background: transparent; border: 0; color: var(--text); font: inherit; padding: 0; min-width: 0; cursor: pointer; }
       .inline { display: flex; gap: 6px; }
       .inline input { flex-grow: 1; }
@@ -163,6 +171,22 @@ export class ChHemmet extends View {
     window.removeEventListener('hashchange', this.readHash);
   }
 
+  shortcutError: { name: string; msg: string } | null = null;
+
+  private shortcutBanner() {
+    const e = this.shortcutError;
+    if (!e) return nothing;
+    return html`<section class="tile" style="grid-column:1/-1;border:1px solid var(--accent-deep)" role="alert">
+      <h3>Genvägen ”${e.name}” gick inte att köra</h3>
+      <span class="txt">${e.msg ? `Genvägar svarade: ${e.msg}. ` : ''}Oftast saknas den, eller heter något annat. Namnet måste vara exakt detsamma, med samma tecken. Kopiera namnet, öppna appen Genvägar, skapa en genväg med tillverkarens åtgärd (till exempel Dreamehome › Starta städning) och klistra in namnet.</span>
+      <div class="ctl">
+        <button class="btn1" @click=${(ev: Event) => { void navigator.clipboard?.writeText(e.name); (ev.target as HTMLElement).textContent = 'Kopierat ✓'; }}>Kopiera namnet</button>
+        <a class="btn2" href="shortcuts://">Öppna Genvägar</a>
+        <button class="btn2" @click=${() => (this.shortcutError = null)}>Stäng</button>
+      </div>
+    </section>`;
+  }
+
   private readHash = () => {
     const q = new URLSearchParams(location.hash.split('?')[1] ?? '');
     const rum = q.get('rum');
@@ -175,6 +199,12 @@ export class ChHemmet extends View {
     if (enhet) {
       this.selected = enhet;
       this.edit = null;
+    }
+    // Tillbaka från Genvägar med fel: genvägen saknas eller heter något annat.
+    const fel = q.get('genvagfel');
+    if (fel) {
+      this.shortcutError = { name: fel, msg: q.get('errorMessage') ?? '' };
+      history.replaceState(null, '', '#/hemmet');
     }
   };
 
@@ -229,11 +259,11 @@ export class ChHemmet extends View {
     const sub = [rest.join(' · '), d.note].filter(Boolean).join(' · ');
     return html`<button class="dev ${d.warn || d.serviceDue ? 'warn' : ''}" aria-pressed=${this.selected === d.id ? 'true' : 'false'}
       @click=${() => { this.selected = d.id; this.edit = null; this.shape = false; }}>
-      <span class="hd"><span class="ico ${d.active ? 'on' : d.warn ? 'warn' : ''}">${kindIcon(d.kind, 22)}</span><span class="name one">${d.name}</span></span>
+      <span class="hd"><span class="ico ${d.active ? 'on' : d.warn ? 'warn' : ''}">${kindIcon(d.kind, 22)}</span><span class="name clamp2">${d.name}</span></span>
       <span class="st one ${d.active ? 'on' : head ? '' : 'soft'}">${head || (d.via === 'genvag' ? 'Kortkommandon' : d.kindLabel)}</span>
       ${d.meter && (d.running || !sub)
         ? html`<span class="meter">${d.meter.value !== null ? html`<span class="bar"><i style="width:${Math.round(d.meter.value * 100)}%"></i></span>` : nothing}<span class="lbl one">${d.meter.label}</span></span>`
-        : html`<span class="muted one">${sub || (d.service && d.serviceDue ? d.service : d.viaLabel)}</span>`}
+        : html`<span class="muted clamp2">${sub || (d.service && d.serviceDue ? d.service : d.viaLabel)}</span>`}
       ${main ? html`<span class="foot"><span></span>${this.button(d, main, 'btn2')}</span>` : nothing}
     </button>`;
   }
@@ -298,6 +328,14 @@ export class ChHemmet extends View {
     return names;
   }
 
+  updated(): void {
+    // autofocus fungerar inte på rutor som ritas efter sidladdningen.
+    if (this.newRoomFor) {
+      const i = this.renderRoot.querySelector<HTMLInputElement>('input[aria-label="Nytt rum"]');
+      if (i && this.renderRoot instanceof ShadowRoot && this.renderRoot.activeElement !== i) i.focus();
+    }
+  }
+
   private shapeEditor() {
     const floors = houseRooms(this.state, this.layout, true);
     const list = floorList(this.layout);
@@ -327,7 +365,7 @@ export class ChHemmet extends View {
             ${this.renaming === 'f:' + f.id
               ? html`<input .value=${f.name} aria-label="Våningens namn" @keydown=${(ev: KeyboardEvent) => enter(ev, (v) => { renameFloor(f.id, v); this.renaming = ''; })}
                   @blur=${(ev: Event) => { renameFloor(f.id, val(ev)); this.renaming = ''; }} />`
-              : html`<h4><button class="rn" style="font-size:18px" @click=${() => (this.renaming = 'f:' + f.id)}>${f.name}</button></h4>`}
+              : html`<h4 style="flex-grow:1;min-width:0;margin:0"><button class="rn flname" @click=${() => (this.renaming = 'f:' + f.id)}>${f.name}</button></h4>`}
             <button class="ib" aria-label=${`Flytta ${f.name} upp`} ?disabled=${i === 0} @click=${() => moveFloor(f.id, -1)}>↑</button>
             <button class="ib" aria-label=${`Flytta ${f.name} ner`} ?disabled=${i === list.length - 1} @click=${() => moveFloor(f.id, 1)}>↓</button>
             <button class="ib" aria-label=${`Ta bort ${f.name}`} ?disabled=${list.length <= 1} @click=${() => removeFloor(f.id)}>×</button>
@@ -341,14 +379,16 @@ export class ChHemmet extends View {
                   ${r.devices.length ? html`<span class="muted" style="padding-left:6px">${r.devices.length}</span>` : nothing}
                   <button aria-label=${`Ta bort ${r.name}`} title=${r.devices.length ? 'Flytta enheterna först' : ''} ?disabled=${r.devices.length > 0} @click=${() => hideRoom(r.name)}>×</button></span>`)}
             ${this.newRoomFor === f.id
-              ? html`<input style="width:180px" placeholder="Rummets namn" aria-label="Nytt rum" autofocus
-                  @keydown=${(ev: KeyboardEvent) => enter(ev, (v) => { addRoom(v, f.id); this.newRoomFor = ''; })} @blur=${() => (this.newRoomFor = '')} />`
+              ? html`<input style="width:180px" placeholder="Rummets namn" aria-label="Nytt rum" enterkeyhint="done"
+                  @keydown=${(ev: KeyboardEvent) => enter(ev, (v) => { addRoom(v, f.id); this.newRoomFor = ''; })}
+                  @blur=${(ev: Event) => { const v = val(ev).trim(); if (v) addRoom(v, f.id); this.newRoomFor = ''; }} />`
               : html`<button class="ib" style="padding:0 14px" @click=${() => (this.newRoomFor = f.id)}>＋ Rum</button>`}
           </div>
         </div>`;
       })}
       <div class="fl"><div class="inline">
-        <input placeholder="Ny våning, t.ex. Vind" aria-label="Ny våning" @keydown=${(ev: KeyboardEvent) => enter(ev, (v) => { addFloor(v); (ev.target as HTMLInputElement).value = ''; })} />
+        <input placeholder="Ny våning, t.ex. Vind" aria-label="Ny våning" enterkeyhint="done" @keydown=${(ev: KeyboardEvent) => enter(ev, (v) => { addFloor(v); (ev.target as HTMLInputElement).value = ''; })}
+          @blur=${(ev: Event) => { const i = ev.target as HTMLInputElement; if (i.value.trim()) { addFloor(i.value.trim()); i.value = ''; } }} />
         <button class="btn2" @click=${(ev: Event) => { const i = (ev.target as HTMLElement).previousElementSibling as HTMLInputElement; if (i.value.trim()) { addFloor(i.value); i.value = ''; } }}>＋ Våning</button>
       </div></div>
     </section>`;
@@ -514,6 +554,7 @@ export class ChHemmet extends View {
       ${this.header('hemmet')}
       <div class="wrap ${open ? '' : 'full'}">
         <main>
+          ${this.shortcutBanner()}
           ${list.length
             ? html`<div class="filters" role="group" aria-label="Rum">
                   <button class="fchip" aria-pressed=${this.room ? 'false' : 'true'} @click=${() => this.pickRoom('')}>Allt</button>

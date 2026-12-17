@@ -228,9 +228,9 @@ export class ChInstallningar extends View {
           </div>
           ${this.m('notify')}
           <h2 style="margin-top:8px">Vila</h2>
-          <span class="txt">Vila efter</span>
+          <span class="txt">Vila efter, minuter utan tryck</span>
           <div class="seg tight">
-            ${[3, 10, 20, 30, 0].map((n) => html`<button class="choice" aria-pressed=${c.restAfterMin === n ? 'true' : 'false'} @click=${() => this.save({ restAfterMin: n }, 'rest', n ? `Vilar efter ${n} min utan tryck.` : 'Vilar bara när ni väljer det (månen uppe till höger).')}>${n ? `${n} min` : 'Aldrig'}</button>`)}
+            ${[3, 10, 20, 30, 0].map((n) => html`<button class="choice" aria-pressed=${c.restAfterMin === n ? 'true' : 'false'} @click=${() => this.save({ restAfterMin: n }, 'rest', n ? `Vilar efter ${n} min utan tryck.` : 'Vilar bara när ni väljer det (månen uppe till höger).')}>${n ? String(n) : 'Aldrig'}</button>`)}
           </div>
           <span class="txt">Urtavla</span>
           <div class="seg" style="grid-template-columns:repeat(2,1fr)">

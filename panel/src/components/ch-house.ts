@@ -34,7 +34,7 @@ export class ChHouse extends LitElement {
       .floor + .floor { border-top: 1px dashed var(--divider); padding-top: 6px; }
       .ute { flex-shrink: 0; display: flex; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 2px solid var(--line); }
       .room {
-        flex: 1 1 auto; min-width: 0; border-radius: 12px; background: var(--surface2); border: 1px solid transparent;
+        flex: 1 1 0; min-width: 0; border-radius: 12px; background: var(--surface2); border: 1px solid transparent;
         padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; cursor: pointer; text-align: left;
         color: var(--text); font: inherit; overflow: hidden;
       }
@@ -43,7 +43,7 @@ export class ChHouse extends LitElement {
       .ute .room { background: transparent; border: 1px dashed var(--line); }
       .ute .room.on { border-color: rgba(143, 209, 168, 0.6); }
       .top { display: flex; flex-direction: column; gap: 0; min-width: 0; }
-      .name { font-size: 15px; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .name { font-size: 15px; line-height: 1.2; color: var(--text2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; }
       .temp { font-size: 20px; font-weight: 300; font-variant-numeric: tabular-nums; white-space: nowrap; }
       .temp small { font-size: 12px; color: var(--text3); margin-left: 2px; }
       .icons { display: flex; gap: 5px; flex-wrap: wrap; margin-top: auto; }

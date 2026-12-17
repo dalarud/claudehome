@@ -130,3 +130,16 @@ describe('bilen (Kia)', () => {
     expect(kiaCommand('kia:climate')).toBeNull();
   });
 });
+
+describe('kortkommandolänken', () => {
+  it('kommer tillbaka till panelen och bär namnet vid fel', async () => {
+    const { shortcutUrl, shortcutName } = await import('./devices');
+    const u = shortcutUrl('Robotdammsugaren – Starta', 'https://panel.example');
+    expect(u.startsWith('shortcuts://x-callback-url/run-shortcut?')).toBe(true);
+    expect(shortcutName(u)).toBe('Robotdammsugaren – Starta');
+    const q = new URLSearchParams(u.split('?')[1]);
+    expect(q.get('x-success')).toBe('https://panel.example/#/hemmet');
+    expect(q.get('x-error')).toBe('https://panel.example/#/hemmet?genvagfel=Robotdammsugaren%20%E2%80%93%20Starta');
+    expect(shortcutUrl('A')).toBe('shortcuts://run-shortcut?name=A');
+  });
+});

@@ -90,8 +90,22 @@ export function suggestShortcuts(name: string, kind: DeviceKind): Shortcut[] {
   return KINDS[kind].actions.map((label) => ({ label, name: `${name.trim() || KINDS[kind].label} – ${label}` }));
 }
 
-export function shortcutUrl(name: string): string {
-  return `shortcuts://run-shortcut?name=${encodeURIComponent(name)}`;
+/**
+ * Länken som kör ett kortkommando. Med panelens adress (back) används x-callback, så
+ * att paddan kommer tillbaka till Hemmet efteråt, och till en förklaring om genvägen
+ * saknas eller heter något annat.
+ */
+export function shortcutUrl(name: string, back = ''): string {
+  if (!back) return `shortcuts://run-shortcut?name=${encodeURIComponent(name)}`;
+  const ok = `${back}/#/hemmet`;
+  const fel = `${back}/#/hemmet?genvagfel=${encodeURIComponent(name)}`;
+  return `shortcuts://x-callback-url/run-shortcut?name=${encodeURIComponent(name)}&x-success=${encodeURIComponent(ok)}&x-cancel=${encodeURIComponent(ok)}&x-error=${encodeURIComponent(fel)}`;
+}
+
+/** Namnet på kortkommandot i en länk från shortcutUrl. */
+export function shortcutName(href: string): string {
+  const q = href.split('?')[1] ?? '';
+  return new URLSearchParams(q).get('name') ?? '';
 }
 
 /** Enheterna familjen redan har (december 2026). Läggs in första gången. */
