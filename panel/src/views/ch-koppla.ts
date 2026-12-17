@@ -144,6 +144,18 @@ export class ChKoppla extends LitElement {
   }
 
   /** Kopiera personens adress (behövs i genvägens fråga) och öppna den signerade genvägen. */
+  /** Kopiera och visa att det gick (på iPhone kan urklipp nekas; då kan man markera texten). */
+  private async copyUrl(t: string, e: Event) {
+    const b = e.currentTarget as HTMLButtonElement;
+    try {
+      await navigator.clipboard.writeText(t);
+      b.textContent = 'Kopierad ✓';
+    } catch {
+      b.textContent = 'Håll fingret på adressen och välj Kopiera';
+    }
+    setTimeout(() => (b.textContent = 'Kopiera adressen'), 3000);
+  }
+
   private async fetchShortcut(namn: 'synka' | 'handla' | 'plats') {
     const url = (namn === 'plats' ? this.urls?.plats || this.person?.url : this.urls?.synk) ?? '';
     try {
@@ -264,7 +276,7 @@ export class ChKoppla extends LitElement {
       </div>`;
     }
     const u = this.urls;
-    const copy = (t: string) => html`<div class="url">${t}</div><button @click=${() => void navigator.clipboard?.writeText(t)}>Kopiera adressen</button>`;
+    const copy = (t: string) => html`<div class="url" style="user-select:all;-webkit-user-select:all">${t}</div><button @click=${(e: Event) => this.copyUrl(t, e)}>Kopiera adressen</button>`;
     const step = (key: string, title: string, sub: string, body: unknown) => html`<div class="card">
       <button class="stephead" aria-expanded=${this.open === key ? 'true' : 'false'} @click=${() => (this.open = this.open === key ? '' : key)}>
         <span><b>${title}</b><span class="muted">${sub}</span></span><span aria-hidden="true">${this.open === key ? '–' : '+'}</span></button>
@@ -274,7 +286,9 @@ export class ChKoppla extends LitElement {
         <span class="muted">Adresserna nedan är personliga. Dela dem inte vidare.</span></div>
       ${this.filer?.synka
         ? html`${step('auto', 'Genvägarna, med ett tryck', this.filer?.plats ? 'Synka hemmet, Handla och Dela plats' : 'Synka hemmet och Handla', html`
-            <span class="txt">Tryck på knappen. Din adress kopieras och genvägen öppnas. Tryck <b>Lägg till genväg</b> och klistra in adressen när den frågar.</span>
+            <span class="txt">När du lägger till en genväg frågar den efter en adress. Tryck <b>Kopiera adressen</b> nedan, sedan på knappen för genvägen, <b>Lägg till genväg</b>, och håll fingret i rutan › <b>Klistra in</b>.</span>
+            <span class="muted">Adress för Synka hemmet och Handla:</span>
+            ${u?.synk ? copy(u.synk) : html`<span class="muted">Hämtar adressen …</span>`}
             <button class="primary" ?disabled=${!u?.synk} @click=${() => this.fetchShortcut('synka')}>1. Hämta Synka hemmet</button>
             <span class="muted">Kör den en gång i Genvägar och tryck <b>Tillåt</b> för kalendern. Sedan syns dina händelser på panelen med din färg.</span>
             ${this.filer?.handla
@@ -282,8 +296,10 @@ export class ChKoppla extends LitElement {
                   <span class="muted">Säg <b>”Hej Siri, Handla”</b> och sedan vad som ska köpas, till exempel ”mjölk och ägg”. Säger du inget läser Siri upp listan.</span>`
               : nothing}
             ${this.filer?.plats
-              ? html`<button ?disabled=${!(u?.plats || p.url)} @click=${() => this.fetchShortcut('plats')}>3. Hämta Dela plats</button>
-                  <span class="muted">Kör den en gång och tryck <b>Tillåt</b> för platsen. Då syns du på kartan. Den har en egen adress, som kopieras när du trycker. Klistra in den när genvägen frågar.</span>`
+              ? html`<span class="muted">Dela plats har en egen adress:</span>
+                  ${copy(u?.plats || p.url || '')}
+                  <button ?disabled=${!(u?.plats || p.url)} @click=${() => this.fetchShortcut('plats')}>3. Hämta Dela plats</button>
+                  <span class="muted">Kör den en gång och tryck <b>Tillåt</b> för platsen. Då syns du på kartan.</span>`
               : nothing}
             <span class="txt"><b>Låt dem köra av sig själva</b> (det enda Apple inte låter oss göra åt dig). I Genvägar › <b>Automatisering</b> › <b>+</b>, välj <b>Kör omedelbart</b> i varje:</span>
             <ul>
@@ -321,6 +337,7 @@ export class ChKoppla extends LitElement {
       ${step('plats', '4. Var du är', 'Hemma, borta och på kartan', this.filer?.plats
         ? html`
         <span class="txt">Panelen sparar bara senaste positionen, ingen historik. Den räknar själv ut om du kommer hem eller går.</span>
+        ${copy(u?.plats || p.url || '')}
         <button class="primary" ?disabled=${!(u?.plats || p.url)} @click=${() => this.fetchShortcut('plats')}>Hämta Dela plats</button>
         <span class="muted">Tryck <b>Lägg till genväg</b> och klistra in adressen. Kör den en gång och tryck <b>Tillåt</b> för platsen. Då syns du på kartan direkt.</span>
         <span class="txt"><b>Låt den köra av sig själv:</b> Genvägar › <b>Automatisering</b> › <b>+</b> › <b>Lämna</b> › välj hemmet › <b>Kör omedelbart</b> › välj <b>Dela plats</b>. Gör likadant med <b>Anländer</b>.</span>
