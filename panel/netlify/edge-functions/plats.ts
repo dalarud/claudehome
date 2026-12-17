@@ -146,7 +146,18 @@ export default async (req: Request) => {
     const lat = num(b.lat);
     const lon = num(b.lon);
     if (lat === null || lon === null) return json({ error: 'Saknar lat och lon.' }, 400);
-    await store().setJSON('home', { lat, lon });
+    const home = { lat, lon };
+    await store().setJSON('home', home);
+    // Senaste läget bedöms om mot det nya hemmet (bara där servern själv gissade).
+    const people = await load();
+    let changed = false;
+    for (const x of people) {
+      if (x.pos && /^(hemma|borta)$/.test(x.pos.event)) {
+        const ev = distM(x.pos, home) < HOME_RADIUS ? 'hemma' : 'borta';
+        if (ev !== x.pos.event) (x.pos.event = ev), (changed = true);
+      }
+    }
+    if (changed) await save(people);
     return json({ ok: true });
   }
 

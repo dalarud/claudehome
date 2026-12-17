@@ -2611,6 +2611,8 @@ export class LocalBackend extends Backend {
     setHome: (lat, lon) => {
       saveSettings({ lat: Math.round(lat * 1e5) / 1e5, lon: Math.round(lon * 1e5) / 1e5 });
       this.mut(() => this.log('Hemmets plats sparades på kartan.', 'I panelen'));
+      // Servern ska veta direkt, inte först vid nästa hämtning.
+      void this.plats.setHome(Math.round(lat * 1e5) / 1e5, Math.round(lon * 1e5) / 1e5).then(() => { this.homeSent = ''; void this.pollPlats(); }).catch(() => undefined);
     },
     setClaudeSeesPlaces: (on) =>
       this.mut((p) => {
