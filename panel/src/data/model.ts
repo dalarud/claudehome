@@ -157,6 +157,30 @@ export interface HeatRoom {
   warm: boolean;
 }
 
+/** Ett förbrukningsförslag från värmestyrningen (heatplan/insights.py). */
+export interface UsageSuggestion {
+  id: string;
+  kind: 'sanka' | 'flytta' | 'varning' | 'mata';
+  title: string;
+  text: string;
+  kwhYear: number | null;
+  krYear: number | null;
+  where: 'familjen' | 'pumpen';
+}
+
+export interface Usage {
+  learning: boolean;
+  days: number;
+  text: string;
+  suggestions: UsageSuggestion[];
+  weekKwh: number | null;
+  weekKr: number | null;
+  trendPct: number | null;
+  /** Tappvatten per timme på dygnet (kWh värme), 24 värden. */
+  hwProfile: number[];
+  done: { id: string; title: string; at: string; pct: number | null }[];
+}
+
 export interface HeatPlan {
   mode: string;
   modes: HeatMode[];
@@ -174,6 +198,7 @@ export interface HeatPlan {
   shadow: boolean;
   rooms: HeatRoom[];
   note?: string;
+  usage?: Usage;
 }
 
 export interface CalEvent {
@@ -463,6 +488,7 @@ export interface Actions {
   confirmConversation(yes: boolean): void;
   undoConversation(): void;
   resetConversation(): void;
+  answerInsight?(id: string, svar: 'gjort' | 'inte_nu', title: string): void;
   // Finns bara där backenden kan göra det (fristående läge).
   addTimer?(name: string, seconds: number): void;
   removeTimer?(id: string): void;

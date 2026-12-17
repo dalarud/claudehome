@@ -89,6 +89,7 @@ class Varmestyrning(hass.Hass):
         self.listen_event(self._on_undo, "claude_home_undo")
         self.listen_event(self._on_approve, "claude_home_plan_approve")
         self.listen_event(self._on_note, "claude_home_dagbok")
+        self.listen_event(self._on_insight, "claude_home_insikt")
         self.log("Värmestyrningen startad")
 
     def terminate(self):
@@ -123,6 +124,12 @@ class Varmestyrning(hass.Hass):
 
     def _on_approve(self, event_name, data, kwargs):
         self.ctrl.approve_today()
+
+    def _on_insight(self, event_name, data, kwargs):
+        """Svar på ett förbrukningsförslag: event claude_home_insikt {id, svar: gjort|inte_nu, titel}."""
+        data = data or {}
+        if data.get("id"):
+            self.ctrl.answer_insight(str(data["id"]), str(data.get("svar", "")), str(data.get("titel", "")))
 
     def _on_note(self, event_name, data, kwargs):
         """Andra automationer kan skriva i dagboken: event claude_home_dagbok {text, who}."""

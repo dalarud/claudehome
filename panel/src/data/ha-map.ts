@@ -4,7 +4,7 @@
 import type { PanelConfig } from './config';
 import { clock, deg, minutesLeft, mmss, num, parseDuration } from './format';
 import type {
-  AlarmState, CalEvent, Check, HeatPlan, HealthIssue, HomeState, JournalEntry, Light, Machine, NowItem, Room, SecurityGroup, ShopItem, Timer,
+  AlarmState, CalEvent, Check, HeatPlan, HealthIssue, HomeState, JournalEntry, Light, Machine, NowItem, Room, SecurityGroup, ShopItem, Timer, Usage, UsageSuggestion,
 } from './model';
 
 export interface Ent {
@@ -232,6 +232,44 @@ export function mapHeat(plan: Ent | undefined, modeEnt: Ent | undefined, ents: E
     approved: status === 'aktiv',
     shadow: a.writes_to_pump === false,
     rooms,
+    usage: mapUsage(ents[cfg.usage ?? 'sensor.claude_home_forslag']),
+  };
+}
+
+const KINDS = ['sanka', 'flytta', 'varning', 'mata'];
+
+export function mapUsage(e: Ent | undefined): Usage | undefined {
+  if (!e) return undefined;
+  const a = e.attributes ?? {};
+  const n = (v: unknown) => (typeof v === 'number' && isFinite(v) ? v : null);
+  const week = (a.summary?.week ?? {}) as Record<string, { kwh?: number; kr?: number }>;
+  const wk = (k: 'kwh' | 'kr') => (week.el_heat || week.el_hw ? (n(week.el_heat?.[k]) ?? 0) + (n(week.el_hw?.[k]) ?? 0) : null);
+  const sugg = Array.isArray(a.suggestions) ? (a.suggestions as Record<string, unknown>[]) : [];
+  return {
+    learning: a.learning !== false,
+    days: n(a.days) ?? 0,
+    text: typeof a.text === 'string' ? a.text : '',
+    suggestions: sugg
+      .filter((x) => typeof x.id === 'string' && typeof x.title === 'string')
+      .map((x) => ({
+        id: x.id as string,
+        kind: (KINDS.includes(x.kind as string) ? x.kind : 'sanka') as UsageSuggestion['kind'],
+        title: x.title as string,
+        text: typeof x.text === 'string' ? x.text : '',
+        kwhYear: n(x.kwh_year),
+        krYear: n(x.kr_year),
+        where: x.where === 'pumpen' ? 'pumpen' : 'familjen',
+      })),
+    weekKwh: wk('kwh'),
+    weekKr: wk('kr'),
+    trendPct: n(a.summary?.trend_pct),
+    hwProfile: Array.isArray(a.summary?.hw_profile) ? (a.summary.hw_profile as number[]).slice(0, 24) : [],
+    done: (Array.isArray(a.done) ? (a.done as Record<string, unknown>[]) : []).map((d) => ({
+      id: String(d.id),
+      title: String(d.title ?? d.id),
+      at: String(d.at ?? ''),
+      pct: n((d.effect as { pct?: number } | null)?.pct),
+    })),
   };
 }
 

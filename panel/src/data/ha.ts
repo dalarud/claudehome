@@ -219,6 +219,7 @@ export class HaBackend extends Backend {
       void this.safe('input_select', 'select_option', { option: label }, { entity_id: this.cfg.heatMode });
     },
     approvePlan: () => void this.safe('script', 'claude_home_godkann_plan'),
+    answerInsight: (id, svar, titel) => void this.safe('script', 'claude_home_insikt_svar', { id, svar, titel }),
     undo: (id) => void this.safe('script', 'claude_home_angra', { id }),
     togglePermission: (id) => void this.safe('input_boolean', 'toggle', {}, { entity_id: id }),
     answerLesson: () => this.update({ lesson: null }),

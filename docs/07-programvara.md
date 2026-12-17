@@ -72,6 +72,11 @@ Resor planeras på kartan och i telefonen: fri sökning (Photon, annars Nominati
 
 Speltid för barnen i PS Family: vad de spelar, använt och kvar i dag, och knappar för att ge eller ta en kvart (Familjen › Speltid, Kopplingar › PlayStation och telefonen). Sony har inget öppet API; anropen följer det öppna paketet psnfamily och använder PS Family-appens identitet. Det är inofficiellt och kan sluta fungera. Familjeansvarigas npsso byts mot nycklar en gång och sparas inte; nycklarna räcker ungefär två månader. Sonys ändring sätter dagens gräns (den lägger inte till), så servern läser alltid gränsen färskt och skriver gräns ± kvartar, aldrig under en kvart (noll återställer veckoschemat hos Sony). Varje ändring loggas på servern (`/ps/logg`) och hamnar i panelens Dagbok med Ångra, som sätter tillbaka den tidigare gränsen. Högst ett anrop var tredje sekund mot Sony.
 
+## Förbrukning (heatplan/insights.py)
+Kontrollern sparar ett timvärde när timmen byts: skillnaden i de ackumulerande kWh-sensorerna under `energy` i `apps.yaml`, plus temperaturer och pris. Värdena sparas i `varmestyrning.json`, 28 dygn. En gång per dygn körs `analyze()`, och resultatet publiceras som `sensor.claude_home_forslag`. Panelen visar det i Värme-vyn. Svaren går via skriptet `claude_home_insikt_svar` till eventet `claude_home_insikt`: Gjort döljer förslaget i 60 dygn och skrivs i Dagboken, Inte nu döljer det i 30 dygn. Morgonbeskedet får förbrukningen och det bästa förslaget som fakta. Analysen finns bara i Python. I fristående läge finns inga mätare, så panelen säger att förslagen kommer när pumpen är inkopplad.
+
+Källarens fläkt slås aldrig på av kontrollern (`basement_heater_auto_on: false`). När elen är billig och källaren är kall skrivs en påminnelse i Dagboken. Fläkten slås av när källaren nått målet eller elen blir dyr.
+
 ## Beslut
 
 **Värmen bestäms utan AI.** `heatplan/` är vanlig Python utan beroenden. Samma indata ger alltid samma plan. Claude formulerar morgonbeskedet och svarar på frågor men fattar inga beslut om värmen.

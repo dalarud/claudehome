@@ -51,6 +51,27 @@ Familjen vill detta om det räcker för förbrukningen.
 
 **Förväntad vinst:** måttlig. Varmvattnet drar ca 4–7 kWh el per dygn. Med 0,3–1 kr i prisskillnad blir det några hundra till drygt tusen kronor per år. Siffran blir säkrare efter mätveckan.
 
+## Förbrukning och förslag (heatplan/insights.py)
+Familjen vill att hubben hjälper till att **sänka** förbrukningen, inte bara flytta den. Därför lär sig hubben husets förbrukning och föreslår åtgärder. Förslagen ändrar ingenting själva. Familjen svarar Gjort eller Inte nu i Värme-vyn (rutan Spara el).
+
+**Mätning:** varje timme sparas el till värme, el till varmvatten, elpatronen, källarfläkten och hela huset (de mätare som finns), varmvattnets temperatur, rumstemperaturer, utetemperatur och spotpris. 28 dygn sparas.
+
+**Förslag kommer efter 7 dygn:**
+| Förslag | När | Uppskattad nytta |
+|---|---|---|
+| Elpatronen har gått | Mer än 0,5 kWh senaste veckan | Varning, visas först |
+| Sänk värmen X° | Alla rum som följer pumpen ligger över sitt mål, och barnens rum har marginal till 20° | 5 % av årets värme per grad |
+| Skruva ner elementen i ett rum | Ett rum är minst 1° varmare än målet medan ett annat begränsar | Gör det möjligt att sänka pumpen |
+| Ladda inte varmvatten kl. X–Y | Pumpen laddar i dyra timmar, och tanken räcker genom fönstret med marginal över 40° | Prisskillnaden mot timmarna före |
+| Sänk varmvattnet X° | Varmvattnet går nästan aldrig under 45° | 2 % av varmvattnets el per grad |
+| Värm källaren med pumpen | Fläkten drog mer än 2 kWh på en vecka | Skillnaden mellan fläkten (COP 1) och pumpen (ca 3,5) |
+| Huset drar alltid X W | Hela husets el på natten, utöver värmen, är över 250 W | Det som ligger över 150 W |
+| Mät hela husets el | Ingen HAN-läsare finns | Gör de andra förslagen möjliga |
+
+**Uppföljning:** när familjen svarat Gjort jämförs värmens el per graddag sju dygn före och efter. Resultatet visas i panelen.
+
+Årets värmebehov skalas med graddagar, ca 3900 för Jönköping med bas 17°. Alla tal är uppskattningar och visas som "ca".
+
 ## Mått att följa
 - Kronor jämfört med "ingen styrning" (samma förbrukningsprofil till dygnsmedelpris).
 - Intern tillsats ska vara 0 kWh.

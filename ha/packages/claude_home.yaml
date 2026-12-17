@@ -162,6 +162,8 @@ automation:
             - Värmeläge: {{ states('input_select.claude_home_varmelage') }}
             - Dagens värmeplan: {{ state_attr('sensor.claude_home_varmeplan', 'text') | default('saknas') }}
             - Elpris nu: {{ states('sensor.claude_home_elpris') }} öre/kWh
+            - Förbrukning: {{ state_attr('sensor.claude_home_forslag', 'text') | default('okänd') }}
+            - Bästa förslaget att spara el: {{ (state_attr('sensor.claude_home_forslag', 'suggestions') or [{'title': 'inget'}])[0].title }}
             - Intern tillsats i går: {{ states('sensor.thermia_additional_heater_energy_daily') }} kWh
             - Larm: {{ states('alarm_control_panel.hemmet') }}
             - I dag i kalendern: {{ state_attr('calendar.familjen', 'message') | default('inget') }}
@@ -223,6 +225,22 @@ script:
     alias: Claude Home – godkänn dagens värmeplan
     sequence:
       - event: claude_home_plan_approve
+
+  claude_home_insikt_svar:
+    alias: Claude Home – svar på förbrukningsförslag
+    fields:
+      id:
+        description: Förslagets id
+      svar:
+        description: gjort eller inte_nu
+      titel:
+        description: Förslagets rubrik
+    sequence:
+      - event: claude_home_insikt
+        event_data:
+          id: "{{ id }}"
+          svar: "{{ svar }}"
+          titel: "{{ titel }}"
 
   claude_home_forslag_svar:
     alias: Claude Home – svar på förslag

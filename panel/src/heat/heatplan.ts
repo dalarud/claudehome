@@ -94,7 +94,7 @@ export function targetAt(rule: RoomRule, hour: number): number {
 export function describeRule(rule: RoomRule, mode: Mode): string {
   if (rule.hardMin !== undefined) return `Aldrig under ${fmtDeg(rule.hardMin)}`;
   if (rule.nightTarget !== undefined) return `Mål ${fmtDeg(rule.nightTarget)} på natten`;
-  if (rule.followsPump === false) return 'Elelement bara billiga timmar';
+  if (rule.followsPump === false) return 'Fläkten för hand, påminnelse vid billig el';
   if (mode.maxDrop <= 0) return `Mål ${fmtDeg(rule.target)}`;
   return `Mål ${fmtDeg(rule.target)}, lägst ${fmtDeg(rule.target - mode.maxDrop)}`;
 }

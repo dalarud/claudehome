@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { deg, mmss, parseDuration } from './format';
-import { mapAlarm, mapAll, mapHeat, mapHealth, mapSecurity, nearestLevel, nowItem, type Ents } from './ha-map';
+import { mapAlarm, mapAll, mapHeat, mapHealth, mapSecurity, mapUsage, nearestLevel, nowItem, type Ents } from './ha-map';
 import { splitReply } from './ha';
 import type { PanelConfig } from './config';
 
@@ -132,5 +132,32 @@ describe('samtal', () => {
     expect(r.steps).toEqual(['Golvlampan tänds på 30 %.', 'Tv:n lämnar konstläget.']);
     expect(r.asks).toBe(true);
     expect(splitReply('Det är 21° i vardagsrummet.').asks).toBe(false);
+  });
+});
+
+describe('mapUsage', () => {
+  it('läser förslag och veckosumma från sensor.claude_home_forslag', () => {
+    const u = mapUsage({
+      entity_id: 'sensor.claude_home_forslag',
+      state: '2',
+      attributes: {
+        learning: false,
+        days: 14,
+        text: 'Senaste veckan …',
+        summary: { week: { el_heat: { kwh: 150, kr: 250 }, el_hw: { kwh: 32, kr: 64 } }, trend_pct: -4, hw_profile: [0, 1] },
+        suggestions: [
+          { id: 'rum-sank-1,0', kind: 'sanka', title: 'Sänk värmen 1°', text: 'x', kwh_year: 410, kr_year: 650, where: 'pumpen' },
+          { id: 'trasig' },
+        ],
+        done: [{ id: 'a', title: 'A', at: '2026-12-02', effect: { pct: -6 } }],
+      },
+    } as never)!;
+    expect(u.learning).toBe(false);
+    expect(u.weekKwh).toBe(182);
+    expect(u.weekKr).toBe(314);
+    expect(u.suggestions).toHaveLength(1);
+    expect(u.suggestions[0]).toMatchObject({ krYear: 650, where: 'pumpen', kind: 'sanka' });
+    expect(u.done[0].pct).toBe(-6);
+    expect(mapUsage(undefined)).toBeUndefined();
   });
 });

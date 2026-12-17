@@ -24,9 +24,24 @@ varmestyrning:
     # Källarens elelement via smart kontakt. Nuvarande värmefläkt (Clas Ohlson 46-1108)
     # får INTE slås på automatiskt (brandrisk, se docs/01). Låt stå null tills ett
     # fast element godkänt för styrning finns.
-    basement_heater_switch: null # t.ex. switch.kallare_elelement
+    basement_heater_switch: null # t.ex. switch.kallare_flakt (mätkontakt)
+    basement_heater_auto_on: false # hubben påminner och får slå AV, aldrig på
     basement_temp_entity: sensor.kallare_temperatur
     basement_target: 18
+
+    # Förbrukning och förslag (heatplan/insights.py). Ackumulerande kWh-sensorer.
+    # Namnen beror på Thermia-integrationen; kontrollera i fas 1. Saknas en
+    # sensor: ta bort raden, så hoppar analysen över den delen.
+    hw_temp_entity: sensor.thermia_hot_water_temperature
+    energy:
+      el_heat: sensor.thermia_heating_energy_consumed # el till värme
+      el_hw: sensor.thermia_hot_water_energy_consumed # el till varmvatten
+      el_aux: sensor.thermia_additional_heater_energy # elpatronen
+      # el_heater: sensor.kallare_flakt_energy # mätkontakten på fläkten
+      # el_house: sensor.han_energy_total # HAN-läsare på elmätaren
+    insights:
+      tank_litres: 180 # kontrollera på typskylten
+      hw_floor: 40
 
     base_setpoint: 21
     max_abs_offset: 2

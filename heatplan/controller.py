@@ -22,6 +22,7 @@ from typing import Any, Protocol
 
 from .explain import change_text, low_text, plan_aria, plan_text
 from .guard import apply_guard, basement_heater
+from .insights import InsightSettings, Sample, analyze, effect
 from .journal import Journal
 from .models import DEFAULT_ROOMS, MODES, Plan, RoomReading, RoomRule, Settings, get_mode
 from .planner import build_plan
@@ -104,6 +105,14 @@ class Config:
     basement_heater_switch: str | None = None
     basement_temp_entity: str | None = None
     basement_target: float = 18.0
+    # Bärbara värmefläktar får inte slås på automatiskt (brandrisk). Sätt bara
+    # true för ett fast element som tillverkaren godkänt för styrning.
+    basement_heater_auto_on: bool = False
+    # Förbrukning (insights.py). Energier är ackumulerande kWh-sensorer.
+    hw_temp_entity: str | None = None
+    energy: dict[str, str] = field(default_factory=dict)  # el_heat, el_hw, el_aux, el_heater, el_house
+    insights_entity: str = "sensor.claude_home_forslag"
+    insights: InsightSettings = field(default_factory=InsightSettings)
     plan_entity: str = "sensor.claude_home_varmeplan"
     journal_entity: str = "sensor.claude_home_dagbok"
     base_setpoint: float = 21.0
@@ -125,6 +134,7 @@ class Config:
         tariff = d.pop("tariff", None)
         house = d.pop("house", None)
         settings = d.pop("settings", None)
+        insights = d.pop("insights", None)
         cfg = cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})
         if rooms is not None:
             cfg.rooms = [
@@ -147,6 +157,8 @@ class Config:
             cfg.tariff = Tariff(**tariff)
         if house:
             cfg.house = HouseModel(**house)
+        if insights:
+            cfg.insights = InsightSettings(**insights)
         if settings:
             if "hot_water_window" in settings:
                 settings = {**settings, "hot_water_window": tuple(settings["hot_water_window"])}
@@ -195,7 +207,14 @@ class Controller:
         self.day: str | None = None
         self.day_codes: list[str] = ["n"] * 24
         self.state_path = Path(state_path) if state_path else None
-        self.daily_saved: dict[str, float] = self._load_state().get("daily_saved", {})
+        st = self._load_state()
+        self.daily_saved: dict[str, float] = st.get("daily_saved", {})
+        # Förbrukning: timvärden (28 dygn), senaste mätarställning och familjens svar på förslag.
+        self.samples: list[dict] = st.get("samples", [])
+        self.snapshot: dict | None = st.get("snapshot")
+        self.answers: dict[str, dict] = st.get("answers", {})
+        self.insights_day: str | None = None
+        self.heater_hint_day: str | None = None
 
     # ---- indata -------------------------------------------------------
     def _float(self, entity: str | None) -> float | None:
@@ -246,6 +265,12 @@ class Controller:
     # ---- huvudloop ----------------------------------------------------
     def tick(self) -> dict:
         now = self.hass.now()
+        try:
+            self._sample(now)
+            if self.insights_day != now.date().isoformat():
+                self.publish_insights()
+        except Exception as err:  # Förbrukningen får aldrig stoppa styrningen.
+            self.hass.log(f"Förbrukningsanalysen misslyckades: {err!r}", "WARNING")
         prices, start = self.prices_from_now()
         mode = get_mode(self.hass.get_state(self.cfg.mode_entity) or "balans")
         if not prices:
@@ -406,6 +431,9 @@ class Controller:
             return
         temp = self._float(self.cfg.basement_temp_entity)
         allowed = self._on(self.cfg.heater_permission_entity) and self.status() not in ("av", "ångrad")
+        if not self.cfg.basement_heater_auto_on:
+            self._basement_manual(sw, price_class, temp, allowed)
+            return
         d = basement_heater(price_class, temp, self.cfg.basement_target, currently_on=self.heater_on, allowed=allowed)
         if d.on == self.heater_on:
             return
@@ -419,6 +447,114 @@ class Controller:
             can_undo=d.on,
         )
         self._publish_journal()
+
+    def _basement_manual(self, sw: str, price_class: str, temp: float | None, allowed: bool) -> None:
+        """Värmefläkt som familjen slår på själv. Hubben påminner och får bara slå av."""
+        now = self.hass.now()
+        is_on = self.hass.get_state(sw) == "on"
+        target = self.cfg.basement_target
+        if is_on and allowed and temp is not None and (temp >= target + 0.5 or price_class in ("dyr", "topp")):
+            why = f"källaren har nått {temp:.1f}°".replace(".", ",") if temp >= target + 0.5 else "elen är dyr nu"
+            self.hass.call_service("switch", "turn_off", {"entity_id": sw})
+            self.journal.add(now, f"Fläkten i källaren slogs av: {why}. Sätt på den igen för hand om ni behöver.", WHO, kind="heater")
+            self._publish_journal()
+            return
+        today = now.date().isoformat()
+        if (
+            not is_on
+            and price_class == "billig"
+            and temp is not None
+            and temp <= target - 1
+            and self.heater_hint_day != today
+        ):
+            self.heater_hint_day = today
+            self.journal.add(
+                now,
+                f"Billig el nu och källaren är {temp:.1f}°. Sätt på fläkten om någon ska vara där. Den slås av automatiskt vid {target:.0f}°.".replace(".", ",", 1),
+                WHO,
+                kind="note",
+            )
+            self._publish_journal()
+
+    # ---- förbrukning --------------------------------------------------
+    def _counters(self) -> dict[str, float | None]:
+        return {k: self._float(e) for k, e in (self.cfg.energy or {}).items()}
+
+    def _sample(self, now: datetime) -> None:
+        """Avsluta föregående timme när timmen bytts: mätarskillnader + temperaturer."""
+        hour = now.replace(minute=0, second=0, microsecond=0)
+        counters = self._counters()
+        snap = self.snapshot
+        if snap and snap.get("hour") != hour.isoformat():
+            prev_hour = datetime.fromisoformat(snap["hour"])
+            el = {}
+            for k, v in counters.items():
+                old = (snap.get("counters") or {}).get(k)
+                d = v - old if (v is not None and old is not None) else None
+                # Nollställd mätare eller lucka på flera timmar: hoppa över.
+                el[k] = round(d, 3) if d is not None and 0 <= d < 15 and now - prev_hour < timedelta(hours=2) else None
+            prices = self.today_prices()
+            price = prices[prev_hour.hour] if prev_hour.date() == now.date() and prev_hour.hour < len(prices) else None
+            rooms = {r.key: r.temperature for r in self.readings() if r.temperature is not None}
+            x = Sample(
+                t=prev_hour.isoformat(),
+                price=price,
+                outdoor=self._float(self.cfg.outdoor_entity),
+                rooms=rooms,
+                hw_temp=self._float(self.cfg.hw_temp_entity),
+                **{k: el.get(k) for k in ("el_heat", "el_hw", "el_aux", "el_heater", "el_house")},
+            )
+            self.samples.append(x.__dict__.copy())
+            self.samples = self.samples[-24 * 28 :]
+        if not snap or snap.get("hour") != hour.isoformat():
+            self.snapshot = {"hour": hour.isoformat(), "counters": counters}
+            self._save_state()
+
+    def _dismissed(self) -> list[str]:
+        now = self.hass.now()
+        out = []
+        for k, a in self.answers.items():
+            days = 60 if a.get("svar") == "gjort" else 30
+            if now - datetime.fromisoformat(a["at"]) < timedelta(days=days):
+                out.append(k)
+        return out
+
+    def publish_insights(self) -> dict:
+        now = self.hass.now()
+        self.insights_day = now.date().isoformat()
+        res = analyze(
+            [Sample.from_dict(d) for d in self.samples],
+            [b.rule for b in self.cfg.rooms],
+            tariff=self.cfg.tariff,
+            settings=self.cfg.insights,
+            dismissed=self._dismissed(),
+        )
+        attrs = {"friendly_name": "Claude Home förbrukning och förslag", **res.as_dict()}
+        samples = [Sample.from_dict(d) for d in self.samples]
+        attrs["done"] = [
+            {"id": k, "title": a.get("title", k), "at": a["at"][:10], "effect": effect(samples, a["at"][:10], self.cfg.insights)}
+            for k, a in self.answers.items()
+            if a.get("svar") == "gjort"
+        ][-10:]
+        self.hass.set_entity(self.cfg.insights_entity, len(res.suggestions), attrs)
+        return attrs
+
+    def answer_insight(self, insight_id: str, svar: str, title: str = "") -> None:
+        """Familjens svar: gjort (döljs 60 dygn, loggas) eller inte_nu (döljs 30 dygn)."""
+        if svar not in ("gjort", "inte_nu"):
+            return
+        now = self.hass.now()
+        self.answers[insight_id] = {"svar": svar, "at": now.isoformat(timespec="seconds"), "title": title}
+        if svar == "gjort":
+            self.journal.add(
+                now,
+                f"Gjort: {title or insight_id}. Hubben jämför förbrukningen före och efter.",
+                "Familjen, i panelen",
+                kind="note",
+            )
+            self._publish_journal()
+        self._save_state()
+        self.publish_insights()
 
     # ---- utdata till panelen -----------------------------------------
     def _publish(self, plan: Plan, est, mode, status: str, guard_reasons: list[str]) -> None:
@@ -473,7 +609,13 @@ class Controller:
         keep = sorted(self.daily_saved)[-400:]
         self.daily_saved = {k: self.daily_saved[k] for k in keep}
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        self.state_path.write_text(json.dumps({"daily_saved": self.daily_saved}, ensure_ascii=False), encoding="utf-8")
+        state = {
+            "daily_saved": self.daily_saved,
+            "samples": self.samples,
+            "snapshot": self.snapshot,
+            "answers": self.answers,
+        }
+        self.state_path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
 
     def _publish_empty(self, mode) -> None:
         self.hass.set_entity(

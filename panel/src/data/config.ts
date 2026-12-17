@@ -14,6 +14,8 @@ export interface RoomConfig {
 }
 
 export interface PanelConfig {
+  /** Förbrukning och förslag från värmestyrningen. */
+  usage?: string;
   hassUrl?: string;
   language?: string;
   name?: string;
@@ -50,6 +52,7 @@ export interface PanelConfig {
 
 export const DEFAULT_CONFIG: PanelConfig = {
   plan: 'sensor.claude_home_varmeplan',
+  usage: 'sensor.claude_home_forslag',
   journal: 'sensor.claude_home_dagbok',
   brief: 'sensor.claude_home_morgonbesked',
   heatMode: 'input_select.claude_home_varmelage',

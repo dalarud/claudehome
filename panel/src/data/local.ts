@@ -37,7 +37,7 @@ import { ageText, distanceM, PlatsClient, PlatsError, whereIs, type PlatsPerson,
 import { deg } from './format';
 import type {
   ActiveTrip,
-  Actions, AlarmMode, AlarmState, CalEvent, DeviceView, HeatPlan, HomeState, JournalEntry, Machine, MusicInfo, Permission, Room, ShopItem,
+  Actions, AlarmMode, AlarmState, CalEvent, DeviceView, HeatPlan, HomeState, JournalEntry, Machine, MusicInfo, Permission, Room, ShopItem, Usage,
   DefaInfo, SmartThingsInfo, SourceStatus, KiaInfo, PersonView,
 } from './model';
 import { SmartThingsClient, SmartThingsError, stFriendly } from './smartthings';
@@ -228,6 +228,19 @@ function fresh(now: Date): Persisted {
     running: {},
   };
 }
+
+/** Förbrukningen kräver pumpens mätare, alltså Home Assistant. */
+const STANDALONE_USAGE: Usage = {
+  learning: true,
+  days: 0,
+  text: 'Förbrukningen mäts när pumpen är inkopplad i Home Assistant. Efter en vecka kommer förslag på hur ni kan sänka den, inte bara flytta den.',
+  suggestions: [],
+  weekKwh: null,
+  weekKr: null,
+  trendPct: null,
+  hwProfile: [],
+  done: [],
+};
 
 export class LocalBackend extends Backend {
   state: HomeState;
@@ -605,6 +618,7 @@ export class LocalBackend extends Backend {
         aria: 'Ingen värmeplan än', low: '–', cost: null, baseline: null, savedMonth: savedMonth || null,
         status, approved: status === 'aktiv', shadow: true, rooms,
         note: 'Fristående läge: planen räknas på riktiga elpriser, men värmepumpen är inte ansluten och ändras inte.',
+        usage: STANDALONE_USAGE,
       };
     }
     const tomorrowNote = this.tomorrow
@@ -627,6 +641,7 @@ export class LocalBackend extends Backend {
       shadow: true,
       rooms,
       note: `Skuggläge: pumpen är inte ansluten, så planen visas men ändrar ingenting. ${tomorrowNote}`,
+      usage: STANDALONE_USAGE,
     };
   }
 

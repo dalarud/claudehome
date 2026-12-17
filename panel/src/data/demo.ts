@@ -2,7 +2,7 @@
 // Värmeplanerna är framräknade av heatplan/ (Python) för designens elpriser,
 // så demon visar samma resultat som den riktiga styrningen skulle ge.
 
-import type { Actions, AlarmMode, HeatPlan, HomeState, Room } from './model';
+import type { Actions, AlarmMode, HeatPlan, HomeState, Room, Usage } from './model';
 import { Backend, emptyConversation } from './store';
 
 export const DEMO_PRICES = [42, 38, 35, 34, 36, 52, 118, 186, 174, 132, 108, 96, 90, 88, 94, 120, 210, 318, 342, 296, 184, 122, 86, 64];
@@ -40,6 +40,23 @@ const MODES = [
   { key: 'sparsam', label: 'Sparsam', hint: 'Högst 2° svalare, högst 4 timmar' },
 ];
 
+const DEMO_USAGE: Usage = {
+  learning: false,
+  days: 21,
+  text: 'Senaste veckan drog pumpen 182 kWh, ca 314 kr. Väderkorrigerat är det 4 % mindre än veckan innan. Mest varmvatten går åt kring 06, 07, 21.',
+  suggestions: [
+    { id: 'rum-sank-1,0', kind: 'sanka', title: 'Sänk värmen 1°', text: 'Alla rum är varmare än era mål (i snitt kök och vardagsrum 22,1°, sovrum 21,4°, barnens rum 21,3°). Rumstemperaturinställningen på pumpen kan sänkas 1° utan att något rum går under sitt mål. Varje grad sparar ungefär 5 % av värmen.', kwhYear: 410, krYear: 650, where: 'pumpen' },
+    { id: 'vv-sparr-17-20', kind: 'flytta', title: 'Ladda inte varmvatten 17–20', text: 'Pumpen laddar i snitt 1,6 kWh varmvatten 17–20, när elen brukar vara dyr. Ni tappar lite då, och tanken räcker med god marginal över 40°. Ladda i stället timmarna före.', kwhYear: 0, krYear: 420, where: 'pumpen' },
+    { id: 'vv-temp', kind: 'sanka', title: 'Sänk varmvattnet 3°', text: 'Varmvattnet går nästan aldrig under 49°. Det är mer än ni behöver. 3° lägre stopptemperatur ger pumpen bättre verkningsgrad och mindre förluster.', kwhYear: 120, krYear: 190, where: 'pumpen' },
+    { id: 'mat-huset', kind: 'mata', title: 'Mät hela husets el', text: 'Hubben ser bara pumpen. En HAN-läsare på elmätaren visar resten: standby, frysar, tvätt, bil.', kwhYear: null, krYear: null, where: 'familjen' },
+  ],
+  weekKwh: 182,
+  weekKr: 314,
+  trendPct: -4,
+  hwProfile: [0, 0, 0, 0, 0, 0.2, 1.4, 1.1, 0.4, 0.1, 0.1, 0.1, 0.2, 0.1, 0.1, 0.1, 0.2, 0.4, 0.6, 0.5, 0.4, 0.9, 0.3, 0],
+  done: [{ id: 'flakt', title: 'Fläkten i källaren av när det är dyrt', at: '2026-12-02', pct: -6 }],
+};
+
 function heatFor(mode: string, approved: boolean): HeatPlan {
   const p = PLANS[mode];
   return {
@@ -61,9 +78,10 @@ function heatFor(mode: string, approved: boolean): HeatPlan {
       { name: 'Kök och vardagsrum', rule: p.rule, now: '21°', warm: false },
       { name: 'Sovrum', rule: 'Mål 19° på natten', now: '18°', warm: true },
       { name: 'Barnens rum', rule: 'Aldrig under 20°', now: '20°', warm: false },
-      { name: 'Källare', rule: 'Elelement bara billiga timmar', now: '17°', warm: true },
+      { name: 'Källare', rule: 'Fläkten för hand, påminnelse vid billig el', now: '17°', warm: true },
     ],
     note: 'I morgon 08–12 är hantverkaren här. Då håller jag vardagsrummet på 21° oavsett pris.',
+    usage: DEMO_USAGE,
   };
 }
 
@@ -286,6 +304,12 @@ export class DemoBackend extends Backend {
       if (yes) this.log('Värmekurvan höjdes från 37 till 39 i tre dygn.', 'Claude · efter Eriks ja', true);
     },
     setHeatMode: (key) => this.update({ heat: heatFor(key, false) }),
+    answerInsight: (id, svar, title) => {
+      this.update((s) => ({
+        heat: { ...s.heat, usage: s.heat.usage && { ...s.heat.usage, suggestions: s.heat.usage.suggestions.filter((x) => x.id !== id) } },
+      }));
+      if (svar === 'gjort') this.log(`Gjort: ${title}. Hubben jämför förbrukningen före och efter.`, 'Familjen, i panelen');
+    },
     approvePlan: () => {
       this.update((s) => ({ heat: { ...s.heat, approved: true, status: 'aktiv' } }));
       this.log('Dagens värmeplan godkändes i panelen.', 'Familjen, i panelen');

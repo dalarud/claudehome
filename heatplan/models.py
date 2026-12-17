@@ -113,7 +113,7 @@ class RoomRule:
         if self.night_target is not None:
             return f"Mål {fmt_deg(self.night_target)} på natten"
         if not self.follows_pump:
-            return "Elelement bara billiga timmar"
+            return "Fläkten för hand, påminnelse vid billig el"
         if mode.max_drop <= 0:
             return f"Mål {fmt_deg(self.target)}"
         return f"Mål {fmt_deg(self.target)}, lägst {fmt_deg(self.target - mode.max_drop)}"

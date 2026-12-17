@@ -24,6 +24,8 @@ färdig programvara men behöver göras på plats.
 - [x] Implementera algoritmen i `docs/04-varmestyrning-spec.md` som en HA-integration eller AppDaemon/pyscript-app (välj och motivera). → `heatplan/` + AppDaemon, motivering i `docs/07-programvara.md`.
 - [ ] Simulera först mot loggad data ("vad hade hänt i förra veckan?") innan styrning slås på. *(kod klar: `python -m heatplan.simulate`; skuggläge i HA)*
 - [ ] Slå på i läge Komfort, sedan Balans. Följ upp tillsatsen = 0.
+- [ ] Förbrukning och förslag: kontrollera sensornamnen under `energy` i `apps.yaml` och beredarens volym. Efter 7 dygn kommer förslag i Värme-vyn. *(kod klar: `heatplan/insights.py`)*
+- [ ] Mätkontakt på källarfläkten och HAN-läsare på elmätaren, så att hubben ser hela husets el.
 
 ## Fas 3 – Panelen
 - [x] Webbapp (förslag: Vite + TypeScript, Lit eller Preact) som serveras från HA (`/local` eller som custom panel). → `panel/`, Vite + TS + Lit.
