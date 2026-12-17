@@ -5,6 +5,8 @@ import { b64ToBytes } from '../data/push';
 import { PlatsClient, type PlatsPerson } from '../data/plats';
 import { shared, tokens } from '../styles';
 import '../components/ch-resa';
+import '../components/ch-spel';
+import { PsClient } from '../data/ps';
 
 const NAME_KEY = 'claude-home-phone-name';
 /** Vems telefon det här är (personens id i Platser), så att panelen kan nå just den. */
@@ -25,6 +27,7 @@ const day = (t: number) => {
  */
 export class ChMobil extends LitElement {
   static properties = {
+    psOn: { state: true },
     data: { state: true },
     error: { state: true },
     asking: { state: true },
@@ -39,6 +42,7 @@ export class ChMobil extends LitElement {
   };
   people: PlatsPerson[] = [];
   me = localStorage.getItem(ME_KEY) ?? '';
+  psOn = false;
   data: LarmServer | null = null;
   error = '';
   /** Vad koden ska användas till. */
@@ -101,6 +105,7 @@ export class ChMobil extends LitElement {
     void this.load();
     this.timer = window.setInterval(() => void this.load(), 5000);
     void this.checkPush();
+    void new PsClient().status().then((s) => (this.psOn = s.configured)).catch(() => undefined);
   }
 
   disconnectedCallback(): void {
@@ -270,6 +275,8 @@ export class ChMobil extends LitElement {
 
       <h2 class="sec">Resa</h2>
       <ch-resa phone></ch-resa>
+
+      ${this.psOn ? html`<h2 class="sec">Speltid</h2><section class="card"><ch-spel compact hideoff .vem=${this.name || 'Telefonen'}></ch-spel></section>` : nothing}
 
       ${d?.events.length
         ? html`<section class="card">

@@ -1,0 +1,259 @@
+// PlayStation Family via panelens server: se vad barnen spelar, hur mycket tid
+// som är använd och kvar i dag, och ge eller ta tid.
+//
+// Sony har inget öppet API för det här. Anropen följer det öppna Python-paketet
+// psnfamily (MIT, github.com/parkee/psnfamily) som har tagit fram hur PS Family-
+// appen pratar med Sony, och använder samma appidentitet som appen. Det är
+// inofficiellt: Sony kan ändra det när som helst, och det sker på kontoägarens
+// eget ansvar. Familjeansvarigas npsso används bara en gång för att få nycklar,
+// sparas aldrig, och allt ligger bakom kodspärren (gate.ts).
+//
+//   GET    /ps/status                → { configured, refreshExp, members }
+//   PUT    /ps/nyckel {npsso}        → logga in (npsso byts mot nycklar)
+//   DELETE /ps/nyckel                → logga ut
+//   GET    /ps/barn[?farsk]          → { barn: Child[], at }
+//   POST   /ps/tid {memberId, accountId, minuter, vem}   (+/- i kvartar)
+//   POST   /ps/tid {memberId, accountId, satt, vem}      (ångra: sätt tillbaka)
+//   GET    /ps/logg?efter=ms         → ändringar för panelens Dagbok
+
+import { getStore } from '@netlify/blobs';
+import { formatPt, nextLimit, todayLimit, usedToday, type Child, type Playtime } from '../lib/ps';
+
+const AUTHORIZE = 'https://ca.account.sony.com/api/authz/v3/oauth/authorize';
+const TOKEN = 'https://ca.account.sony.com/api/authz/v3/oauth/token';
+const GQL = 'https://m.np.playstation.com/api/graphql/v1/op';
+// PS Family-appens identitet (publicerad i psnfamily).
+const CLIENT_ID = '90765a7f-5d37-49e0-8526-b86b459da220';
+const CLIENT_SECRET = 'ZEH6o8MjfVEK30ga';
+const REDIRECT = 'com.playstation.ohana.android.scecompcall://redirect';
+const SCOPE = 'mobile:family';
+const UA = 'com.playstation.ohana.android/26.4.0 (Android) okhttp/4.12.0';
+
+const OPS = {
+  ohanaGetFamilyMembers: '0c6c570e23c0dbbd602fd4154113884d8d36b7190348b7624252b4baaa0fa9ea',
+  ohanaGetChildPresences: 'd39d11b74e66fa877544cacced1ba274eb0ff1cb3f756d216d86951124af733d',
+  ohanaGetPlaytimeLimitData: '6d864cedf3f6b16238759aa5a21adfe8ba55a2c001681c8e13b44608ae549cde',
+  updateTodaysPlaytimeLimit: '2b86536fc8f6836ad033649722208f5d1c4baa9c591096dd55fd35ff42681517',
+} as const;
+
+type Auth = { access: string; accessExp: number; refresh: string; refreshExp: number; saved: number };
+type Member = { memberId: string; accountId: string; namn: string; bild?: string };
+type Logg = { id: string; at: number; text: string; vem: string; memberId: string; accountId: string; fore: number | null; efter: number;
+  /** Ångra sätter tillbaka det här (null = tillbaka till veckoschemat). */
+  angra: number | null };
+
+const store = () => getStore({ name: 'ps', consistency: 'strong' });
+const json = (data: unknown, status = 200) =>
+  new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+
+class PsError extends Error {
+  constructor(message: string, readonly status = 502) {
+    super(message);
+  }
+}
+
+// Högst ett anrop var tredje sekund mot Sony, som appen.
+let lastCall = 0;
+async function gap() {
+  const wait = lastCall + 3000 - Date.now();
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  lastCall = Date.now();
+}
+
+async function tokenRequest(form: Record<string, string>): Promise<Auth> {
+  const res = await fetch(TOKEN, {
+    method: 'POST',
+    headers: { authorization: 'Basic ' + btoa(`${CLIENT_ID}:${CLIENT_SECRET}`), 'content-type': 'application/x-www-form-urlencoded', 'user-agent': UA },
+    body: new URLSearchParams(form).toString(),
+  });
+  const d = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok || !d.access_token) throw new PsError(res.status === 400 || res.status === 401 ? 'Sony godtog inte inloggningen. Hämta en ny npsso och försök igen.' : `Sony svarade ${res.status}.`, 401);
+  const now = Date.now();
+  return {
+    access: String(d.access_token),
+    accessExp: now + Number(d.expires_in ?? 3600) * 1000,
+    refresh: String(d.refresh_token ?? ''),
+    refreshExp: now + Number(d.refresh_token_expires_in ?? 5_184_000) * 1000,
+    saved: now,
+  };
+}
+
+async function login(npsso: string): Promise<Auth> {
+  const u = new URL(AUTHORIZE);
+  for (const [k, v] of Object.entries({ access_type: 'offline', client_id: CLIENT_ID, redirect_uri: REDIRECT, response_type: 'code', scope: SCOPE })) u.searchParams.set(k, v);
+  const res = await fetch(u, { headers: { cookie: `npsso=${npsso}`, 'user-agent': UA }, redirect: 'manual' });
+  const loc = res.headers.get('location') ?? '';
+  const code = (() => {
+    try {
+      return new URL(loc.replace(/^com\.playstation[^:]*:\/\//, 'https://x/')).searchParams.get('code');
+    } catch {
+      return null;
+    }
+  })();
+  if (!code) throw new PsError('Sony gav ingen inloggning för den npsso-koden. Logga in på playstation.com igen och hämta en ny.', 401);
+  return tokenRequest({ code, redirect_uri: REDIRECT, grant_type: 'authorization_code', token_format: 'jwt' });
+}
+
+async function auth(force = false): Promise<Auth> {
+  const a = (await store().get('auth', { type: 'json' })) as Auth | null;
+  if (!a) throw new PsError('PlayStation är inte kopplat. Logga in under Kopplingar › PlayStation.', 409);
+  if (!force && Date.now() < a.accessExp - 60_000) return a;
+  if (!a.refresh || Date.now() > a.refreshExp) throw new PsError('PlayStation-inloggningen har gått ut (efter ca två månader). Logga in igen med en ny npsso.', 401);
+  const n = await tokenRequest({ refresh_token: a.refresh, grant_type: 'refresh_token', token_format: 'jwt', scope: SCOPE });
+  if (!n.refresh) n.refresh = a.refresh;
+  await store().setJSON('auth', n);
+  return n;
+}
+
+async function gql<T = Record<string, any>>(op: keyof typeof OPS, variables: Record<string, unknown>): Promise<T> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const a = await auth(attempt > 0);
+    await gap();
+    const res = await fetch(GQL, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${a.access}`,
+        'content-type': 'application/json',
+        accept: 'application/json',
+        'apollographql-client-name': 'ohana',
+        'apollographql-client-version': '26.4.0',
+        'user-agent': UA,
+      },
+      body: JSON.stringify({ operationName: op, variables, extensions: { persistedQuery: { version: 1, sha256Hash: OPS[op] } } }),
+    });
+    if (res.status === 401 && attempt === 0) continue;
+    const d = (await res.json().catch(() => ({}))) as { data?: T; errors?: { message?: string }[] };
+    if (res.status === 403) throw new PsError('Sony nekade. Kontot måste vara familjeansvarig (Family Manager) i PlayStation-familjen.', 403);
+    if (res.status === 401) throw new PsError('Sony godtar inte inloggningen längre. Logga in igen.', 401);
+    if (d.errors?.length) throw new PsError(`Sony: ${d.errors[0].message ?? 'fel'}`);
+    if (!res.ok) throw new PsError(`Sony svarade ${res.status}.`);
+    return (d.data ?? {}) as T;
+  }
+  throw new PsError('Sony godtar inte inloggningen.', 401);
+}
+
+async function members(): Promise<Member[]> {
+  const d = await gql<{ familyMembers?: { id: string; identity?: Record<string, any> }[] }>('ohanaGetFamilyMembers', {});
+  return (d.familyMembers ?? [])
+    .filter((m) => String(m.identity?.familyRole ?? '').toUpperCase() === 'CHILD')
+    .map((m) => ({ memberId: m.id, accountId: String(m.identity?.accountId ?? ''), namn: String(m.identity?.onlineId ?? m.identity?.displayName ?? 'Barn'), bild: m.identity?.displayPicture?.url }));
+}
+
+async function playtime(accountId: string): Promise<Playtime | null> {
+  const d = await gql<{ familyMember?: { playtime?: Playtime } }>('ohanaGetPlaytimeLimitData', { accountId });
+  return d.familyMember?.playtime ?? null;
+}
+
+async function children(): Promise<Child[]> {
+  const ms = await members();
+  if (!ms.length) return [];
+  const pres = await gql<{ childPresences?: Record<string, any>[] }>('ohanaGetChildPresences', { accountIds: ms.map((m) => m.accountId), includeNowPlaying: true }).catch(() => ({ childPresences: [] }));
+  const out: Child[] = [];
+  for (const m of ms) {
+    const p = pres.childPresences?.find((x) => String(x.accountId) === m.accountId);
+    const pt = await playtime(m.accountId).catch(() => null);
+    const lim = todayLimit(pt);
+    const used = usedToday(pt);
+    const t = p?.nowPlayingTitle?.title;
+    out.push({
+      ...m,
+      online: String(p?.onlineStatus ?? '').toUpperCase() === 'ONLINE',
+      spelar: t?.name ? { titel: String(t.name), plattform: String(t.platform ?? p?.lastPlatform ?? '') } : null,
+      senast: p?.lastOnlineDate,
+      gransMin: lim.sec === null ? null : Math.round(lim.sec / 60),
+      idag: lim.once,
+      anvMin: Math.round(used / 60),
+      kvarMin: lim.sec === null ? null : Math.max(0, Math.round((lim.sec - used) / 60)),
+      slutAtgard: pt?.limitSettings?.onLimitReached,
+    });
+  }
+  return out;
+}
+
+async function cachedChildren(fresh: boolean): Promise<{ barn: Child[]; at: number }> {
+  const c = (await store().get('barn', { type: 'json' })) as { barn: Child[]; at: number } | null;
+  if (c && !fresh && Date.now() - c.at < 60_000) return c;
+  const v = { barn: await children(), at: Date.now() };
+  await store().setJSON('barn', v);
+  return v;
+}
+
+const minText = (m: number | null) => (m === null ? 'obegränsat' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`);
+
+async function handle(req: Request): Promise<Response> {
+  const url = new URL(req.url);
+  const path = url.pathname.replace(/^\/ps/, '').replace(/\/+$/, '') || '/';
+
+  if (path === '/status') {
+    const a = (await store().get('auth', { type: 'json' })) as Auth | null;
+    return json({ configured: !!a, refreshExp: a?.refreshExp ?? null, expired: !!a && Date.now() > a.refreshExp });
+  }
+  if (path === '/nyckel' && req.method === 'PUT') {
+    const b = (await req.json().catch(() => ({}))) as { npsso?: string };
+    const npsso = String(b.npsso ?? '').trim().replace(/^.*"npsso"\s*:\s*"([^"]+)".*$/s, '$1');
+    if (!/^[A-Za-z0-9]{40,80}$/.test(npsso)) return json({ error: 'Det ser inte ut som en npsso. Den är 64 tecken lång.' }, 400);
+    const a = await login(npsso);
+    await store().setJSON('auth', a);
+    await store().delete('barn');
+    try {
+      const ms = await members();
+      return json({ ok: true, barn: ms.map((m) => m.namn) });
+    } catch (err) {
+      await store().delete('auth');
+      throw err;
+    }
+  }
+  if (path === '/nyckel' && req.method === 'DELETE') {
+    await store().delete('auth');
+    await store().delete('barn');
+    return json({ ok: true });
+  }
+  if (path === '/barn' && req.method === 'GET') return json(await cachedChildren(url.searchParams.has('farsk')));
+  if (path === '/logg' && req.method === 'GET') {
+    const after = Number(url.searchParams.get('efter') ?? 0);
+    const list = ((await store().get('logg', { type: 'json' })) ?? []) as Logg[];
+    return json({ logg: list.filter((l) => l.at > after) });
+  }
+  if (path === '/tid' && req.method === 'POST') {
+    const b = (await req.json().catch(() => ({}))) as { memberId?: string; accountId?: string; minuter?: number; satt?: number | null; vem?: string };
+    const memberId = String(b.memberId ?? '');
+    const accountId = String(b.accountId ?? '');
+    if (!memberId || !accountId) return json({ error: 'Vem saknas.' }, 400);
+    const delta = Number(b.minuter);
+    const undo = b.satt !== undefined;
+    if (!undo && (!Number.isFinite(delta) || delta === 0 || Math.abs(delta) > 240)) return json({ error: 'Ogiltig tid.' }, 400);
+    // Läs alltid gränsen färskt: Sonys ändring sätter dagens gräns, den lägger inte till.
+    const pt = await playtime(accountId);
+    const lim = todayLimit(pt);
+    const before = lim.sec;
+    const target = undo ? (b.satt === null ? 0 : Math.max(0, Math.round(Number(b.satt)) * 60)) : nextLimit(before, delta);
+    const d = await gql<{ updateTodaysPlaytimeLimit?: { success?: boolean } }>('updateTodaysPlaytimeLimit', { familyMemberId: memberId, playtimeDurationChange: target ? formatPt(target) : 'PT0M' });
+    if (d.updateTodaysPlaytimeLimit?.success === false) throw new PsError('Sony tog inte emot ändringen.');
+    const ms = ((await store().get('barn', { type: 'json' })) as { barn: Child[] } | null)?.barn ?? [];
+    const namn = ms.find((m) => m.memberId === memberId)?.namn ?? 'Barnet';
+    const vem = String(b.vem ?? 'Panelen').slice(0, 40);
+    const efterMin = Math.round(target / 60);
+    const foreMin = before === null ? null : Math.round(before / 60);
+    const text = undo
+      ? `${namn}: speltiden i dag återställd till ${target ? minText(efterMin) : 'veckoschemat'}.`
+      : `${namn}: speltiden i dag ${delta > 0 ? 'ökad' : 'minskad'} från ${minText(foreMin)} till ${minText(efterMin)}.`;
+    const entry: Logg = { id: crypto.randomUUID(), at: Date.now(), text, vem, memberId, accountId, fore: foreMin, efter: efterMin, angra: lim.once && foreMin ? foreMin : null };
+    const list = ((await store().get('logg', { type: 'json' })) ?? []) as Logg[];
+    await store().setJSON('logg', [...list, entry].slice(-50));
+    await store().delete('barn');
+    return json({ ok: true, entry });
+  }
+  return json({ error: 'Okänd adress.' }, 404);
+}
+
+export default async (req: Request): Promise<Response> => {
+  try {
+    return await handle(req);
+  } catch (e) {
+    if (e instanceof PsError) return json({ error: e.message }, e.status);
+    return json({ error: `Ingen kontakt med Sony: ${(e as Error).message}` }, 502);
+  }
+};
+
+export const config = { path: ['/ps', '/ps/*'] };
+

@@ -6,14 +6,16 @@ import { shared, tokens } from '../styles';
 import { View } from './base';
 import '../components/ch-vackark';
 import { whenText } from '../data/hem';
+import '../components/ch-spel';
 
-type Sheet = '' | 'utrop' | 'rost' | 'ring' | 'hitta' | 'vack';
+type Sheet = '' | 'utrop' | 'rost' | 'ring' | 'hitta' | 'vack' | 'spel';
 const QUICK: { key: Sheet; label: string; hint: string }[] = [
   { key: 'utrop', label: 'Utrop', hint: 'Till allas telefoner' },
   { key: 'vack', label: 'Väckarklocka', hint: 'Musik i högtalaren' },
   { key: 'hitta', label: 'Hitta mobilen', hint: 'Få den att låta' },
   { key: 'rost', label: 'Röstlapp', hint: 'När någon kommer hem' },
   { key: 'ring', label: 'Ring', hint: 'FaceTime från panelen' },
+  { key: 'spel', label: 'Speltid', hint: 'PlayStation i dag' },
 ];
 
 /** 5 · Familjen */
@@ -104,7 +106,11 @@ export class ChFamilj extends View {
     const close = html`<button class="btn2" @click=${() => (this.sheet = '')}>Stäng</button>`;
     const msg = this.msg ? html`<span class=${this.msg.startsWith('!') ? 'err' : 'okmsg'}>${this.msg.replace(/^!/, '')}</span>` : nothing;
     let body;
-    if (this.sheet === 'utrop')
+    if (this.sheet === 'spel')
+      body = html`<h1>Speltid i dag</h1>
+        <ch-spel .vem=${'Panelen'}></ch-spel>
+        ${close}`;
+    else if (this.sheet === 'utrop')
       body = html`<h1>Utrop</h1>
         <span class="muted">Går ut som en notis till alla telefoner som slagit på notiser i panelen.</span>
         <textarea rows="3" placeholder="Maten är klar!" .value=${this.text} @input=${(e: Event) => (this.text = (e.target as HTMLTextAreaElement).value)}></textarea>
@@ -245,7 +251,7 @@ export class ChFamilj extends View {
       .presets button { flex: 1; min-height: 48px; border-radius: 14px; border: 1px solid var(--line); background: transparent; color: var(--text); font-size: 16px; cursor: pointer; }
       .seg { display: flex; gap: 6px; }
       .seg .choice { flex: 1; min-height: 48px; font-size: 16px; cursor: pointer; }
-      .quick { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+      .quick { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
       .dot { width: 10px; height: 10px; border-radius: 5px; flex-shrink: 0; }
       .sheet.wide { width: 760px; }
       .nextal { display: flex; align-items: baseline; gap: 6px; }

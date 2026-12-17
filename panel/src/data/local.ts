@@ -31,6 +31,7 @@ import {
 import { DefaClient, DefaError } from './defa';
 import { KiaClient, KiaError } from './kia';
 import { ResaClient } from './resa';
+import { PsClient } from './ps';
 import { HemClient, HemError, whenText, type HemServer } from './hem';
 import { ageText, distanceM, PlatsClient, PlatsError, whereIs, type PlatsPerson, type Where } from './plats';
 import { deg } from './format';
@@ -81,7 +82,8 @@ type Undo =
   | { kind: 'event'; id: string }
   | { kind: 'device'; id: string }
   | { kind: 'rutin'; id: string }
-  | { kind: 'knapp'; deviceId: string; key: string };
+  | { kind: 'knapp'; deviceId: string; key: string }
+  | { kind: 'ps'; memberId: string; accountId: string; satt: number | null };
 
 interface StoredEntry {
   id: string;
@@ -162,6 +164,8 @@ interface Persisted {
   rutinQueue?: { id: string; at: number; reason: string }[];
   /** Resor vars hemkomst redan är utförd (id:startad). */
   hemkomstGjord?: string[];
+  /** Senaste PlayStation-ändringen som skrivits i Dagboken. */
+  psLoggAt?: number;
   notice?: { text: string; at: number; who: string } | null;
 }
 
@@ -285,6 +289,9 @@ export class LocalBackend extends Backend {
   private platsPolledAt = 0;
   private trips: ActiveTrip[] = [];
   private tripsPolledAt = 0;
+  private psPolledAt = 0;
+  private psInfo = { configured: false, expired: false, available: false, error: '' };
+  private ps = new PsClient((u, i) => this.fetcher(u, i));
   private hemvalSent = '';
   private platsBusy = false;
   /** Närvarogivare i SmartThings (telefoner): id → namn, och om de är hemma. */
@@ -392,6 +399,8 @@ export class LocalBackend extends Backend {
     });
     this.secTimer = window.setInterval(() => this.everySecond(), 1000);
     document.addEventListener('visibilitychange', this.onVisible);
+    // Speltiden ändrad någonstans på panelen: in i Dagboken direkt.
+    window.addEventListener?.('ch-ps', () => void this.pollPs());
     await this.fetchAll();
     void this.ensureBrief();
     void this.pollSmartThings(true);
@@ -450,6 +459,7 @@ export class LocalBackend extends Backend {
     if (now.getTime() - this.platsPolledAt > 60_000 && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) void this.pollPlats();
     // Pågående resor: även när skärmen vilar, så att hemkomsten blir av.
     if (now.getTime() - this.tripsPolledAt > (this.trips.length ? 20_000 : 60_000)) void this.pollTrips();
+    if (now.getTime() - this.psPolledAt > 60_000) void this.pollPs();
     // Larmet: tätt när det är larmat, så att telefonens beslut syns direkt.
     const armed = this.p.alarm !== 'disarmed' || this.state.alarm === 'pending' || this.state.alarm === 'triggered';
     if (now.getTime() - this.larmPolledAt > (armed ? 5_000 : 30_000)) void this.pollLarm();
@@ -787,6 +797,7 @@ export class LocalBackend extends Backend {
       { name: 'Bilen (Kia)', ok: this.kiaInfo.configured && !this.kiaInfo.error, state: !this.kiaInfo.available ? 'Bara på den publicerade panelen' : !this.kiaInfo.configured ? 'Inte inloggat' : this.kiaInfo.error || `${this.kiaInfo.vehicles === 1 ? 'En bil' : this.kiaInfo.vehicles + ' bilar'} · ${this.kiaInfo.email ?? ''}` },
       { name: 'Trafikverket', ok: this.tvInfo.configured && !this.tvInfo.error, state: !this.tvInfo.available ? 'Bara på den publicerade panelen' : !this.tvInfo.configured ? 'Väglag och händelser för resor' : this.tvInfo.error || 'Väglag, olyckor och vägarbeten för resor' },
       { name: 'Telefonerna', ok: !this.platsInfo.error, state: !this.platsInfo.available ? 'Bara på den publicerade panelen' : this.platsInfo.error || (this.people.length ? `${this.people.length} ${this.people.length === 1 ? 'person' : 'personer'} · ${(this.hemData?.synk ?? []).length} synkar kalender och inköp` : 'Kalender, inköp, plats, hitta') },
+      { name: 'PlayStation', ok: this.psInfo.configured && !this.psInfo.expired && !this.psInfo.error, state: !this.psInfo.available ? 'Bara på den publicerade panelen' : !this.psInfo.configured ? 'Speltid för barnen (inofficiellt)' : this.psInfo.expired ? 'Inloggningen har gått ut' : this.psInfo.error || 'Speltid i dag, ge och ta tid' },
       { name: 'Dreame och Nest', ok: (this.p.devices ?? []).some((d) => d.via === 'genvag'), state: 'Kortkommandon på iPaden' },
       { name: 'Larm och telefoner', ok: !!this.cfg.alarmCodeHash && this.larmInfo.phones.length > 0, state: !this.cfg.alarmCodeHash ? 'Ingen kod vald' : `${this.cfg.camera ? 'Kameran vakar när det är larmat' : 'Utan kamera'} · ${this.larmInfo.phones.length ? (this.larmInfo.phones.length === 1 ? 'en telefon får notiser' : this.larmInfo.phones.length + ' telefoner får notiser') : 'ingen telefon får notiser än'}` },
       { name: 'Lagring', ok: true, state: 'Bara på den här enheten' },
@@ -1603,6 +1614,10 @@ export class LocalBackend extends Backend {
       case 'knapp':
         void this.control(u.deviceId, u.key, 'Ångra i Dagboken');
         break;
+      case 'ps':
+        // Ändringen syns i Dagboken när servern svarat (via /ps/logg).
+        void this.ps.restore(u.memberId, u.accountId, u.satt, 'Ångra i Dagboken').then(() => this.pollPs()).catch((err: Error) => this.mut(() => this.log(`Ångra speltiden gick inte: ${err.message}`, 'PlayStation')));
+        break;
     }
     e.undone = true;
     return true;
@@ -1673,6 +1688,27 @@ export class LocalBackend extends Backend {
     } catch {
       /* nästa gång */
     }
+  }
+
+  /** PlayStation: kopplat? Och nya ändringar av speltiden in i Dagboken, med Ångra. */
+  async pollPs(): Promise<void> {
+    this.psPolledAt = Date.now();
+    try {
+      const st = await this.ps.status();
+      this.psInfo = { configured: st.configured, expired: st.expired, available: true, error: '' };
+      if (st.configured) {
+        const { logg } = await this.ps.log(this.p.psLoggAt ?? Date.now() - 86_400_000);
+        if (logg.length) {
+          this.mut((p) => {
+            for (const l of logg) this.log(l.text, `PlayStation · ${l.vem}`, { kind: 'ps', memberId: l.memberId, accountId: l.accountId, satt: l.angra }, l.at);
+            p.psLoggAt = Math.max(...logg.map((l) => l.at));
+          });
+        }
+      }
+    } catch (err) {
+      this.psInfo = { ...this.psInfo, available: this.psInfo.available, error: (err as Error).message };
+    }
+    this.refreshState();
   }
 
   /** När någon som valt något inför hemkomsten är nästan hemma: gör det, en gång, och logga med Ångra. */

@@ -6,6 +6,8 @@ import { check, spark } from '../icons';
 import { ageText, PERSON_COLORS } from '../data/plats';
 import { HemClient } from '../data/hem';
 import { ResaClient } from '../data/resa';
+import { PsClient } from '../data/ps';
+import '../components/ch-spel';
 import { shared, tokens } from '../styles';
 import { View } from './base';
 
@@ -17,7 +19,7 @@ const ST_MSG: Record<string, string> = {
 
 const PRIVACY = ['Inloggningar sparas på panelens server, aldrig i webbläsaren', 'Ljud sparas aldrig', 'Kameran tittar bara när larmet är på; bilder raderas efter två dygn', 'Ingen reklam, ingen dataförsäljning'];
 
-type Pick = 'Trafikverket' | 'Musik (Spotify)' | 'SmartThings' | 'DEFA-laddaren' | 'Bilen (Kia)' | 'Telefonerna' | 'Dreame och Nest' | 'Claude' | 'Panelen';
+type Pick = 'PlayStation' | 'Trafikverket' | 'Musik (Spotify)' | 'SmartThings' | 'DEFA-laddaren' | 'Bilen (Kia)' | 'Telefonerna' | 'Dreame och Nest' | 'Claude' | 'Panelen';
 
 /** Kopplingar: allt panelen hämtar från eller styr, och husets hälsa. */
 export class ChKopplingar extends View {
@@ -27,6 +29,9 @@ export class ChKopplingar extends View {
     busy: { state: true },
     stMsg: { state: true },
     defaMsg: { state: true },
+    psMsg: { state: true },
+    npsso: { state: true },
+    psKey: { state: true },
     token: { state: true },
     manual: { state: true },
     clientId: { state: true },
@@ -67,6 +72,9 @@ export class ChKopplingar extends View {
   busy = '';
   stMsg = '';
   defaMsg = '';
+  psMsg = '';
+  npsso = '';
+  psKey = 0;
   token = '';
   manual = false;
   clientId = '';
@@ -210,7 +218,7 @@ export class ChKopplingar extends View {
   }
 
   private card(c: SourceStatus) {
-    const map: Record<string, Pick> = { 'Musik (Spotify)': 'Musik (Spotify)', SmartThings: 'SmartThings', 'DEFA-laddaren': 'DEFA-laddaren', 'Bilen (Kia)': 'Bilen (Kia)', Trafikverket: 'Trafikverket', Telefonerna: 'Telefonerna', 'Dreame och Nest': 'Dreame och Nest', Claude: 'Claude' };
+    const map: Record<string, Pick> = { PlayStation: 'PlayStation', 'Musik (Spotify)': 'Musik (Spotify)', SmartThings: 'SmartThings', 'DEFA-laddaren': 'DEFA-laddaren', 'Bilen (Kia)': 'Bilen (Kia)', Trafikverket: 'Trafikverket', Telefonerna: 'Telefonerna', 'Dreame och Nest': 'Dreame och Nest', Claude: 'Claude' };
     const p = map[c.name];
     const inner = html`<span style="font-size:16px;display:flex;align-items:center;gap:8px;min-width:0"><i class="dot ${c.ok ? 'ok' : ''}" style="flex-shrink:0"></i><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0">${c.name}</span></span><span class="muted">${c.state}</span>`;
     return p
@@ -565,6 +573,52 @@ export class ChKopplingar extends View {
     </section>`;
   }
 
+  // ---- PlayStation Family ---------------------------------------------------------
+  private async psLogin() {
+    this.busy = 'ps';
+    this.psMsg = '';
+    try {
+      const r = await new PsClient().login(this.npsso.trim());
+      this.npsso = '';
+      this.psMsg = r.barn.length ? `Kopplat. Barn i familjen: ${r.barn.join(', ')}.` : 'Kopplat, men inga barnkonton syns i PlayStation-familjen.';
+      window.dispatchEvent(new CustomEvent('ch-ps'));
+      this.psKey++;
+    } catch (err) {
+      this.psMsg = '!' + (err as Error).message;
+    } finally {
+      this.busy = '';
+    }
+  }
+
+  private async psLogout() {
+    await new PsClient().logout().catch(() => undefined);
+    this.psMsg = 'Utloggat. Inget finns kvar på servern.';
+    window.dispatchEvent(new CustomEvent('ch-ps'));
+    this.psKey++;
+  }
+
+  private psPanel() {
+    const src = this.state.sources?.find((x) => x.name === 'PlayStation');
+    const on = !!src?.ok || /gått ut/.test(src?.state ?? '');
+    return html`<section class="tile">
+      <h2>PlayStation</h2>
+      ${on
+        ? html`${src?.ok ? html`<ch-spel .vem=${'Panelen'} data-k=${this.psKey}></ch-spel>` : html`<span class="err">${src?.state}</span>`}
+            <div class="ctl"><button class="btn2 small danger" @click=${() => this.psLogout()}>Logga ut</button></div>`
+        : html`<span class="txt">Se vad barnen spelar, hur mycket av dagens speltid som är kvar, och ge eller ta en kvart direkt från panelen och telefonerna. Varje ändring hamnar i Dagboken med Ångra.</span>
+            <span class="txt" style="color:var(--accent-text)">Ärligt: Sony har inget öppet API för det här. Kopplingen pratar med Sony som PS Family-appen gör (enligt det öppna projektet psnfamily). Det är inofficiellt, kan sluta fungera när Sony ändrar något, och bryter troligen mot Sonys användarvillkor. Använd det på eget ansvar.</span>
+            <ol class="txt" style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:4px">
+              <li>Logga in på <b>playstation.com</b> med kontot som är familjeansvarig.</li>
+              <li>Öppna <b>ca.account.sony.com/api/v1/ssocookie</b> i samma webbläsare.</li>
+              <li>Kopiera värdet för <b>npsso</b> (64 tecken) hit.</li>
+            </ol>
+            <label>npsso<input autocomplete="off" spellcheck="false" .value=${this.npsso} @input=${(ev: Event) => (this.npsso = (ev.target as HTMLInputElement).value)} /></label>
+            <button class="btn1" ?disabled=${this.npsso.trim().length < 40 || this.busy === 'ps'} @click=${() => this.psLogin()}>${this.busy === 'ps' ? 'Loggar in …' : 'Koppla PlayStation'}</button>
+            <span class="txt" style="color:var(--text3)">npsso används en gång för att få nycklar och sparas inte. Nycklarna ligger på panelens server bakom koden och räcker ungefär två månader. Logga ut här så raderas de.</span>`}
+      ${this.msgLine(this.psMsg)}
+    </section>`;
+  }
+
   private panelPanel() {
     const s = this.state;
     return html`<section class="tile">
@@ -608,7 +662,7 @@ export class ChKopplingar extends View {
           </div>
         </main>
         <aside>
-          ${cur === 'Musik (Spotify)' ? this.spotifyPanel() : cur === 'SmartThings' ? this.stPanel() : cur === 'DEFA-laddaren' ? this.defaPanel() : cur === 'Bilen (Kia)' ? this.kiaPanel() : cur === 'Trafikverket' ? this.tvPanel() : cur === 'Telefonerna' ? this.platsPanel() : cur === 'Dreame och Nest' ? this.shortcutsPanel() : cur === 'Claude' ? this.claudePanel() : this.panelPanel()}
+          ${cur === 'Musik (Spotify)' ? this.spotifyPanel() : cur === 'SmartThings' ? this.stPanel() : cur === 'DEFA-laddaren' ? this.defaPanel() : cur === 'Bilen (Kia)' ? this.kiaPanel() : cur === 'Trafikverket' ? this.tvPanel() : cur === 'Telefonerna' ? this.platsPanel() : cur === 'Dreame och Nest' ? this.shortcutsPanel() : cur === 'Claude' ? this.claudePanel() : cur === 'PlayStation' ? this.psPanel() : this.panelPanel()}
         </aside>
       </div>
     </div>`;
