@@ -461,6 +461,26 @@ export async function readLines(res: Response, on: (o: Record<string, unknown>) 
 /** "HH:MM" eller "ÅÅÅÅ-MM-DDTHH:MM" → "HH:MM". */
 export const hhmm = (s: string) => (String(s).match(/(\d{1,2}:\d{2})(?!.*\d{1,2}:\d{2})/)?.[1] ?? '');
 
+export interface AlongPlace {
+  name: string;
+  kind: string;
+  what: string;
+  lat: number;
+  lon: number;
+  offM: number;
+  /** Andel av vägen, 0–1. */
+  at: number;
+  hours?: string;
+  extra?: string;
+}
+
+export interface ClaudeAnswer {
+  /** Det som läses upp. */
+  tal: string;
+  /** Ett stopp Claude föreslår, som man kan lägga till med ett tryck. */
+  forslag: { name: string; lat: number; lon: number; stay?: number; why?: string } | null;
+}
+
 // ---- panelens server --------------------------------------------------------------------
 export class ResaClient {
   constructor(private f: F = defaultFetch) {}
@@ -516,6 +536,25 @@ export class ResaClient {
     });
     if (plan) return plan;
     throw new Error(fel || 'Claude blev inte klar. Försök igen.');
+  }
+  // ---- resan delad med hemmet ----
+  hemval(): Promise<{ val: { did: string; key: string; label: string }[] }> {
+    return this.call('/resa/hemval');
+  }
+  share(trip: Record<string, unknown>): Promise<{ ok: boolean }> {
+    return this.call('/resa/pagaende', { method: 'PUT', body: JSON.stringify(trip) });
+  }
+  unshare(id: string): Promise<{ ok: boolean }> {
+    return this.call(`/resa/pagaende/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+  /** Platser längs resten av vägen (OpenStreetMap). */
+  placesAlong(coords: P[], kind: 'mat' | 'bad' | 'laddning' | 'sevardhet' | 'rast', radius = 3000): Promise<{ places: AlongPlace[] }> {
+    const pts = along(coords, Math.min(200, Math.max(10, coords.length))).map((x) => [Math.round(x.p[0] * 1e5) / 1e5, Math.round(x.p[1] * 1e5) / 1e5]);
+    return this.call('/resa/platser', { method: 'POST', body: JSON.stringify({ points: pts, kind, radius }) });
+  }
+  /** Fråga Claude under färd. Kort svar som läses upp, ibland ett stopp att lägga till. */
+  ask(body: Record<string, unknown>): Promise<ClaudeAnswer> {
+    return this.call('/claude/fraga', { method: 'POST', body: JSON.stringify(body) });
   }
   car(): Promise<CarInfo | null> {
     return this.call<{ vehicles?: { name: string; soc: number | null; range: number | null; ev: boolean }[] }>('/kia/vehicles')

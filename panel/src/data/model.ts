@@ -361,6 +361,25 @@ export interface RestInfo {
   nightTo: string;
 }
 
+/** En resa som pågår, delad från en telefon. */
+export interface ActiveTrip {
+  id: string;
+  namn: string;
+  farg: string;
+  mal: string;
+  hem: boolean;
+  eta: number;
+  etaLo: number;
+  etaHi: number;
+  pos: [number, number];
+  kvarM: number;
+  andel: number;
+  hemkomst: { did: string; key: string; label: string }[];
+  framme: boolean;
+  startad: number;
+  at: number;
+}
+
 export interface HomeState {
   vakt?: VaktInfo;
   vack?: VackInfo;
@@ -368,6 +387,8 @@ export interface HomeState {
   genvagar?: { synka: boolean; handla: boolean; plats?: boolean };
   rest?: RestInfo;
   kia?: KiaInfo;
+  /** Resor som pågår just nu (telefonerna delar dem under navigering). */
+  resor?: ActiveTrip[];
   /** Claude på panelens server (reseplanering i telefonen). */
   claudeServer?: { configured: boolean; model: string; available: boolean };
   people?: PersonView[];

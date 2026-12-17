@@ -35,6 +35,7 @@ import { HemClient, HemError, whenText, type HemServer } from './hem';
 import { ageText, distanceM, PlatsClient, PlatsError, whereIs, type PlatsPerson, type Where } from './plats';
 import { deg } from './format';
 import type {
+  ActiveTrip,
   Actions, AlarmMode, AlarmState, CalEvent, DeviceView, HeatPlan, HomeState, JournalEntry, Machine, MusicInfo, Permission, Room, ShopItem,
   DefaInfo, SmartThingsInfo, SourceStatus, KiaInfo, PersonView,
 } from './model';
@@ -159,6 +160,8 @@ interface Persisted {
   rutinFired?: Record<string, string>;
   /** Väntande körningar ("30 min efter att tvätten blev klar"). */
   rutinQueue?: { id: string; at: number; reason: string }[];
+  /** Resor vars hemkomst redan är utförd (id:startad). */
+  hemkomstGjord?: string[];
   notice?: { text: string; at: number; who: string } | null;
 }
 
@@ -280,6 +283,9 @@ export class LocalBackend extends Backend {
   private people: PlatsPerson[] = [];
   private platsInfo = { available: true, error: '' };
   private platsPolledAt = 0;
+  private trips: ActiveTrip[] = [];
+  private tripsPolledAt = 0;
+  private hemvalSent = '';
   private platsBusy = false;
   /** Närvarogivare i SmartThings (telefoner): id → namn, och om de är hemma. */
   private stPresence: { id: string; label: string }[] = [];
@@ -442,6 +448,8 @@ export class LocalBackend extends Backend {
       void this.pollMusic();
     if (now.getTime() - this.kiaPolledAt > 5 * 60_000 && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) void this.pollKia();
     if (now.getTime() - this.platsPolledAt > 60_000 && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) void this.pollPlats();
+    // Pågående resor: även när skärmen vilar, så att hemkomsten blir av.
+    if (now.getTime() - this.tripsPolledAt > (this.trips.length ? 20_000 : 60_000)) void this.pollTrips();
     // Larmet: tätt när det är larmat, så att telefonens beslut syns direkt.
     const armed = this.p.alarm !== 'disarmed' || this.state.alarm === 'pending' || this.state.alarm === 'triggered';
     if (now.getTime() - this.larmPolledAt > (armed ? 5_000 : 30_000)) void this.pollLarm();
@@ -756,6 +764,7 @@ export class LocalBackend extends Backend {
       conversation: this.state?.conversation ?? emptyConversation('Panelen'),
       claude: this.claudeHub(now),
       kia: this.kiaInfo,
+      resor: this.trips,
       claudeServer: this.claudeSrv,
       people: this.peopleViews(now),
       vack: this.vackInfo(),
@@ -1632,6 +1641,64 @@ export class LocalBackend extends Backend {
     }
 
 
+
+  // ---- pågående resor och hemkomst ------------------------------------------------
+  /** Knappar som går att ångra och inte kräver kod: det som kan göras när någon kommer hem. */
+  private hemval(): { did: string; key: string; label: string }[] {
+    const out: { did: string; key: string; label: string }[] = [];
+    for (const d of this.deviceViews(new Date())) {
+      for (const c of d.controls) {
+        if (c.code || c.href || !['switch.on', 'defa:start'].includes(c.key)) continue;
+        out.push({ did: d.id, key: c.key, label: c.key === 'defa:start' ? `Starta laddningen (${d.name})` : `${c.label} ${d.name}`.replace(/^Sätt på /, 'Tänd ') });
+      }
+    }
+    return out.slice(0, 12);
+  }
+
+  private async pollTrips(): Promise<void> {
+    this.tripsPolledAt = Date.now();
+    try {
+      const val = this.hemval();
+      const key = JSON.stringify(val);
+      if (key !== this.hemvalSent) {
+        const r = await this.fetcher('/resa/hemval', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ val }) });
+        if (r.ok) this.hemvalSent = key;
+      }
+      const res = await this.fetcher('/resa/pagaende', { cache: 'no-store' });
+      if (!res.ok) return;
+      const d = (await res.json()) as { trips: ActiveTrip[] };
+      this.trips = d.trips ?? [];
+      await this.homecoming();
+      this.refreshState();
+    } catch {
+      /* nästa gång */
+    }
+  }
+
+  /** När någon som valt något inför hemkomsten är nästan hemma: gör det, en gång, och logga med Ångra. */
+  private async homecoming(): Promise<void> {
+    for (const t of this.trips) {
+      if (!t.hem || !t.hemkomst.length) continue;
+      if (!(t.framme || t.kvarM < 700)) continue;
+      const tag = `${t.id}:${t.startad}`;
+      if ((this.p.hemkomstGjord ?? []).includes(tag)) continue;
+      this.mut((p) => (p.hemkomstGjord = [...(p.hemkomstGjord ?? []), tag].slice(-30)));
+      for (const h of t.hemkomst) {
+        const err = await this.control(h.did, h.key, `Hemkomst (${t.namn})`);
+        const e = this.p.journal[this.p.journal.length - 1];
+        if (err) {
+          this.mut(() => this.log(`${h.label} gjordes inte när ${t.namn} kom hem: ${err.replace(/\.$/, '')}.`, `Hemkomst (${t.namn})`));
+          continue;
+        }
+        const back = OPPOSITE[h.key];
+        if (e) {
+          e.text = e.text.replace(/\.$/, '') + ` – ${t.namn} valde det inför hemkomsten.`;
+          if (back) e.undo = { kind: 'knapp', deviceId: h.did, key: back };
+        }
+      }
+      this.save();
+    }
+  }
 
   // ---- resor (Trafikverket) --------------------------------------------------------
   private async pollClaudeServer(): Promise<void> {

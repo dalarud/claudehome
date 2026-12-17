@@ -328,3 +328,31 @@ export function lerpAngle(a: number, b: number, t: number): number {
   const d = ((b - a + 540) % 360) - 180;
   return (a + d * t + 360) % 360;
 }
+
+/**
+ * Ärlig ankomsttid: ett spann i stället för en exakt minut. OSRM räknar utan köer,
+ * så det senaste tänkbara drar ut med resans längd och med händelser framåt
+ * (vägarbeten, olyckor). Stopp i planen läggs på båda.
+ */
+export function etaRange(restS: number, staysS: number, eventsAhead: number, now = Date.now()): { eta: number; lo: number; hi: number } {
+  const lo = now + (restS * 0.95 + staysS) * 1000;
+  const eta = now + (restS * 1.02 + staysS) * 1000;
+  const hi = now + (restS * 1.08 + 60 + Math.min(3, eventsAhead) * 300 + staysS * 1.15) * 1000;
+  return { eta, lo, hi };
+}
+
+/** Kört utan rast: räknas när bilen rullar, nollas efter en paus på minst 10 minuter. */
+export class DriveClock {
+  drivenS = 0;
+  private stillS = 0;
+  private last: number | null = null;
+  tick(speedMs: number, now = Date.now()): number {
+    const dt = this.last !== null ? Math.min(30, (now - this.last) / 1000) : 0;
+    this.last = now;
+    if (speedMs > 3) {
+      this.drivenS += dt;
+      this.stillS = 0;
+    } else if ((this.stillS += dt) >= 600) this.drivenS = 0;
+    return this.drivenS;
+  }
+}

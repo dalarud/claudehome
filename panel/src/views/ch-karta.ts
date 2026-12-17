@@ -188,7 +188,7 @@ export class ChKarta extends View {
     if (!this.map || !this.layer) return;
     const home = this.state.plats?.home;
     const car = this.car();
-    const sig = JSON.stringify([home, this.people().map((p) => [p.id, p.color, p.pos, p.where]), car?.geo, car?.meter?.value]);
+    const sig = JSON.stringify([home, this.people().map((p) => [p.id, p.color, p.pos, p.where]), car?.geo, car?.meter?.value, (this.state.resor ?? []).map((t) => [t.id, t.pos, t.eta])]);
     if (sig === this.sig) return;
     this.sig = sig;
     this.layer.clearLayers();
@@ -226,6 +226,21 @@ export class ChKarta extends View {
         }),
         title: esc(p.name),
         zIndexOffset: 1000,
+      }).addTo(this.layer);
+    }
+    // Resor som pågår: bilen med namn och ankomsttid.
+    for (const t of this.state.resor ?? []) {
+      if (t.framme) continue;
+      const eta = new Date(t.eta).toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' });
+      L.marker(t.pos, {
+        icon: L.divIcon({
+          className: '',
+          iconSize: [44, 44],
+          iconAnchor: [22, 22],
+          html: `<div style="position:relative"><div class="mk" style="width:44px;height:44px;background:${esc(t.farg)}">${kindIconString('bil', 22, '#1a1714')}</div><span class="tag">${esc(t.namn)} · ${t.hem ? 'hem' : esc(t.mal)} ${eta}</span></div>`,
+        }),
+        title: esc(`${t.namn} på väg`),
+        zIndexOffset: 1200,
       }).addTo(this.layer);
     }
     if (!this.fitted) {

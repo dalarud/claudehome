@@ -4,9 +4,9 @@ import mlCss from 'maplibre-gl/dist/maplibre-gl.css?inline';
 import mlWorker from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import {
   OffRoute, arrowOf, cue, distShort, distText, instruction, lerpAngle, navRoute, nextStep, pointAt, project, remainingS,
-  routeBearing, roadName, bearing, type NavRoute, type NavStep,
+  routeBearing, roadName, bearing, etaRange, DriveClock, type NavRoute, type NavStep,
 } from '../data/navi';
-import { ResaClient, clock, distM, kmText, minText, type P, type TvSituation } from '../data/resa';
+import { ResaClient, clock, distM, kmText, minText, type AlongPlace, type ClaudeAnswer, type P, type TvSituation } from '../data/resa';
 import { shared, tokens } from '../styles';
 
 export interface NavTarget {
@@ -34,6 +34,18 @@ const ARROWS = {
 } as const;
 
 const ll = (p: P): [number, number] => [p[1], p[0]];
+const thin = (c: P[], n: number): P[] => (c.length <= n ? c : Array.from({ length: n }, (_, i) => c[Math.round((i * (c.length - 1)) / (n - 1))]));
+const SHARE_KEY = 'ch-dela-resa';
+const ID_KEY = 'ch-resa-id';
+const ls = {
+  get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* privat läge */ } },
+};
+type HemVal = { did: string; key: string; label: string };
+type Rec = { lang: string; interimResults: boolean; onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void; onend: () => void; onerror: () => void; start(): void; stop(): void };
+/** Kör man fortare än så här visas bara det nödvändiga. */
+const MOVING_KMH = 12;
+const PAUSE_S = 2 * 3600;
 
 /**
  * Navigering sväng för sväng i telefonen. Kartan är vriden i färdriktningen och
@@ -56,6 +68,14 @@ export class ChNavi extends LitElement {
     events: { state: true },
     arrived: { state: true },
     legDone: { state: true },
+    share: { state: true },
+    hemval: { state: true },
+    chosen: { state: true },
+    pause: { state: true },
+    asking: { state: true },
+    answer: { state: true },
+    question: { state: true },
+    hemOpen: { state: true },
   };
   targets: NavTarget[] = [];
   sim = false;
@@ -72,6 +92,27 @@ export class ChNavi extends LitElement {
   events: (TvSituation & { atM: number })[] = [];
   arrived: NavTarget | null = null;
   legDone = 0;
+  /** Hemmets läge (för att veta om resan går hem). */
+  home: P | null = null;
+  /** Dela resan med hemmet: frågas en gång, sparas i telefonen. */
+  share: 'ask' | 'on' | 'off' = 'ask';
+  hemval: HemVal[] = [];
+  chosen: string[] = [];
+  /** Paus: frågan, sökningen, förslagen eller ett meddelande. */
+  pause: null | 'ask' | 'search' | AlongPlace[] | string = null;
+  asking: '' | 'lyssnar' | 'tanker' | 'svar' | 'skriv' = '';
+  answer: ClaudeAnswer | null = null;
+  question = '';
+  /** Valen inför hemkomsten visas; null = inte än, false = klart. */
+  hemOpen: boolean | null = null;
+
+  private claudeOk = false;
+  private rec?: Rec;
+  private tripId = '';
+  private startedAt = Date.now();
+  private lastShare = 0;
+  private drive = new DriveClock();
+  private nextPause = PAUSE_S;
 
   private left: NavTarget[] = [];
   private watch?: number;
@@ -170,12 +211,40 @@ export class ChNavi extends LitElement {
       .next { font-size: 15px; color: var(--text2); display: flex; justify-content: space-between; gap: 10px; }
       .next span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .done { padding: 20px 18px; font-size: 24px; }
+
+      /* Kort ovanför botten: dela, hemkomst, paus, Claude */
+      .card { position: absolute; left: 12px; right: 12px; z-index: 4; border-radius: 24px; padding: 16px 16px 14px; display: flex; flex-direction: column; gap: 10px; }
+      .card h3 { margin: 0; font-size: 20px; font-weight: 500; }
+      .card p { margin: 0; font-size: 16px; line-height: 1.4; color: var(--text2); }
+      .card .say { font-family: var(--serif); font-size: 19px; line-height: 1.45; color: var(--text); }
+      .card .row { display: flex; gap: 10px; flex-wrap: wrap; }
+      .card .row > button { flex: 1 1 0; min-height: 52px; }
+      .opt { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 14px; border-radius: 16px; border: 1px solid rgba(255,255,255,.12); background: transparent; color: var(--text); font: inherit; font-size: 17px; text-align: left; cursor: pointer; }
+      .opt[aria-pressed='true'] { border-color: ${unsafeCSS(ACCENT)}; background: rgba(217,119,87,.14); }
+      .opt .box { flex: 0 0 22px; height: 22px; border-radius: 7px; border: 2px solid rgba(255,255,255,.3); display: grid; place-items: center; }
+      .opt[aria-pressed='true'] .box { background: ${unsafeCSS(ACCENT)}; border-color: ${unsafeCSS(ACCENT)}; }
+      .opt .box svg { width: 14px; height: 14px; fill: none; stroke: #1a1714; stroke-width: 3; }
+      .opt small { display: block; font-size: 14px; color: var(--text3); }
+      .card input { min-height: 52px; border-radius: 14px; border: 1px solid rgba(255,255,255,.14); background: rgba(0,0,0,.25); color: var(--text); font: inherit; font-size: 17px; padding: 0 14px; }
+      .pulse { width: 14px; height: 14px; border-radius: 50%; background: ${unsafeCSS(ACCENT)}; animation: pulse 1.2s ease-in-out infinite; display: inline-block; margin-right: 10px; vertical-align: middle; }
+      @keyframes pulse { 0%, 100% { opacity: .35; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.1); } }
+      .side { position: absolute; right: 12px; bottom: calc(var(--sh, 160px) + 14px); z-index: 2; display: flex; flex-direction: column; gap: 10px; }
+      .side .ic { width: 54px; height: 54px; border-radius: 27px; }
+      .ic.claude { background: rgba(217,119,87,.2); color: ${unsafeCSS(ACCENT)}; }
+      .eta .span { font-size: 22px; }
+      .shared { font-size: 14px; color: var(--text3); display: flex; align-items: center; gap: 8px; }
+      .shared i { width: 8px; height: 8px; border-radius: 4px; background: #7fb685; }
     `,
   ];
 
   connectedCallback(): void {
     super.connectedCallback();
     this.left = [...this.targets];
+    this.startedAt = Date.now();
+    const sh = ls.get(SHARE_KEY);
+    this.share = sh === 'ja' ? 'on' : sh === 'nej' ? 'off' : 'ask';
+    if (this.share === 'on') void this.loadHemval();
+    void this.api.claudeStatus().then((c) => (this.claudeOk = c.configured)).catch(() => undefined);
     document.documentElement.style.overflow = 'hidden';
     // Rösten måste starta i samma tryck som öppnade navigeringen (iOS).
     this.pickVoice();
@@ -192,7 +261,11 @@ export class ChNavi extends LitElement {
     }
     this.watch = navigator.geolocation.watchPosition(
       (p) => this.onFix([p.coords.latitude, p.coords.longitude], p.coords.accuracy, p.coords.speed, p.coords.heading),
-      (e) => (this.msg = e.code === 1 ? 'Tillåt platsen för den här sidan i Safari (aA › Webbplatsinställningar › Plats) för att navigera.' : 'Telefonen hittar ingen position just nu.'),
+      (e) => {
+        // En enstaka timeout när bilen står still betyder inget om vi redan har ett läge.
+        if (e.code !== 1 && this.fix) return;
+        this.msg = e.code === 1 ? 'Tillåt platsen för den här sidan i Safari (aA › Webbplatsinställningar › Plats) för att navigera.' : 'Telefonen hittar ingen position just nu.';
+      },
       { enableHighAccuracy: true, maximumAge: 0, timeout: 20_000 },
     );
   }
@@ -205,6 +278,10 @@ export class ChNavi extends LitElement {
     void this.lock?.release().catch(() => undefined);
     document.removeEventListener('visibilitychange', this.onVisible);
     window.speechSynthesis?.cancel();
+    this.rec?.stop();
+    // Delningen slutar när navigeringen stängs. Framme-raden får ligga kvar en
+    // kort stund så att hemmet hinner göra det man valt; servern rensar den.
+    if (this.share === 'on' && this.tripId && !this.done) void this.api.unshare(this.tripId).catch(() => undefined);
     this.map?.remove();
     document.documentElement.style.overflow = '';
   }
@@ -246,12 +323,14 @@ export class ChNavi extends LitElement {
 
   // ---- vägen ------------------------------------------------------------------------
   private async reroute(from: P) {
-    if (this.routing || !this.left.length) return;
+    if (this.routing || this.legDone >= this.left.length) return;
     this.routing = true;
     const first = !this.route;
     if (!first) this.msg = 'Räknar om vägen …';
+    const rest = this.left.slice(this.legDone);
     try {
-      const r = await navRoute([from, ...this.left.map((t) => [t.lat, t.lon] as P)]);
+      const r = await navRoute([from, ...rest.map((t) => [t.lat, t.lon] as P)]);
+      this.left = rest;
       this.route = r;
       this.version++;
       this.legDone = 0;
@@ -292,6 +371,7 @@ export class ChNavi extends LitElement {
     if (speed === null || Number.isNaN(speed)) speed = this.fix ? distM(this.fix.p, p) / Math.max(0.5, (now - this.fix.t) / 1000) : 0;
     this.speed = this.speed * 0.5 + speed * 0.5;
     this.kmh = Math.round(this.speed * 3.6);
+    this.checkPause(this.drive.tick(this.speed, now));
     void this.checkLimit(p, heading ?? (this.fix ? bearing(this.fix.p, p) : null));
     const r = this.route;
     if (!r) {
@@ -309,6 +389,7 @@ export class ChNavi extends LitElement {
       return;
     }
     this.along = f.along;
+    void this.pushTrip();
     // Framme vid ett stopp på vägen?
     while (this.legDone < r.legEnds.length - 1 && f.along >= r.legEnds[this.legDone] - 40) {
       const t = this.left[this.legDone];
@@ -324,6 +405,7 @@ export class ChNavi extends LitElement {
       this.arrived = null;
       this.say(`Du är framme vid ${this.left[this.left.length - 1]?.name ?? 'målet'}.`);
       void this.lock?.release().catch(() => undefined);
+      void this.pushTrip(true);
       return;
     }
     this.k = nextStep(r, f.along);
@@ -378,6 +460,183 @@ export class ChNavi extends LitElement {
     };
     tick();
     this.simTimer = window.setInterval(tick, 1000);
+  }
+
+  // ---- resan och hemmet -------------------------------------------------------------
+  private goesHome(): boolean {
+    const t = this.targets[this.targets.length - 1];
+    return !!(this.home && t && distM(this.home, [t.lat, t.lon]) < 300);
+  }
+
+  private async loadHemval() {
+    if (!this.goesHome()) return;
+    try {
+      this.hemval = (await this.api.hemval()).val;
+    } catch {
+      this.hemval = [];
+    }
+  }
+
+  private setShare(on: boolean) {
+    ls.set(SHARE_KEY, on ? 'ja' : 'nej');
+    this.share = on ? 'on' : 'off';
+    if (on) {
+      void this.loadHemval();
+      void this.pushTrip(true);
+    } else if (this.tripId) void this.api.unshare(this.tripId).catch(() => undefined);
+  }
+
+  private toggleChoice(v: HemVal) {
+    const k = `${v.did}|${v.key}`;
+    this.chosen = this.chosen.includes(k) ? this.chosen.filter((x) => x !== k) : [...this.chosen, k];
+    void this.pushTrip(true);
+  }
+
+  /** Ankomsten som ett spann: tidigast, troligast, senast. */
+  private eta() {
+    const r = this.route;
+    if (!r) return null;
+    const rest = remainingS(r, this.along);
+    const stays = this.left.slice(this.legDone, -1).reduce((m, t) => m + (t.stay ?? 0), 0);
+    const ahead = this.events.filter((e) => e.atM > this.along).length;
+    return etaRange(rest, stays * 60, ahead);
+  }
+
+  /** Hemmet ser var bilen är och när den är framme, medan resan pågår (var 30:e sekund). */
+  private async pushTrip(force = false) {
+    const r = this.route;
+    const now = Date.now();
+    if (this.share !== 'on' || !r || !this.fix || (!force && now - this.lastShare < 30_000)) return;
+    this.lastShare = now;
+    if (!this.tripId) {
+      this.tripId = ls.get(ID_KEY) ?? `t-${Math.random().toString(36).slice(2, 12)}`;
+      ls.set(ID_KEY, this.tripId);
+    }
+    const e = this.eta()!;
+    const t = this.targets[this.targets.length - 1];
+    const name = ls.get('claude-home-phone-name') || 'Någon';
+    try {
+      await this.api.share({
+        id: this.tripId,
+        namn: name,
+        farg: ls.get('ch-jag-farg') || ACCENT,
+        mal: t?.name ?? '',
+        hem: this.goesHome(),
+        eta: Math.round(e.eta),
+        etaLo: Math.round(e.lo),
+        etaHi: Math.round(e.hi),
+        pos: [Math.round(this.fix.p[0] * 1e4) / 1e4, Math.round(this.fix.p[1] * 1e4) / 1e4],
+        kvarM: Math.round(Math.max(0, r.distanceM - this.along)),
+        andel: Math.round(Math.min(1, this.along / (r.distanceM || 1)) * 100) / 100,
+        hemkomst: this.hemval.filter((v) => this.chosen.includes(`${v.did}|${v.key}`)),
+        framme: this.done,
+        startad: this.startedAt,
+      });
+    } catch {
+      /* nästa försök om 30 sekunder */
+    }
+  }
+
+  // ---- paus -------------------------------------------------------------------------
+  private checkPause(driven: number) {
+    if (driven < 60) this.nextPause = PAUSE_S;
+    if (driven < this.nextPause || this.pause !== null || this.done) return;
+    this.pause = 'ask';
+    this.say(`Ni har kört i ${driven >= 3 * 3600 ? 'tre' : 'två'} timmar. Dags för en paus? Jag kan leta upp en rastplats.`);
+  }
+
+  private later() {
+    this.pause = null;
+    this.nextPause = this.drive.drivenS + 30 * 60;
+  }
+
+  private async findRest() {
+    const r = this.route;
+    if (!r) return;
+    this.pause = 'search';
+    try {
+      const ahead = r.coords.slice(Math.max(0, this.hint));
+      const { places } = await this.api.placesAlong(thin(ahead, 200), 'rast', 2000);
+      const restM = Math.max(1, r.distanceM - this.along);
+      const list = places.filter((x) => x.at * restM > 800 && x.at * restM < 60_000).sort((a, b) => a.at - b.at).slice(0, 3);
+      this.pause = list.length ? list : 'Hittade ingen rastplats inom sex mil. Jag påminner igen om en halvtimme.';
+      if (!list.length) this.nextPause = this.drive.drivenS + 30 * 60;
+      else this.say(`Närmast: ${list[0].name}, ${distText(list[0].at * restM)}.`);
+    } catch (err) {
+      this.pause = (err as Error).message;
+    }
+  }
+
+  /** Lägg in ett stopp först i resten av resan och räkna om vägen. */
+  private addStop(t: NavTarget) {
+    this.left = [t, ...this.left.slice(this.legDone)];
+    this.legDone = 0;
+    this.pause = null;
+    this.answer = null;
+    this.asking = '';
+    this.say(`Okej, vi kör via ${t.name}.`, true);
+    if (this.fix) void this.reroute(this.fix.p);
+  }
+
+  // ---- Fråga Claude -----------------------------------------------------------------
+  private askClaude() {
+    if (this.asking === 'lyssnar') {
+      this.rec?.stop();
+      return;
+    }
+    this.answer = null;
+    if (!this.claudeOk) {
+      this.asking = 'svar';
+      this.answer = { tal: 'Claude är inte påslaget på servern än. Slå på reseplaneringen under Kopplingar › Claude på panelen.', forslag: null };
+      return;
+    }
+    const W = window as unknown as { SpeechRecognition?: new () => Rec; webkitSpeechRecognition?: new () => Rec };
+    const Ctor = W.SpeechRecognition ?? W.webkitSpeechRecognition;
+    this.question = '';
+    if (!Ctor) {
+      this.asking = 'skriv';
+      return;
+    }
+    window.speechSynthesis?.cancel();
+    const rec = new Ctor();
+    rec.lang = 'sv-SE';
+    rec.interimResults = true;
+    rec.onresult = (e) => (this.question = Array.from(e.results).map((r) => r[0].transcript).join(' '));
+    rec.onerror = () => {
+      if (this.asking === 'lyssnar') this.asking = this.kmh < MOVING_KMH ? 'skriv' : '';
+    };
+    rec.onend = () => {
+      if (this.asking !== 'lyssnar') return;
+      if (this.question.trim()) void this.send(this.question);
+      else this.asking = '';
+    };
+    this.rec = rec;
+    this.asking = 'lyssnar';
+    rec.start();
+  }
+
+  private async send(q: string) {
+    const p = this.fix?.p;
+    if (!q.trim() || !p) return;
+    this.asking = 'tanker';
+    const r = this.route;
+    try {
+      const a = await this.api.ask({
+        fraga: q.trim(),
+        pos: p,
+        kvar: r ? thin(r.coords.slice(Math.max(0, this.hint)), 100) : [p],
+        kvarS: r ? Math.round(remainingS(r, this.along)) : 0,
+        stopp: this.left.slice(this.legDone).map((t) => t.name),
+        kmh: this.kmh,
+      });
+      if (this.asking !== 'tanker') return;
+      this.answer = a;
+      this.asking = 'svar';
+      this.say(a.tal, true);
+    } catch (err) {
+      this.answer = { tal: (err as Error).message, forslag: null };
+      this.asking = 'svar';
+    }
   }
 
   // ---- kartan -----------------------------------------------------------------------
@@ -482,6 +741,8 @@ export class ChNavi extends LitElement {
     // Bannerns höjd styr var farten och händelserna ligger, och var bilen hamnar i bild.
     const b = this.renderRoot.querySelector('.banner') as HTMLElement | null;
     if (b) this.style.setProperty('--bh', `${Math.round(b.getBoundingClientRect().height)}px`);
+    const sh = this.renderRoot.querySelector('.sheet') as HTMLElement | null;
+    if (sh) this.style.setProperty('--sh', `${Math.round(sh.getBoundingClientRect().height)}px`);
     this.pad();
   }
 
@@ -592,14 +853,17 @@ export class ChNavi extends LitElement {
     const r = this.route;
     if (!r) return html`<div class="sheet glass"><div class="row1"><span class="eta"><span class="r">Navigering till ${this.targets[this.targets.length - 1]?.name}</span></span>${this.buttons()}</div></div>`;
     const rest = remainingS(r, this.along);
-    const stays = this.left.slice(this.legDone, -1).reduce((m, t) => m + (t.stay ?? 0), 0);
+    const e = this.eta()!;
+    // Spannet visas bara när det är värt att veta (minst fem minuter).
+    const spread = e.hi - e.lo >= 5 * 60_000;
+    const chosen = this.hemval.filter((v) => this.chosen.includes(`${v.did}|${v.key}`));
     const nextStop = this.legDone < this.left.length - 1 ? this.left[this.legDone] : null;
     const arriveT = r.steps.filter((s) => s.leg === this.legDone && s.type === 'arrive').pop()?.t ?? 0;
     const toNext = nextStop ? Math.max(0, arriveT - (r.durationS - rest)) : 0;
     const frac = (m: number) => `${Math.min(100, Math.max(0, (m / (r.distanceM || 1)) * 100))}%`;
     return html`<div class="sheet glass">
       <div class="row1">
-        <div class="eta"><span><span class="l">Framme</span><br /><span class="t">${clock(Date.now() + (rest + stays * 60) * 1000)}</span></span>
+        <div class="eta"><span><span class="l">Framme${spread ? ' ungefär' : ''}</span><br /><span class="t">${spread ? html`${clock(e.lo)}<span class="span">–${clock(e.hi)}</span>` : clock(e.eta)}</span></span>
           <span class="r">${minText(rest / 60)} · ${kmText(Math.max(0, r.distanceM - this.along))}</span></div>
         ${this.buttons()}
       </div>
@@ -609,23 +873,108 @@ export class ChNavi extends LitElement {
         <div class="car" style="left:${frac(this.along)}"></div>
       </div>
       ${nextStop ? html`<div class="next"><span>Nästa stopp: ${nextStop.name}</span><span>${clock(Date.now() + toNext * 1000)}</span></div>` : nothing}
+      ${this.share === 'on'
+        ? html`<div class="shared" @click=${() => { if (this.kmh < MOVING_KMH && this.hemval.length) this.hemOpen = true; }}><i></i><span>Delas med hemmet${chosen.length ? ` · ${chosen.map((v) => lc(v.label)).join(', ')} när du kommer hem` : ''}</span></div>`
+        : nothing}
+    </div>`;
+  }
+
+  /** Rösten och översikten flyter på kartan; i botten bara Claude och Avsluta. */
+  private side() {
+    return html`<div class="side">
+      <button class="ic glass" aria-label=${this.muted ? 'Slå på rösten' : 'Stäng av rösten'} aria-pressed=${this.muted ? 'true' : 'false'} @click=${() => { this.muted = !this.muted; if (this.muted) window.speechSynthesis?.cancel(); }}>
+        <svg viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4z" />${this.muted ? svg`<path d="M22 9l-6 6M16 9l6 6" />` : svg`<path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" />`}</svg></button>
+      <button class="ic glass" aria-label=${this.overview ? 'Följ bilen' : 'Visa hela vägen'} @click=${() => this.toggleOverview()}>
+        <svg viewBox="0 0 24 24">${this.overview ? svg`<path d="M12 2l7 19-7-4-7 4z" />` : svg`<path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2z" /><path d="M9 4v14M15 6v14" />`}</svg></button>
     </div>`;
   }
 
   private buttons() {
     return html`
-      <button class="ic" aria-label=${this.muted ? 'Slå på rösten' : 'Stäng av rösten'} aria-pressed=${this.muted ? 'true' : 'false'} @click=${() => { this.muted = !this.muted; if (this.muted) window.speechSynthesis?.cancel(); }}>
-        <svg viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4z" />${this.muted ? svg`<path d="M22 9l-6 6M16 9l6 6" />` : svg`<path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" />`}</svg></button>
-      <button class="ic" aria-label=${this.overview ? 'Följ bilen' : 'Visa hela vägen'} @click=${() => this.toggleOverview()}>
-        <svg viewBox="0 0 24 24">${this.overview ? svg`<path d="M12 2l7 19-7-4-7 4z" />` : svg`<path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2z" /><path d="M9 4v14M15 6v14" />`}</svg></button>
+      <button class="ic claude" aria-label=${this.asking === 'lyssnar' ? 'Sluta lyssna' : 'Fråga Claude'} @click=${() => this.askClaude()}>
+        <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg></button>
       <button class="ic end" aria-label="Avsluta navigeringen" @click=${() => this.remove()}>
         <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></svg></button>`;
+  }
+
+  /** Ett kort i taget, det viktigaste först. */
+  private card(moving: boolean) {
+    const bottom = 'bottom:calc(var(--sh, 170px) + 12px)';
+    if (this.asking) return this.claudeCard(bottom);
+    if (this.pause !== null) return this.pauseCard(bottom);
+    if (this.arrived)
+      return html`<div class="arrived glass" style=${bottom} role="status">
+        <h3>Framme vid ${this.arrived.name}</h3>
+        ${this.arrived.stay ? html`<span class="muted">Planen: stanna ca ${this.arrived.stay} min. Navigeringen fortsätter när ni kör.</span>` : nothing}
+        ${this.arrived.why ? html`<p>${this.arrived.why}</p>` : nothing}
+        <button class="btn2 small" @click=${() => (this.arrived = null)}>Stäng</button>
+      </div>`;
+    if (moving || !this.route || this.done) return nothing;
+    if (this.share === 'ask')
+      return html`<div class="card glass" style=${bottom}>
+        <h3>Dela resan med hemmet?</h3>
+        <p>Panelen visar var du är och när du är framme medan du kör. Inget sparas efteråt: raden försvinner när du är framme eller avslutar.</p>
+        <div class="row"><button class="btn1" @click=${() => this.setShare(true)}>Dela</button><button class="btn2" @click=${() => this.setShare(false)}>Inte nu</button></div>
+      </div>`;
+    if (this.share === 'on' && this.hemval.length && (this.hemOpen || (this.hemOpen === null && this.goesHome())))
+      return html`<div class="card glass" style=${bottom}>
+        <h3>När du kommer hem</h3>
+        <p>Panelen gör det du väljer när bilen är nära huset, och skriver det i Dagboken med en Ångra-knapp.</p>
+        ${this.hemval.map((v) => {
+          const on = this.chosen.includes(`${v.did}|${v.key}`);
+          return html`<button class="opt" aria-pressed=${on ? 'true' : 'false'} @click=${() => this.toggleChoice(v)}>
+            <span class="box">${on ? html`<svg viewBox="0 0 16 16"><path d="M3 8.5l3 3 7-7" /></svg>` : nothing}</span><span>${v.label}</span></button>`;
+        })}
+        <button class="btn2" @click=${() => (this.hemOpen = false)}>Klar</button>
+      </div>`;
+    return nothing;
+  }
+
+  private claudeCard(bottom: string) {
+    const close = () => { this.rec?.stop(); this.asking = ''; this.answer = null; };
+    const f = this.answer?.forslag;
+    return html`<div class="card glass" style=${bottom} role="status" aria-live="polite">
+      ${this.asking === 'lyssnar' ? html`<h3><span class="pulse"></span>Jag lyssnar …</h3><p>${this.question || 'Fråga om vägen, vädret, mat eller en paus.'}</p>` : nothing}
+      ${this.asking === 'tanker' ? html`<h3><span class="pulse"></span>Claude tänker …</h3><p>${this.question}</p>` : nothing}
+      ${this.asking === 'skriv'
+        ? html`<h3>Fråga Claude</h3>
+            ${this.kmh >= MOVING_KMH
+              ? html`<p>Rösten fungerar inte i den här webbläsaren. Skriv frågan när ni har stannat.</p>`
+              : html`<form @submit=${(e: Event) => { e.preventDefault(); void this.send(this.question); }}>
+                  <input .value=${this.question} @input=${(e: InputEvent) => (this.question = (e.target as HTMLInputElement).value)} placeholder="Var kan vi äta om en timme?" enterkeyhint="send" />
+                </form>`}`
+        : nothing}
+      ${this.asking === 'svar' && this.answer ? html`<p class="say">${this.answer.tal}</p>` : nothing}
+      ${f
+        ? html`<div class="row"><button class="btn1" @click=${() => this.addStop({ lat: f.lat, lon: f.lon, name: f.name, stay: f.stay, why: f.why })}>Kör via ${f.name}</button><button class="btn2" @click=${close}>Nej tack</button></div>`
+        : html`<button class="btn2" @click=${close}>${this.asking === 'svar' ? 'Stäng' : 'Avbryt'}</button>`}
+    </div>`;
+  }
+
+  private pauseCard(bottom: string) {
+    const p = this.pause;
+    const restM = this.route ? Math.max(1, this.route.distanceM - this.along) : 1;
+    return html`<div class="card glass" style=${bottom} role="status">
+      ${p === 'ask'
+        ? html`<h3>Dags för en paus?</h3><p>Ni har kört i ${minText(this.drive.drivenS / 60)} utan rast.</p>
+            <div class="row"><button class="btn1" @click=${() => void this.findRest()}>Hitta rastplats</button><button class="btn2" @click=${() => this.later()}>Senare</button></div>`
+        : p === 'search'
+          ? html`<h3><span class="pulse"></span>Letar rastplatser längs vägen …</h3>`
+          : Array.isArray(p)
+            ? html`<h3>Rastplatser framåt</h3>
+                ${p.map((x) => html`<button class="opt" @click=${() => this.addStop({ lat: x.lat, lon: x.lon, name: x.name, stay: 15, why: `Paus efter ${minText(this.drive.drivenS / 60)} bakom ratten.` })}>
+                  <span>${x.name}<small>${x.what}${x.extra ? ` · ${x.extra}` : ''} · ${distText(x.at * restM)}</small></span></button>`)}
+                <button class="btn2" @click=${() => this.later()}>Inte nu</button>`
+            : html`<p>${p}</p><button class="btn2" @click=${() => this.later()}>Stäng</button>`}
+    </div>`;
   }
 
   render() {
     const top = 'calc(env(safe-area-inset-top, 0px) + 10px + var(--bh, 130px))';
     const ev = this.route ? this.events.find((e) => e.atM > this.along && e.atM - this.along < 20_000) : undefined;
     const over = this.limit !== null && this.kmh > this.limit + 4;
+    // Lugnt läge: medan bilen rullar visas bara det som behövs för att köra.
+    const moving = this.kmh >= MOVING_KMH;
     return html`
       <div class="map" aria-label="Kartan"></div>
       <div class="puck" aria-hidden="true" style=${this.fix ? '' : 'display:none'}>
@@ -638,16 +987,10 @@ export class ChNavi extends LitElement {
             ${this.limit ? html`<div class="sign" aria-label=${`Hastighetsgräns ${this.limit}`}>${this.limit}</div>` : nothing}
           </div>`
         : nothing}
-      ${ev ? html`<div class="event glass" style="top:calc(${top} + 12px)" role="status"><i></i><span><b>${ev.type || ev.header}</b>${ev.road ? ` · väg ${ev.road}` : ''} · ${distShort(ev.atM - this.along)}${ev.where ? html`<br /><span class="muted">${ev.where}</span>` : nothing}</span></div>` : nothing}
-      ${this.arrived
-        ? html`<div class="arrived glass" style="bottom:calc(env(safe-area-inset-bottom, 0px) + 170px)" role="status">
-            <h3>Framme vid ${this.arrived.name}</h3>
-            ${this.arrived.stay ? html`<span class="muted">Planen: stanna ca ${this.arrived.stay} min. Navigeringen fortsätter när ni kör.</span>` : nothing}
-            ${this.arrived.why ? html`<p>${this.arrived.why}</p>` : nothing}
-            <button class="btn2 small" @click=${() => (this.arrived = null)}>Stäng</button>
-          </div>`
-        : nothing}
-      ${!this.follow && !this.overview ? html`<button class="recenter glass" style="bottom:calc(env(safe-area-inset-bottom, 0px) + 160px)" @click=${() => this.recenter()}>Följ bilen</button>` : nothing}
+      ${ev ? html`<div class="event glass" style="top:calc(${top} + 12px)" role="status"><i></i><span><b>${ev.type || ev.header}</b>${ev.road ? ` · väg ${ev.road}` : ''} · ${distShort(ev.atM - this.along)}${ev.where && !moving ? html`<br /><span class="muted">${ev.where}</span>` : nothing}</span></div>` : nothing}
+      ${this.card(moving)}
+      ${!this.follow && !this.overview ? html`<button class="recenter glass" style="bottom:calc(var(--sh, 160px) + 14px)" @click=${() => this.recenter()}>Följ bilen</button>` : nothing}
+      ${this.route && !this.done ? this.side() : nothing}
       ${this.sheet()}`;
   }
 

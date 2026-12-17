@@ -10,6 +10,12 @@ import { View } from './base';
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /** 3 · Hem – det viktigaste nu, i den ordning familjen valt (Anpassa). */
+/** "ca 17:40" eller "17:35–17:50" när det är osäkert. */
+const etaText = (lo: number, hi: number) => {
+  const c = (t: number) => new Date(t).toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' });
+  return hi - lo >= 5 * 60_000 ? `${c(lo)}–${c(hi)}` : `ca ${c(hi)}`;
+};
+
 export class ChHem extends View {
   static styles = [
     tokens,
@@ -235,6 +241,13 @@ export class ChHem extends View {
     const right = people.length ? html`<span class="muted">${home === people.length ? 'Alla hemma' : home ? `${home} hemma` : 'Ingen hemma'}</span>` : nothing;
     return html`<a href="#/karta" class="tile" aria-label="Var är alla">
       <div class="head"><span class="label">Var är alla ›</span>${right}</div>
+      ${(s.resor ?? []).map(
+        (t) => html`<div class="dev">
+          <span class="ico" style="border-radius:20px;background:${t.farg};color:#1a1714;display:grid;place-items:center">${kindIcon('bil', 22)}</span>
+          <span class="txt"><span class="nm">${t.namn} ${t.framme ? 'är framme' : `är på väg ${t.hem ? 'hem' : `till ${t.mal}`}`}</span>
+            <span class="st on">${t.framme ? (t.hem ? 'Välkommen hem' : '') : `Framme ${etaText(t.etaLo, t.etaHi)}`}${!t.framme && t.hem && t.hemkomst.length ? ` · ${t.hemkomst.length === 1 ? t.hemkomst[0].label.toLowerCase() : `${t.hemkomst.length} saker`} vid hemkomst` : ''}</span></span>
+        </div>`,
+      )}
       ${people.slice(0, 4).map(
         (p) => html`<div class="dev">
           <span class="ico" style="border-radius:20px;background:${p.color};color:#1a1714;display:grid;place-items:center;font-weight:600;font-size:17px">${p.initial}</span>

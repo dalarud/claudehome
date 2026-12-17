@@ -7,6 +7,8 @@
 //   DELETE /claude/nyckel
 //   POST   /claude/resa {request, from: {lat, lon, name?}, now?}
 //          → NDJSON: {"steg": "…"} medan Claude arbetar, sist {"plan": {…}} eller {"fel": "…"}
+//   POST   /claude/fraga {fraga, pos, kvar: [[lat,lon]…], kvarS, stopp: [namn…], kmh}
+//          → {tal, forslag: {name, lat, lon, stay?, why?} | null}   (under färd, kort svar)
 //
 // Claude planerar men styr ingenting: planen visas för familjen, och körningen
 // startas av dem. Platser som föreslås kommer från verktygen (OpenStreetMap m.fl.).
@@ -342,6 +344,101 @@ async function plan(key: string, model: string, request: string, from: { lat: nu
   throw new Error('Claude blev inte klar med planen. Försök igen.');
 }
 
+// ---- Fråga Claude under färd -----------------------------------------------------------
+const SVARA: BetaToolUnion = {
+  name: 'svara',
+  description: 'Svara föraren. Svaret läses upp i bilen.',
+  strict: true,
+  input_schema: {
+    type: 'object',
+    properties: {
+      tal: { type: 'string', description: 'Det som läses upp: högst två korta meningar, naturlig svenska, inga listor, inga koordinater.' },
+      forslag: {
+        anyOf: [
+          { type: 'null' },
+          {
+            type: 'object',
+            properties: {
+              namn: { type: 'string' },
+              lat: { type: 'number' },
+              lon: { type: 'number' },
+              minuter: { type: 'integer', description: 'Hur länge man stannar' },
+              varfor: { type: 'string', description: 'En kort mening' },
+            },
+            required: ['namn', 'lat', 'lon', 'minuter', 'varfor'],
+            additionalProperties: false,
+          },
+        ],
+        description: 'Ett stopp att lägga till i vägen, bara om föraren bad om något sådant. Annars null.',
+      },
+    },
+    required: ['tal', 'forslag'],
+    additionalProperties: false,
+  },
+};
+
+const FRAGA_SYSTEM = `Du är Claude, med i bilen som en lugn medpassagerare. Föraren frågar med rösten medan hen kör, och ditt svar läses upp.
+
+Föraren ska kunna ha blicken på vägen. Svara därför kort: högst två meningar, utan listor, siffror bara när de behövs. Säg det viktigaste först. Om något är osäkert, säg det med ett ord ("troligen", "enligt prognosen") i stället för att gissa.
+
+Vägen framåt finns som rutt_id "kvar". Använd verktygen när frågan gäller platser, väder eller trafik framåt, och hitta inte på platser: bara sådant verktygen har gett. Föreslår du ett stopp, välj ett som ligger nära vägen och passar tiden, lägg det i "forslag" och säg i talet varför. Föraren bestämmer själv med ett tryck om det ska läggas till.
+
+Du kan inte styra bilen eller huset härifrån. Avsluta alltid med verktyget svara.`;
+
+async function fraga(key: string, model: string, q: string, ctx: { pos: P; kvar: P[]; kvarS: number; stopp: string[]; kmh: number }) {
+  const client = new Anthropic({ apiKey: key, maxRetries: 1, timeout: 45_000 });
+  const now = Date.now();
+  const mem = new Map<string, RouteMem>([['kvar', { coords: ctx.kvar, durationS: Math.max(60, ctx.kvarS), depart: now }]]);
+  const context = [
+    `Nu: ${dayText(now)} klockan ${clock(now)}.`,
+    `Bilen är vid ${ctx.pos[0].toFixed(4)}, ${ctx.pos[1].toFixed(4)} och kör ${Math.round(ctx.kmh)} km/h.`,
+    `Kvar av resan: ${Math.round(ctx.kvarS / 60)} min. Stopp kvar i ordning: ${ctx.stopp.join(' → ') || 'bara målet'}. Framme ca ${clock(now + ctx.kvarS * 1000)}.`,
+    await carText(),
+  ].join('\n');
+  const messages: BetaMessageParam[] = [{ role: 'user', content: `${context}\n\nFöraren frågar: ${q}` }];
+  const tools = [...TOOLS.filter((t) => ['sok_plats', 'platser_langs', 'vader', 'trafiklage'].includes((t as { name: string }).name)), SVARA];
+  const haiku = model.startsWith('claude-haiku');
+  for (let turn = 0; turn < 6; turn++) {
+    const res = await client.beta.messages.create({
+      model,
+      max_tokens: 2000,
+      system: FRAGA_SYSTEM,
+      messages,
+      tools,
+      output_config: { effort: 'low' },
+      ...(haiku ? {} : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const }),
+    });
+    if (res.stop_reason === 'refusal') return { tal: 'Det kan jag inte hjälpa till med.', forslag: null };
+    messages.push({ role: 'assistant', content: res.content as BetaContentBlock[] });
+    const uses = res.content.filter((b): b is Extract<BetaContentBlock, { type: 'tool_use' }> => b.type === 'tool_use');
+    const done = uses.find((u) => u.name === 'svara');
+    if (done) {
+      const i = done.input as { tal: string; forslag: { namn: string; lat: number; lon: number; minuter: number; varfor: string } | null };
+      const f = i.forslag;
+      return { tal: String(i.tal ?? '').slice(0, 400), forslag: f && Number.isFinite(f.lat) && Number.isFinite(f.lon) ? { name: f.namn, lat: f.lat, lon: f.lon, stay: f.minuter, why: f.varfor } : null };
+    }
+    if (!uses.length) {
+      const text = res.content.map((b) => (b.type === 'text' ? b.text : '')).join(' ').trim();
+      if (text) return { tal: text.slice(0, 400), forslag: null };
+      messages.push({ role: 'user', content: 'Svara med verktyget svara.' });
+      continue;
+    }
+    const results = await Promise.all(
+      uses.map(async (u) => {
+        try {
+          return { type: 'tool_result' as const, tool_use_id: u.id, content: JSON.stringify(await runTool(u.name, u.input as Record<string, any>, mem)).slice(0, 8000) };
+        } catch (err) {
+          return { type: 'tool_result' as const, tool_use_id: u.id, content: `Fel: ${(err as Error).message}`, is_error: true };
+        }
+      }),
+    );
+    messages.push({ role: 'user', content: results });
+  }
+  return { tal: 'Jag hann inte få fram något svar. Fråga gärna igen.', forslag: null };
+}
+
+const isP = (x: unknown): x is P => Array.isArray(x) && Number.isFinite(x[0]) && Number.isFinite(x[1]) && Math.abs(x[0]) <= 90 && Math.abs(x[1]) <= 180;
+
 export default async (req: Request) => {
   const url = new URL(req.url);
   const path = url.pathname.replace(/^\/claude/, '').replace(/\/+$/, '') || '/';
@@ -393,6 +490,21 @@ export default async (req: Request) => {
       }
     })();
     return new Response(readable, { headers: { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store' } });
+  }
+  if (path === '/fraga' && req.method === 'POST') {
+    const c = (await store().get('cfg', { type: 'json' })) as { key: string; model: string } | null;
+    if (!c?.key) return json({ error: 'Claude är inte kopplat på servern. Slå på det under Kopplingar › Claude på panelen.' }, 409);
+    const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    const q = String(b.fraga ?? '').trim().slice(0, 500);
+    const kvar = (Array.isArray(b.kvar) ? b.kvar : []).filter(isP).slice(0, 120);
+    if (!q || !isP(b.pos)) return json({ error: 'Frågan eller positionen saknas.' }, 400);
+    if (kvar.length < 2) kvar.splice(0, kvar.length, b.pos, b.pos);
+    try {
+      return json(await fraga(c.key, c.model, q, { pos: b.pos, kvar, kvarS: Number(b.kvarS) || 0, stopp: (Array.isArray(b.stopp) ? b.stopp : []).map((x) => String(x).slice(0, 60)).slice(0, 8), kmh: Number(b.kmh) || 0 }));
+    } catch (err) {
+      const msg = err instanceof Anthropic.APIError ? (err.status === 401 ? 'Claude-nyckeln fungerar inte längre.' : `Claude svarade med fel ${err.status}.`) : (err as Error).message;
+      return json({ error: msg }, 502);
+    }
   }
   return json({ error: 'Okänd adress.' }, 404);
 };

@@ -409,6 +409,7 @@ export class ChResa extends LitElement {
   private navigate(targets: NavTarget[]) {
     const el = document.createElement('ch-navi') as ChNavi;
     el.targets = targets;
+    el.home = this.home;
     el.sim = new URLSearchParams(location.search).has('navsim');
     document.body.append(el);
   }

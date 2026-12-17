@@ -14,6 +14,7 @@
 
 import { getStore } from '@netlify/blobs';
 import { placesAlong, speedLimit, type Kind } from '../lib/platser';
+import { activeTrips, cleanTrip, type HemVal, type Trip } from '../lib/pagaende';
 
 const API = 'https://api.trafikinfo.trafikverket.se/v2/data.json';
 const store = () => getStore({ name: 'resa', consistency: 'strong' });
@@ -226,6 +227,35 @@ export default async (req: Request) => {
       const kind = String(b.kind ?? 'mat') as Kind;
       if (pts.length < 2 || !['mat', 'bad', 'laddning', 'sevardhet', 'rast'].includes(kind)) return json({ error: 'Rutt eller typ saknas.' }, 400);
       return json({ places: await placesAlong(pts, kind, 0, 1, Number(b.radius ?? 3000), String(b.match ?? '')) });
+    }
+    // ---- pågående resor (telefonen delar resan med hemmet) ----
+    if (path === '/pagaende' && req.method === 'GET') {
+      const trips = ((await store().get('trips', { type: 'json' })) ?? {}) as Record<string, Trip>;
+      return json({ trips: activeTrips(trips), now: Date.now() });
+    }
+    if (path === '/pagaende' && req.method === 'PUT') {
+      const t = cleanTrip((await req.json().catch(() => ({}))) as Record<string, unknown>);
+      if (!t) return json({ error: 'Resan saknar position eller ankomsttid.' }, 400);
+      const trips = ((await store().get('trips', { type: 'json' })) ?? {}) as Record<string, Trip>;
+      trips[t.id] = t;
+      // Städa bort gamla resor.
+      for (const [k, v] of Object.entries(trips)) if (Date.now() - v.at > 86_400_000) delete trips[k];
+      await store().setJSON('trips', trips);
+      return json({ ok: true });
+    }
+    if (path.startsWith('/pagaende/') && req.method === 'DELETE') {
+      const trips = ((await store().get('trips', { type: 'json' })) ?? {}) as Record<string, Trip>;
+      delete trips[path.slice('/pagaende/'.length)];
+      await store().setJSON('trips', trips);
+      return json({ ok: true });
+    }
+    // Det panelen kan göra vid hemkomst (panelen skriver, telefonerna läser).
+    if (path === '/hemval' && req.method === 'GET') return json({ val: ((await store().get('hemval', { type: 'json' })) ?? []) as HemVal[] });
+    if (path === '/hemval' && req.method === 'PUT') {
+      const b = (await req.json().catch(() => ({}))) as { val?: unknown };
+      const val = (Array.isArray(b.val) ? b.val : []).slice(0, 20).map((h) => h as Record<string, unknown>).map((h) => ({ did: String(h.did ?? '').slice(0, 60), key: String(h.key ?? '').slice(0, 80), label: String(h.label ?? '').slice(0, 80) })).filter((h) => h.did && h.key && h.label);
+      await store().setJSON('hemval', val);
+      return json({ ok: true });
     }
     if (path === '/fartgrans' && req.method === 'POST') {
       const b = (await req.json().catch(() => ({}))) as { lat?: number; lon?: number; heading?: number | null };

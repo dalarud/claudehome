@@ -139,6 +139,8 @@ export class ChMobil extends LitElement {
     }
     localStorage.setItem(ME_KEY, this.me);
     localStorage.setItem(NAME_KEY, this.name.trim());
+    const col = this.people.find((p) => p.id === this.me)?.color;
+    if (col) localStorage.setItem('ch-jag-farg', col);
     if (!('PushManager' in window)) {
       this.msg = this.standalone()
         ? '!Telefonen stöder inte notiser från webbappar. Uppdatera iOS till 16.4 eller senare.'

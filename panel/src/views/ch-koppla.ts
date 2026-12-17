@@ -135,6 +135,7 @@ export class ChKoppla extends LitElement {
     try {
       localStorage.setItem('ch-jag', p.id);
       localStorage.setItem('claude-home-phone-name', p.name);
+      localStorage.setItem('ch-jag-farg', p.color);
     } catch {
       /* privat läge */
     }

@@ -134,3 +134,27 @@ describe('kameran', () => {
     expect(lerpAngle(10, 350, 0.25)).toBeCloseTo(5, 5);
   });
 });
+
+import { DriveClock, etaRange } from './navi';
+
+describe('etaRange', () => {
+  it('ger ett spann som växer med händelser', () => {
+    const a = etaRange(3600, 0, 0, 0);
+    const b = etaRange(3600, 0, 2, 0);
+    expect(a.lo).toBeLessThan(a.eta);
+    expect(a.eta).toBeLessThan(a.hi);
+    expect(b.hi - a.hi).toBeCloseTo(600_000, 3);
+    expect(etaRange(600, 1200, 0, 0).lo).toBe((570 + 1200) * 1000);
+  });
+});
+
+describe('DriveClock', () => {
+  it('räknar körtid och nollar efter en paus', () => {
+    const c = new DriveClock();
+    let t = 0;
+    for (let i = 0; i <= 120; i++) c.tick(20, (t = i * 10_000));
+    expect(c.drivenS).toBe(1200);
+    for (let i = 1; i <= 25; i++) c.tick(0, t + i * 30_000);
+    expect(c.drivenS).toBe(0);
+  });
+});
