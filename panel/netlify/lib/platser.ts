@@ -79,23 +79,28 @@ function describe(kind: Kind, t: Record<string, string>): { what: string; extra?
  * Sök längs en del av vägen (från–till som andel 0–1), inom `radiusM` från vägen.
  * Svarar med de närmaste och mest relevanta, sorterade längs vägen.
  */
-export async function placesAlong(coords: P[], kind: Kind, fromAt = 0, toAt = 1, radiusM = 3000, match = '', limit = 25, f: typeof fetch = fetch): Promise<Found[]> {
+export async function placesAlong(coords: P[], kind: Kind, fromAt = 0, toAt = 1, radiusM = 3000, match = '', limit = 25, f: typeof fetch = (u, i) => fetch(u, i)): Promise<Found[]> {
   const all = sample(coords, 1500);
   const part = all.filter((x) => x.at >= fromAt - 0.001 && x.at <= toAt + 0.001);
   const pts = (part.length >= 2 ? part : all).filter((_, i, a) => a.length <= 60 || i % Math.ceil(a.length / 60) === 0);
   const around = `around:${Math.min(15000, Math.max(300, radiusM))},${pts.map((x) => `${x.p[0].toFixed(5)},${x.p[1].toFixed(5)}`).join(',')}`;
   const q = `[out:json][timeout:25];(${QUERIES[kind](around)});out center tags 250;`;
-  let data: { elements?: { lat?: number; lon?: number; center?: { lat: number; lon: number }; tags?: Record<string, string> }[] } = {};
-  for (const host of ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter']) {
+  let data: { elements?: { lat?: number; lon?: number; center?: { lat: number; lon: number }; tags?: Record<string, string> }[] } | null = null;
+  const fails: string[] = [];
+  for (const host of ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter']) {
     try {
-      const res = await f(host, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'claude-home-panel' }, body: 'data=' + encodeURIComponent(q) });
-      if (!res.ok) continue;
+      const res = await f(host, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'claude-home-panel (familjens hemmapanel)' }, body: 'data=' + encodeURIComponent(q) });
+      if (!res.ok) {
+        fails.push(`${new URL(host).host} ${res.status}`);
+        continue;
+      }
       data = await res.json();
       break;
-    } catch {
-      /* nästa server */
+    } catch (err) {
+      fails.push(`${new URL(host).host} ${(err as Error).message}`.slice(0, 120));
     }
   }
+  if (!data) throw new Error(`Platssökningen (OpenStreetMap) svarar inte just nu (${fails.join('; ')}).`);
   const re = match ? new RegExp(match.split(/[,|]/).map((s) => s.trim().replace(/[.*+?^${}()[\]\\]/g, '\\$&')).filter(Boolean).join('|'), 'i') : null;
   const out: Found[] = [];
   for (const e of data.elements ?? []) {
