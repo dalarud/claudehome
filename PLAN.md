@@ -17,7 +17,7 @@ färdig programvara men behöver göras på plats.
 ## Fas 1 – Värmepumpen in i HA (bara läsning)
 - [ ] Följ `docs/03-thermia-modbus.md`: BMS → Modbus TCP/IP, nätverk, fast IP.
 - [ ] Installera Thermia-integration via HACS. Verifiera att avlästa värden stämmer med pumpens display (framledning, börvärde, utetemp, kompressor, varmvatten, tillsats).
-- [ ] Logga en vecka: el, levererad värme, COP, rumstemperaturer, spotpris. *(kod klar: `ha/tools/export_history.py`)*
+- [ ] Logga en vecka: el, levererad värme, COP, rumstemperaturer, spotpris, varmvattnets temperatur och när det laddas. *(kod klar: `ha/tools/export_history.py`)*
 
 ## Fas 2 – Värmestyrning (skrivning, försiktigt)
 - [ ] Identifiera och verifiera de register som behövs (rumstemp-inställning/offset, ev. varmvattenblockering). En skrivning i taget, med loggning.
@@ -42,6 +42,8 @@ färdig programvara men behöver göras på plats.
 
 ## Öppna frågor
 - Vilken iPad-modell finns? (avgör laddgräns)
-- Har elnätet (Jönköping Energi) effektavgift? Påverkar om styrningen även ska kapa effekttoppar.
-- Elelementet i källaren: effekt och om det tål att styras via smart kontakt (GRILLPLATS max-last måste kontrolleras).
-- Ska varmvatten laddas mot billiga timmar? Kräver ett skrivbart register eller annan lösning.
+
+## Besvarat (17 dec 2026)
+- **Effektavgift:** Jönköping Energi har ingen. Styrningen kapar inte effekttoppar, den följer bara spotpriset.
+- **Elelementet i källaren** är en bärbar keramisk värmefläkt på 2000 W med fjärrkontroll (Clas Ohlson 46-1108). Den ska inte slås på automatiskt. Se `docs/01-hus-och-varme.md`.
+- **Varmvatten mot billiga timmar:** ja, om det räcker för förbrukningen. Mät först i fas 1 och flytta sedan försiktigt. Se `docs/04-varmestyrning-spec.md`.

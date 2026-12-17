@@ -33,7 +33,8 @@ Se `docs/` för detaljer och `PLAN.md` för byggordningen. Hur programvaran hän
 
 - Värmepump: **Thermia Calibra 12 (400 V)**, Genesis-plattformen, installerad nov 2019, kompressor bytt dec 2022. Serviceföretag: R.A.s Rör AB.
 - Bara vattenburna element (radiatorer), ingen golvvärme.
-- Inrett källarplan, isolerat endast inifrån, blir kallt. Ett elelement finns i källaren.
+- Inrett källarplan, isolerat endast inifrån, blir kallt. I källaren finns en bärbar värmefläkt på 2000 W som aldrig får slås på automatiskt (se `docs/01-hus-och-varme.md`).
+- Jönköping Energi har ingen effektavgift.
 - Nuvarande pumpinställningar (16 dec 2026): värmekurva 37, rumstemperaturinställning 22, varmvatten utan komfort/boost.
 - BMS-menyn finns på pumpen → firmware är tillräckligt ny för Modbus TCP.
 - Nätverk: Google Nest Wifi (router på övervåningen, pumpen i källaren). Pumpen ansluts med kabel eller powerline.

@@ -21,7 +21,9 @@ varmestyrning:
     outdoor_entity: sensor.thermia_outdoor_temperature
     aux_heater_entity: null # t.ex. sensor.thermia_internal_additional_heater_power (W)
 
-    # Källarens elelement via smart kontakt. Kontrollera kontaktens maxlast först!
+    # Källarens elelement via smart kontakt. Nuvarande värmefläkt (Clas Ohlson 46-1108)
+    # får INTE slås på automatiskt (brandrisk, se docs/01). Låt stå null tills ett
+    # fast element godkänt för styrning finns.
     basement_heater_switch: null # t.ex. switch.kallare_elelement
     basement_temp_entity: sensor.kallare_temperatur
     basement_target: 18

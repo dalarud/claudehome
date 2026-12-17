@@ -18,4 +18,16 @@ Slutsats: pumpen arbetar effektivt. Kostnaden styrs av husets värmebehov (inomh
 ## Kända problem
 - Övervåning och källare har legat på 16–17° även vid +6° ute innan kurvan/inställningen justerades.
 - Källaren är isolerad bara inifrån och har ett elelement som stöd.
+
+## Elelementet i källaren
+- Bärbar keramisk värmefläkt, 2000 W, med fjärrkontroll (Clas Ohlson 46-1108).
+- 2000 W är ca 8,7 A, så en smart kontakt för 16 A klarar lasten.
+- **Den ska inte slås på automatiskt.** Bärbara värmefläktar har nästan alltid varningen att de inte får användas med timer, fjärrstyrning eller annan utrustning som slår på dem automatiskt, eftersom det finns brandrisk om fläkten är övertäckt eller har vält. Kontrollera manualen, men räkna med att den gäller.
+- Fläkten har elektronisk styrning och går troligen till standby när strömmen kommer tillbaka. Då startar den inte ändå när en smart kontakt slår till.
+- **Den är dessutom dyr värme.** Fläkten ger 1 kWh värme per kWh el. Pumpen ger ca 4. Värme från pumpen är billigare än fläkten även när elen är fyra gånger dyrare.
+- Därför gäller:
+  - Styrningen slår aldrig på fläkten. Familjen gör det själv.
+  - Panelen kan påminna när det är billig el och källaren är kall.
+  - En smart kontakt får gärna slå *av* fläkten, till exempel när källaren nått målet eller under dyra timmar.
+- Om källaren ska värmas automatiskt behövs ett fast monterat element med egen termostat, som tillverkaren godkänt för styrning. Ett bättre alternativ kan vara ett större vattenburet element på pumpens krets, eftersom värmen då kommer från pumpen.
 - Mål enligt designen: kök/vardagsrum 21°, sovrum 19° natt, barnens rum aldrig under 20°, källaren värms med el bara under billiga timmar.
