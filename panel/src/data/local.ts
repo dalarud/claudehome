@@ -30,6 +30,7 @@ import {
 } from './devices';
 import { DefaClient, DefaError } from './defa';
 import { KiaClient, KiaError } from './kia';
+import { HemClient, HemError, whenText, type HemServer } from './hem';
 import { ageText, distanceM, PlatsClient, PlatsError, whereIs, type PlatsPerson, type Where } from './plats';
 import { deg } from './format';
 import type {
@@ -43,7 +44,7 @@ import { addFloor, addRoom, floorList, renameRoom as renameRoomLayout } from './
 import { SpotifyClient, SpotifyError, type SpotifyPlaylist } from './spotify';
 import { LarmClient, LarmError, type LarmEvent } from './larm';
 import { getLapp, lappFor, playLapp, setLapp } from './rostlapp';
-import { chime, notify, siren } from './sound';
+import { wakeTone, chime, notify, siren } from './sound';
 import { fetchSpotPrices, fetchWeather, pruneCache, staleWeather, weatherWord, ymd, type Weather } from './sources';
 import { Backend, emptyConversation } from './store';
 import {
@@ -116,6 +117,9 @@ interface Persisted {
   journal: StoredEntry[];
   permissions: Permission[];
   shopping: ShopItem[];
+  /** Inköpslistan som den senast stämde med servern, och dess id:n. */
+  shopSynced?: string;
+  shopKnown?: string[];
   events: StoredEvent[];
   timers: StoredTimer[];
   lights: Record<string, number>;
@@ -269,7 +273,18 @@ export class LocalBackend extends Backend {
   private presence: Record<string, boolean> = {};
   // Larmet: servern som iPad och telefoner delar, kameravakten och fördröjningarna.
   private larm: LarmClient;
-  private larmInfo = { available: true, error: '', phones: [] as string[], events: [] as LarmEvent[], codeSet: false };
+  private larmInfo = { available: true, error: '', phones: [] as string[], events: [] as LarmEvent[], codeSet: false, owners: [] as (string | null)[] };
+  // Telefonerna som brygga (kalender, inköpslista) och väckarklockan.
+  private hem: HemClient;
+  private hemInfo = { available: true, error: '' };
+  private hemData: HemServer | null = null;
+  private hemPolledAt = 0;
+  private hemBusy = false;
+  private shopTimer = 0;
+  /** Väckningar panelen redan påmint servern om, och bilar som redan förvärmts. */
+  private vackPoked = new Set<string>();
+  private preheated = new Set<string>();
+  private lastBeep = 0;
   private larmPolledAt = 0;
   private larmBusy = false;
   /** När panelen själv senast ändrade larmläget (ms), så att äldre serverläge inte skriver över. */
@@ -286,6 +301,7 @@ export class LocalBackend extends Backend {
     this.kia = new KiaClient(fetcher);
     this.plats = new PlatsClient(fetcher);
     this.larm = new LarmClient(fetcher);
+    this.hem = new HemClient(fetcher);
     this.defa = new DefaClient(fetcher);
     this.spotify = new SpotifyClient(fetcher);
     const now = new Date();
@@ -320,6 +336,7 @@ export class LocalBackend extends Backend {
     } catch {
       /* fullt */
     }
+    this.queueShop();
   }
 
   /** Ändra sparat läge, spara och rita om. */
@@ -362,6 +379,7 @@ export class LocalBackend extends Backend {
     void this.pollKia(true);
     void this.pollPlats();
     void this.pollLarm();
+    void this.pollHem();
     void this.pollMusic(true);
   }
 
@@ -411,6 +429,7 @@ export class LocalBackend extends Backend {
     // Larmet: tätt när det är larmat, så att telefonens beslut syns direkt.
     const armed = this.p.alarm !== 'disarmed' || this.state.alarm === 'pending' || this.state.alarm === 'triggered';
     if (now.getTime() - this.larmPolledAt > (armed ? 5_000 : 30_000)) void this.pollLarm();
+    this.vackTick(now.getTime());
     if (this.armingUntil && now.getTime() >= this.armingUntil) {
       this.armingUntil = 0;
       this.log('Bortalarmet är på. Kameran vakar.', 'Larmet');
@@ -721,6 +740,7 @@ export class LocalBackend extends Backend {
       claude: this.claudeHub(now),
       kia: this.kiaInfo,
       people: this.peopleViews(now),
+      vack: this.vackInfo(),
       plats: { ...this.platsInfo, home: this.home(), claudeSees: !!this.p.claudeSeesPlaces },
     };
   }
@@ -737,7 +757,7 @@ export class LocalBackend extends Backend {
       { name: 'DEFA-laddaren', ok: this.defaInfo.configured && !this.defaInfo.error, state: this.defaState() },
       { name: 'Musik (Spotify)', ok: this.music.connected && !this.music.error, state: !this.music.available ? 'Bara på den publicerade panelen' : !this.music.configured ? 'Inte kopplat' : !this.music.connected ? 'Inte inloggat' : this.music.error || `Inloggat${this.music.user ? ' som ' + this.music.user : ''}` },
       { name: 'Bilen (Kia)', ok: this.kiaInfo.configured && !this.kiaInfo.error, state: !this.kiaInfo.available ? 'Bara på den publicerade panelen' : !this.kiaInfo.configured ? 'Inte inloggat' : this.kiaInfo.error || `${this.kiaInfo.vehicles === 1 ? 'En bil' : this.kiaInfo.vehicles + ' bilar'} · ${this.kiaInfo.email ?? ''}` },
-      { name: 'Platser', ok: !this.platsInfo.error, state: !this.platsInfo.available ? 'Bara på den publicerade panelen' : this.platsInfo.error || (this.people.length ? `${this.people.length} ${this.people.length === 1 ? 'person' : 'personer'} · ${this.people.filter((p) => p.pos || p.stId).length} delar` : 'Ingen tillagd') },
+      { name: 'Telefonerna', ok: !this.platsInfo.error, state: !this.platsInfo.available ? 'Bara på den publicerade panelen' : this.platsInfo.error || (this.people.length ? `${this.people.length} ${this.people.length === 1 ? 'person' : 'personer'} · ${(this.hemData?.synk ?? []).length} synkar kalender och inköp` : 'Kalender, inköp, plats, hitta') },
       { name: 'Dreame och Nest', ok: (this.p.devices ?? []).some((d) => d.via === 'genvag'), state: 'Kortkommandon på iPaden' },
       { name: 'Larm och telefoner', ok: !!this.cfg.alarmCodeHash && this.larmInfo.phones.length > 0, state: !this.cfg.alarmCodeHash ? 'Ingen kod vald' : `${this.cfg.camera ? 'Kameran vakar när det är larmat' : 'Utan kamera'} · ${this.larmInfo.phones.length ? (this.larmInfo.phones.length === 1 ? 'en telefon får notiser' : this.larmInfo.phones.length + ' telefoner får notiser') : 'ingen telefon får notiser än'}` },
       { name: 'Lagring', ok: true, state: 'Bara på den här enheten' },
@@ -1234,11 +1254,17 @@ export class LocalBackend extends Backend {
   private calendar(now: Date) {
     const today = ymd(now);
     const tm = ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1));
-    const pick = (d: string): CalEvent[] =>
-      this.p.events
-        .filter((e) => e.date === d)
-        .sort((a, b) => a.time.localeCompare(b.time))
-        .map((e) => ({ id: e.id, time: e.time || 'Heldag', title: e.title }));
+    const pick = (d: string): CalEvent[] => {
+      const own: (CalEvent & { k: string })[] = this.p.events.filter((e) => e.date === d).map((e) => ({ id: e.id, time: e.time || 'Heldag', title: e.title, k: e.time || '00:00' }));
+      const phone = (this.hemData?.kalender ?? [])
+        .filter((e) => e.date === d && !own.some((o) => o.title.toLowerCase() === e.title.toLowerCase() && o.k === (e.time || '00:00')))
+        .map((e) => {
+          const ps = e.people.map((pid) => this.people.find((x) => x.id === pid)).filter(Boolean) as PlatsPerson[];
+          return { time: e.time || 'Heldag', title: e.title, k: e.time || '00:00', color: ps[0]?.color, who: ps.map((x) => x.name).join(' och ') };
+        });
+      // Heldagar först, sedan i tidsordning.
+      return [...own, ...phone].sort((a, b) => (a.time === 'Heldag' ? '' : a.k).localeCompare(b.time === 'Heldag' ? '' : b.k)).map(({ k: _k, ...e }) => e);
+    };
     const t = pick(today);
     const next = t.find((e) => e.time !== 'Heldag' && e.time > hhmm(now));
     return { today: t, tomorrow: pick(tm), note: next ? `Nästa i dag: ${next.title} kl ${next.time}.` : '' };
@@ -1630,6 +1656,97 @@ export class LocalBackend extends Backend {
     return { lat: v.lat, lon: v.lon, at: v.updated, text: dist < 150 ? 'Hemma' : `${whereIs({ pos: { lat: v.lat, lon: v.lon, acc: null, batt: null, event: '', at: now.getTime() }, present: null, home: this.home(), now: now.getTime() }).text.replace('Borta · ', '')}` };
   }
 
+  // ---- telefonerna som brygga och väckarklockan --------------------------------
+  private async pollHem(): Promise<void> {
+    if (this.hemBusy) return;
+    this.hemBusy = true;
+    this.hemPolledAt = Date.now();
+    try {
+      this.hemData = await this.hem.get();
+      this.hemInfo = { available: true, error: '' };
+      // Ändringar i panelen som inte hunnit fram skickas först; annars gäller serverns lista.
+      if (JSON.stringify(this.p.shopping) !== this.p.shopSynced) await this.pushShop();
+      else this.applyShop(this.hemData.handla);
+    } catch (err) {
+      const missing = err instanceof HemError && err.status === 404;
+      this.hemInfo = { available: !missing, error: missing ? '' : (err as Error).message };
+    } finally {
+      this.hemBusy = false;
+      this.refreshState();
+    }
+  }
+
+  private applyShop(list: { id: string; name: string; done: boolean }[]): void {
+    const items = list.map((x) => ({ id: x.id, name: x.name, done: x.done }));
+    const json = JSON.stringify(items);
+    this.p.shopKnown = items.map((x) => x.id);
+    if (json === JSON.stringify(this.p.shopping) && json === this.p.shopSynced) return;
+    this.p.shopping = items;
+    this.p.shopSynced = json;
+    this.save();
+  }
+
+  /** Inköpslistan ändrades i panelen: skicka den till servern strax (telefonerna hämtar den där). */
+  private queueShop(): void {
+    if (!this.hemData || !this.hemInfo.available || this.shopTimer) return;
+    if (JSON.stringify(this.p.shopping) === this.p.shopSynced) return;
+    this.shopTimer = window.setTimeout(() => {
+      this.shopTimer = 0;
+      void this.pushShop().then(() => this.refreshState());
+    }, 800);
+  }
+
+  private async pushShop(): Promise<void> {
+    try {
+      const r = await this.hem.putShop(this.p.shopping, this.p.shopKnown ?? []);
+      this.applyShop(r.handla);
+    } catch (err) {
+      this.hemInfo.error = (err as Error).message;
+    }
+  }
+
+  private vackInfo() {
+    const list = (this.hemData?.vack ?? []).filter((v) => !(v.label === 'Prov' && !v.on && !v.ring));
+    const ringing = list.find((v) => v.ring) ?? null;
+    return { available: this.hemInfo.available && !!this.hemData, error: this.hemInfo.error, list, ringing, panelSound: !!ringing && !ringing.ring?.ok };
+  }
+
+  /** Varje sekund: ringa på panelen, påminna servern när det är dags, förvärma bilen. */
+  private vackTick(now: number): void {
+    const list = this.hemData?.vack ?? [];
+    const ringing = list.find((v) => v.ring);
+    const soon = list.some((v) => (v.next && v.next - now < 90_000) || (v.snooze && v.snooze - now < 90_000));
+    const every = ringing ? 5_000 : soon ? 10_000 : 30_000;
+    if (now - this.hemPolledAt > every && (typeof document === 'undefined' || document.visibilityState !== 'hidden' || ringing || soon)) void this.pollHem();
+    // Servern ringer av sig själv (Cloudflare). Panelen påminner också, ifall den inte hann.
+    for (const v of list) {
+      const due = v.snooze && v.snooze <= now ? v.snooze : v.next && v.next <= now ? v.next : 0;
+      const key = `${v.id}:${due}`;
+      if (due && now - due < 5 * 60_000 && !this.vackPoked.has(key)) {
+        this.vackPoked.add(key);
+        void this.hem.due(v.id).then(() => this.pollHem(), () => undefined);
+      }
+      // Förvärm bilen en kvart före väckningen när det är kallt ute.
+      const pre = `${v.id}:${v.next}`;
+      if (v.preheat && v.next && v.next - now < 15 * 60_000 && v.next > now && !this.preheated.has(pre)) {
+        this.preheated.add(pre);
+        const out = this.weather?.now ?? null;
+        const car = (this.p.devices ?? []).find((d) => d.via === 'kia');
+        if (car && out !== null && out < 2) {
+          void this.control(car.id, 'kia:climate:on', 'Väckarklockan').then((err) => {
+            this.mut(() => this.log(err ? `Väckarklockan försökte förvärma ${car.name}: ${err}` : `Det är ${Math.round(out)}° ute. ${car.name} förvärms inför väckningen ${whenText(v.next!, now)}.`, 'Väckarklockan'));
+          });
+        }
+      }
+    }
+    // Panelen spelar själv när ingen högtalare valts eller högtalaren inte svarade.
+    if (ringing?.ring && !ringing.ring.ok && now - this.lastBeep > 3_000) {
+      this.lastBeep = now;
+      const level = ringing.ramp ? Math.min(1, 0.2 + (now - ringing.ring.at) / 180_000) : 1;
+      wakeTone(ringing.sound.kind === 'ton' ? ringing.sound.ton : 'mjuk', level * (ringing.volume / 100) * 1.4);
+    }
+  }
+
   private async pollPlats(): Promise<void> {
     if (this.platsBusy) return;
     this.platsBusy = true;
@@ -1666,6 +1783,8 @@ export class LocalBackend extends Backend {
         pos: p.pos ? { lat: p.pos.lat, lon: p.pos.lon, acc: p.pos.acc } : null,
         presence: !!p.stId,
         stId: p.stId ?? null,
+        phones: this.larmInfo.owners.filter((o) => o === p.id).length,
+        synkAt: this.hemData?.synk.find((x) => x.person === p.id)?.at ?? null,
       };
     });
   }
@@ -1973,7 +2092,7 @@ export class LocalBackend extends Backend {
     this.larmPolledAt = Date.now();
     try {
       const r = await this.larm.get();
-      this.larmInfo = { ...this.larmInfo, available: true, error: '', phones: r.phones, events: r.events, codeSet: r.codeSet };
+      this.larmInfo = { ...this.larmInfo, available: true, error: '', phones: r.phones, events: r.events, codeSet: r.codeSet, owners: (r.telefoner ?? []).map((t) => t.person) };
       if (!r.codeSet && this.cfg.alarmCodeHash) void this.larm.setCode(this.cfg.alarmCodeHash).catch(() => undefined);
       // Någon ändrade läget från telefonen.
       if (r.mode !== this.p.alarm && r.since > this.alarmChangedAt && r.by && r.by !== 'panelen') {
@@ -2348,6 +2467,71 @@ export class LocalBackend extends Backend {
       this.camStatus = { text, ok };
       if (!ok && this.p.alarm !== 'disarmed' && /tillåten|kunde inte|ger inte/.test(text)) this.log(text, 'Larmet');
       this.refreshState();
+    },
+    findPhone: async (pid) => {
+      const p = this.people.find((x) => x.id === pid);
+      const name = p?.name ?? 'Telefonen';
+      try {
+        const r = await this.larm.find(pid, this.cfg.name || 'panelen');
+        this.mut(() => this.log(`Panelen fick ${name}s telefon att låta.`, 'I panelen'));
+        return `Det plingar nu i ${name}s telefon${r.sent > 1 ? 'er' : ''}.`;
+      } catch (err) {
+        return '!' + (err as Error).message;
+      }
+    },
+    shortcutUrls: async (pid) => {
+      try {
+        return await this.hem.shortcut(pid);
+      } catch (err) {
+        return (err as Error).message;
+      }
+    },
+    saveVack: async (v) => {
+      try {
+        const r = await this.hem.saveAlarm(v);
+        const n = r.vack;
+        this.mut(() => this.log(`Väckarklockan ${n.time}${n.label ? ' (' + n.label + ')' : ''} ${v.id ? 'ändrades' : 'ställdes'}${n.next ? ', ringer ' + whenText(n.next, Date.now()) : ''}.`, 'I panelen'));
+        await this.pollHem();
+        return '';
+      } catch (err) {
+        return (err as Error).message;
+      }
+    },
+    removeVack: async (vid) => {
+      await this.hem.removeAlarm(vid).catch(() => undefined);
+      await this.pollHem();
+    },
+    stopVack: async (vid, snooze) => {
+      const v = this.hemData?.vack.find((x) => x.id === vid);
+      if (v && this.hemData) v.ring = null; // tyst direkt, servern hinner ikapp
+      this.refreshState();
+      await this.hem.stop(vid, snooze).catch(() => undefined);
+      if (v) this.mut(() => this.log(snooze ? `Väckarklockan snoozar 9 minuter.` : `Väckarklockan ${v.time} stängdes av.`, 'I panelen'));
+      await this.pollHem();
+    },
+    skipVack: async (vid) => {
+      await this.hem.skip(vid).catch(() => undefined);
+      await this.pollHem();
+    },
+    testVack: async (v) => {
+      if (!v.sound || v.sound.kind === 'ton' || !v.speaker) {
+        wakeTone(v.sound?.kind === 'ton' ? v.sound.ton : 'mjuk', 0.8);
+        return '';
+      }
+      // Provet sparas som en avstängd väckarklocka och tas bort efteråt.
+      try {
+        const r = await this.hem.saveAlarm({ ...v, id: undefined, on: false, label: 'Prov' });
+        try {
+          await this.hem.test(r.vack.id);
+          window.setTimeout(() => void this.hem.stop(r.vack.id, false, true).finally(() => void this.hem.removeAlarm(r.vack.id).then(() => this.pollHem())), 12_000);
+          return '';
+        } catch (err) {
+          await this.hem.removeAlarm(r.vack.id).catch(() => undefined);
+          return (err as Error).message;
+        }
+      } catch (err) {
+        return (err as Error).message;
+      }
     },
     notifyPhones: async (title, body) => {
       try {

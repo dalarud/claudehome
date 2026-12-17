@@ -14,6 +14,7 @@
 //   POST   /plats/rapport/:nyckel {lat, lon, acc?, batt?, event?}  ← från telefonen (ingen kaka)
 
 import { getStore } from '@netlify/blobs';
+import { pushTo } from './larm.ts';
 
 type Pos = { lat: number; lon: number; acc: number | null; batt: number | null; event: string; at: number };
 type Person = { id: string; name: string; color: string; token: string; stId: string | null; pos: Pos | null; created: number };
@@ -58,6 +59,31 @@ async function body(req: Request): Promise<Record<string, unknown>> {
   }
 }
 
+/**
+ * Delarna hjälper varandra: den som lämnar hemmet får inköpslistan i telefonen,
+ * och när sista personen gått utan att larmet är på kommer en påminnelse.
+ */
+async function whenLeaving(p: Person, people: Person[], origin: string): Promise<void> {
+  const hem = getStore({ name: 'hem', consistency: 'strong' });
+  const nudges = ((await hem.get('nudges', { type: 'json' })) as Record<string, number> | null) ?? {};
+  const now = Date.now();
+  const list = ((await hem.get('handla', { type: 'json' })) as { name: string; done: boolean }[] | null) ?? [];
+  const open = list.filter((x) => !x.done).map((x) => x.name);
+  if (open.length && now - (nudges[`shop:${p.id}`] ?? 0) > 3 * 3600_000) {
+    nudges[`shop:${p.id}`] = now;
+    const more = open.length > 6 ? ` och ${open.length - 6} till` : '';
+    await pushTo(origin, { title: 'Inköpslistan', body: `${open.slice(0, 6).join(', ')}${more}.`, tag: 'handla' }, p.id);
+  }
+  const home = (x: Person) => x.pos && !/^l[äa]mna/i.test(x.pos.event) && now - x.pos.at < 12 * 3600_000;
+  const larm = ((await getStore({ name: 'larm', consistency: 'strong' }).get('state', { type: 'json' })) as { mode?: string } | null) ?? {};
+  const sharing = people.filter((x) => x.pos);
+  if (sharing.length > 1 && !sharing.some(home) && (larm.mode ?? 'disarmed') === 'disarmed' && now - (nudges.away ?? 0) > 3 * 3600_000) {
+    nudges.away = now;
+    await pushTo(origin, { title: 'Alla har gått', body: 'Larmet är av. Tryck för att slå på bortalarmet.', url: '/#/mobil', tag: 'borta' }, null);
+  }
+  await hem.setJSON('nudges', nudges);
+}
+
 export default async (req: Request) => {
   const url = new URL(req.url);
   const parts = url.pathname.replace(/\/+$/, '').split('/').slice(2); // efter /plats
@@ -87,6 +113,7 @@ export default async (req: Request) => {
       at: Date.now(),
     };
     await save(people);
+    if (/^l[äa]mna/i.test(p.pos.event)) await whenLeaving(p, people, url.origin).catch(() => undefined);
     return json({ ok: true, name: p.name });
   }
 

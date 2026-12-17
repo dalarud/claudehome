@@ -5,9 +5,10 @@ import { PERSON_COLORS, PlatsClient, type PlatsPerson } from '../data/plats';
 import { SmartThingsClient, type StServerStatus } from '../data/smartthings';
 import { SpotifyClient, type SpotifyStatus } from '../data/spotify';
 import { parseKoppla, type What } from '../data/koppla';
+import { HemClient } from '../data/hem';
 import { shared, tokens } from '../styles';
 
-const TITLE: Record<What, string> = { spotify: 'Spotify', smartthings: 'SmartThings', defa: 'DEFA-laddaren', kia: 'Bilen (Kia)', platser: 'Dela min plats' };
+const TITLE: Record<What, string> = { spotify: 'Spotify', smartthings: 'SmartThings', defa: 'DEFA-laddaren', kia: 'Bilen (Kia)', platser: 'Din telefon' };
 
 /**
  * Koppla på telefonen. Hit kommer man genom att skanna QR-koden på paddan.
@@ -23,7 +24,12 @@ export class ChKoppla extends LitElement {
     busy: { state: true },
     f: { state: true },
     person: { state: true },
+    urls: { state: true },
+    open: { state: true },
   };
+  urls: { synk: string; handla: string; plats: string } | null = null;
+  /** Vilket steg som är utfällt. */
+  open = 'synk';
   hash = location.hash;
   st: SpotifyStatus | StServerStatus | DefaServerStatus | KiaServerStatus | null = null;
   msg = '';
@@ -38,6 +44,7 @@ export class ChKoppla extends LitElement {
   private defa = new DefaClient();
   private kia = new KiaClient();
   private plats = new PlatsClient();
+  private hem = new HemClient();
 
   static styles = [
     tokens,
@@ -72,6 +79,9 @@ export class ChKoppla extends LitElement {
       .sw { display: flex; gap: 10px; }
       .sw button { width: 44px; min-height: 44px; height: 44px; border-radius: 22px; padding: 0; border: 2px solid transparent; }
       .sw button[aria-pressed='true'] { border-color: var(--text); }
+      .stephead { justify-content: space-between !important; border: none !important; padding: 0 !important; min-height: 48px; text-align: left !important; font-size: 22px; color: var(--text2); }
+      .stephead > span:first-child { display: flex; flex-direction: column; gap: 2px; font-size: 17px; }
+      .stephead b { font-weight: 500; color: var(--text); }
     `,
   ];
 
@@ -110,10 +120,22 @@ export class ChKoppla extends LitElement {
       else if (k.what === 'smartthings') this.st = await this.smart.status();
       else if (k.what === 'defa') this.st = await this.defa.status();
       else if (k.what === 'kia') this.st = await this.kia.status();
-      else if (k.id) this.person = await this.plats.get(k.id);
+      else if (k.id) await this.me(await this.plats.get(k.id));
     } catch (e) {
       this.msg = (e as Error).message;
     }
+  }
+
+  /** Den här telefonen hör till personen: kom ihåg det (notiser) och hämta Genvägens adresser. */
+  private async me(p: PlatsPerson) {
+    this.person = p;
+    try {
+      localStorage.setItem('ch-jag', p.id);
+      localStorage.setItem('claude-home-phone-name', p.name);
+    } catch {
+      /* privat läge */
+    }
+    this.urls = await this.hem.shortcut(p.id).catch(() => (p.url ? { synk: '', handla: '', plats: p.url } : null));
   }
 
   private async run(fn: () => Promise<unknown>) {
@@ -222,23 +244,53 @@ export class ChKoppla extends LitElement {
         <span class="txt">Lägg till dig själv på familjens karta. Sedan ställer du in delningen i den här telefonen; du bestämmer själv och kan stänga av den när som helst.</span>
         ${this.field('name', 'Ditt namn', { ac: 'given-name' })}
         <div class="sw" role="group" aria-label="Färg">${PERSON_COLORS.map((c) => html`<button style="background:${c}" aria-label="Färg" aria-pressed=${this.f.color === c ? 'true' : 'false'} @click=${() => (this.f = { ...this.f, color: c })}></button>`)}</div>
-        <button class="primary" ?disabled=${!name || this.busy} @click=${() => this.run(async () => { const n = await this.plats.add(name, this.f.color); this.person = n.url ? n : await this.plats.get(n.id); })}>${this.busy ? 'Lägger till …' : 'Lägg till mig'}</button>
+        <button class="primary" ?disabled=${!name || this.busy} @click=${() => this.run(async () => { const n = await this.plats.add(name, this.f.color); await this.me(n.url ? n : await this.plats.get(n.id)); })}>${this.busy ? 'Lägger till …' : 'Lägg till mig'}</button>
       </div>`;
     }
-    const url = p.url ?? '';
-    return html`<div class="card">
-      <span class="txt">${p.name}, så här delar du din plats. Adressen är personlig – dela den inte vidare.</span>
-      <div class="url">${url}</div>
-      <button class="primary" @click=${() => void navigator.clipboard?.writeText(url).then(() => (this.msg = ''), () => undefined)}>Kopiera adressen</button>
-      <ol>
-        <li>Öppna <b>Genvägar</b> → <b>Automatisering</b> → <b>+</b> → <b>Lämna</b>. Välj hemadressen och ”Kör omedelbart”.</li>
-        <li>Lägg till <b>Hämta aktuell plats</b>.</li>
-        <li>Lägg till <b>Hämta innehåll från URL</b>, klistra in adressen. Metod <b>POST</b>, brödtext <b>JSON</b>: <b>lat</b> = Aktuell plats › Latitud, <b>lon</b> = Aktuell plats › Longitud, <b>event</b> = lämnar.</li>
-        <li>Gör likadant med <b>Anländer</b> (event = kommer), och gärna <b>Tid på dagen</b> varje timme så att kartan hålls färsk.</li>
-      </ol>
-      <a class="btn" href="shortcuts://">Öppna Genvägar</a>
-      <span class="muted">Panelen sparar bara senaste positionen, ingen historik. Stäng av automationerna för att sluta dela.</span>
+    const u = this.urls;
+    const copy = (t: string) => html`<div class="url">${t}</div><button @click=${() => void navigator.clipboard?.writeText(t)}>Kopiera adressen</button>`;
+    const step = (key: string, title: string, sub: string, body: unknown) => html`<div class="card">
+      <button class="stephead" aria-expanded=${this.open === key ? 'true' : 'false'} @click=${() => (this.open = this.open === key ? '' : key)}>
+        <span><b>${title}</b><span class="muted">${sub}</span></span><span aria-hidden="true">${this.open === key ? '–' : '+'}</span></button>
+      ${this.open === key ? body : nothing}
     </div>`;
+    return html`<div class="card"><span class="txt">${p.name}, den här telefonen blir nu en del av hemmet. Ingen Apple-inloggning lämnar telefonen: en Genväg skickar det som behövs till panelen, och du bestämmer vad.</span>
+        <span class="muted">Adresserna nedan är personliga. Dela dem inte vidare.</span></div>
+      ${step('synk', '1. Kalender och inköpslista', 'Synkar med Kalender och Påminnelser', html`
+        <span class="txt">Skapa en Genväg som heter <b>Synka hemmet</b>. Den skickar de kommande två veckorna i dina kalendrar och listan <b>Inköp</b> i Påminnelser, och lägger in det som lagts till på panelen.</span>
+        ${u?.synk ? copy(u.synk) : html`<span class="muted">Hämtar adressen …</span>`}
+        <ol>
+          <li><b>Hitta kalenderhändelser</b> där <b>Startdatum</b> är inom <b>de närmaste 14 dagarna</b>.</li>
+          <li><b>Upprepa med varje</b> och i den en <b>Text</b>: <b>Startdatum | Slutdatum | Titel | Kalender</b>. Tryck på Startdatum och Slutdatum och välj datumformat <b>ISO 8601</b>.</li>
+          <li><b>Hitta påminnelser</b> där <b>Lista</b> är <b>Inköp</b> och <b>Är slutförd</b> är av. (Skapa listan Inköp i Påminnelser om den saknas; dela den gärna med familjen.)</li>
+          <li><b>Hämta innehåll från URL</b> med adressen ovan. Metod <b>POST</b>, brödtext <b>JSON</b>: <b>kalender</b> = Upprepa-resultat, <b>inkop</b> = Påminnelser.</li>
+          <li><b>Hämta ordboksvärde</b> <b>lagg_till</b> → <b>Upprepa med varje</b> → <b>Lägg till ny påminnelse</b> (Upprepa-objekt) i listan Inköp.</li>
+          <li>Valfritt: <b>Hämta ordboksvärde</b> <b>klara</b> → <b>Upprepa med varje</b> → <b>Hitta påminnelser</b> med den titeln i Inköp → <b>Ändra påminnelse</b>, markera som slutförd. Då bockas det av här också när någon bockar av på panelen.</li>
+        </ol>
+        <span class="txt">Sedan under <b>Automatisering</b>: kör <b>Synka hemmet</b> när appen <b>Påminnelser</b> eller <b>Kalender</b> stängs, och på morgonen och eftermiddagen (<b>Tid på dagen</b>). Välj ”Kör omedelbart”.</span>
+        <a class="btn" href="shortcuts://">Öppna Genvägar</a>
+        <span class="muted">Vill du bara visa vissa kalendrar: lägg till ett filter på Kalender i steg 1. Panelen sparar två veckor framåt och inget annat.</span>`)}
+      ${step('siri', '2. Siri och inköpslistan', '”Lägg till mjölk på Inköp”', html`
+        <span class="txt">Säg till Siri: <b>”Lägg till mjölk på Inköp”</b>. Den hamnar i Påminnelser och kommer till panelen nästa gång Genvägen körs.</span>
+        <span class="txt">Direkt till panelen, utan Påminnelser: en Genväg <b>Handla</b> med <b>Fråga efter text</b> → <b>Hämta innehåll från URL</b> med adressen nedan, metod <b>POST</b>, JSON <b>vara</b> = Angiven indata. Utan POST (vanlig hämtning) svarar samma adress med listan, för ”Vad ska vi handla?”.</span>
+        ${u?.handla ? copy(u.handla) : nothing}
+        <span class="txt">Den som lämnar hemmet får inköpslistan som notis, om något står på den.</span>`)}
+      ${step('notis', '3. Notiser och Hitta mobilen', 'Så att panelen kan nå just den här telefonen', html`
+        <ol>
+          <li>Tryck på <b>Dela</b> i Safari → <b>Lägg till på hemskärmen</b>.</li>
+          <li>Öppna Claude Home från hemskärmen, ange panelens kod och tryck <b>Slå på notiser</b>.</li>
+        </ol>
+        <span class="txt">Då kan panelen få den här telefonen att låta (Hitta mobilen), skicka utrop, larm, inköpslistan när du går och säga till om väckarklockans högtalare inte svarar.</span>
+        <a class="btn" href="/#/mobil">Öppna telefonvyn</a>`)}
+      ${step('plats', '4. Var du är', 'Hemma, borta och på kartan', html`
+        <span class="txt">Görs med automationer i Genvägar. Panelen sparar bara senaste positionen, ingen historik.</span>
+        ${u?.plats || p.url ? copy(u?.plats || p.url || '') : nothing}
+        <ol>
+          <li><b>Automatisering</b> → <b>+</b> → <b>Lämna</b>. Välj hemadressen och ”Kör omedelbart”.</li>
+          <li><b>Hämta aktuell plats</b>.</li>
+          <li><b>Hämta innehåll från URL</b> med adressen. Metod <b>POST</b>, JSON: <b>lat</b> = Aktuell plats › Latitud, <b>lon</b> = Aktuell plats › Longitud, <b>event</b> = lämnar.</li>
+          <li>Likadant med <b>Anländer</b> (event = kommer). Lägg gärna till <b>Kör genväg › Synka hemmet</b> i båda.</li>
+        </ol>`)}`;
   }
 
   render() {

@@ -12,6 +12,7 @@ import kia from '../netlify/edge-functions/kia';
 import plats from '../netlify/edge-functions/plats';
 import larm from '../netlify/edge-functions/larm';
 import spotify from '../netlify/edge-functions/spotify';
+import hem, { hemTick } from '../netlify/edge-functions/hem';
 
 interface Env {
   HOME: DurableObjectNamespace<HomeStore>;
@@ -33,9 +34,10 @@ const API: [RegExp, Handler][] = [
   [/^\/plats(\/|$)/, plats as Handler],
   [/^\/larm(\/|$)/, larm as Handler],
   [/^\/spotify(\/|$)/, spotify as Handler],
+  [/^\/hem(\/|$)/, hem as Handler],
 ];
-/** Sådant som hämtas utan kaka (hemskärmsikonen, telefonernas platsrapporter). */
-const OPEN = /^\/(manifest\.webmanifest$|icons\/|plats\/rapport\/)/;
+/** Sådant som hämtas utan kaka (hemskärmsikonen, telefonernas Genvägar med egen nyckel). */
+const OPEN = /^\/(manifest\.webmanifest$|icons\/|plats\/rapport\/|hem\/g\/)/;
 
 function useEnv(env: Env) {
   (globalThis as unknown as { Netlify: unknown }).Netlify = { env: { get: (k: string) => (typeof env[k] === 'string' ? (env[k] as string) : undefined) } };
@@ -117,9 +119,23 @@ export class HomeStore extends DurableObject<Env> implements Backend {
   async kvDelete(key: string): Promise<void> {
     await this.ctx.storage.delete(key);
   }
-  async fetch(req: Request): Promise<Response> {
+  private inside() {
     useEnv(this.env);
     setBackend({ kvGet: (k) => this.kvGet(k), kvPut: (k, v) => this.kvPut(k, v), kvDelete: (k) => this.kvDelete(k) });
+    // Väckarklockan (hem.ts) planerar nästa väckning här.
+    (globalThis as unknown as { __hemSchedule: (at: number | null) => Promise<void> }).__hemSchedule = async (at) => {
+      if (at) await this.ctx.storage.setAlarm(Math.max(at, Date.now() + 1000));
+      else await this.ctx.storage.deleteAlarm();
+    };
+  }
+  /** Durable Objects väckning: ring, snooza, höj volymen, och planera nästa. */
+  async alarm(): Promise<void> {
+    this.inside();
+    const next = await hemTick();
+    if (next) await this.ctx.storage.setAlarm(Math.max(next, Date.now() + 1000));
+  }
+  async fetch(req: Request): Promise<Response> {
+    this.inside();
     const path = new URL(req.url).pathname;
     const h = API.find(([re]) => re.test(path))?.[1];
     if (!h) return new Response('Finns inte.', { status: 404 });

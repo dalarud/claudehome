@@ -2,7 +2,7 @@ import '../components/ch-par';
 import { css, html, nothing } from 'lit';
 import type { SourceStatus } from '../data/model';
 import { check, spark } from '../icons';
-import { PERSON_COLORS } from '../data/plats';
+import { ageText, PERSON_COLORS } from '../data/plats';
 import { shared, tokens } from '../styles';
 import { View } from './base';
 
@@ -14,7 +14,7 @@ const ST_MSG: Record<string, string> = {
 
 const PRIVACY = ['Inloggningar sparas på panelens server, aldrig i webbläsaren', 'Ljud sparas aldrig', 'Kameran tittar bara när larmet är på; bilder raderas efter två dygn', 'Ingen reklam, ingen dataförsäljning'];
 
-type Pick = 'Musik (Spotify)' | 'SmartThings' | 'DEFA-laddaren' | 'Bilen (Kia)' | 'Platser' | 'Dreame och Nest' | 'Claude' | 'Panelen';
+type Pick = 'Musik (Spotify)' | 'SmartThings' | 'DEFA-laddaren' | 'Bilen (Kia)' | 'Telefonerna' | 'Dreame och Nest' | 'Claude' | 'Panelen';
 
 /** Kopplingar: allt panelen hämtar från eller styr, och husets hälsa. */
 export class ChKopplingar extends View {
@@ -126,7 +126,7 @@ export class ChKopplingar extends View {
     }
     const v = location.hash.match(/[?&]valj=([^&]+)/);
     if (v) {
-      const map: Record<string, Pick> = { spotify: 'Musik (Spotify)', smartthings: 'SmartThings', defa: 'DEFA-laddaren', kia: 'Bilen (Kia)', platser: 'Platser', dreame: 'Dreame och Nest', claude: 'Claude', panelen: 'Panelen' };
+      const map: Record<string, Pick> = { spotify: 'Musik (Spotify)', smartthings: 'SmartThings', defa: 'DEFA-laddaren', kia: 'Bilen (Kia)', platser: 'Telefonerna', dreame: 'Dreame och Nest', claude: 'Claude', panelen: 'Panelen' };
       const k = map[decodeURIComponent(v[1])];
       if (k) this.pick = k;
       history.replaceState(null, '', '#/kopplingar');
@@ -192,13 +192,13 @@ export class ChKopplingar extends View {
     if (i.action === 'Hemmet' || i.action === 'Maskiner') return go('#/hemmet');
     if (i.action === 'Inställningar') return go('#/installningar');
     if (i.action === 'Kopplingar')
-      return html`<div class="row"><span>${i.text}</span><button class="btn2" @click=${() => (this.pick = i.id === 'defa' ? 'DEFA-laddaren' : i.id.startsWith('kia') ? 'Bilen (Kia)' : i.id.startsWith('plats') ? 'Platser' : 'SmartThings')}>Visa</button></div>`;
+      return html`<div class="row"><span>${i.text}</span><button class="btn2" @click=${() => (this.pick = i.id === 'defa' ? 'DEFA-laddaren' : i.id.startsWith('kia') ? 'Bilen (Kia)' : i.id.startsWith('plats') ? 'Telefonerna' : 'SmartThings')}>Visa</button></div>`;
     if (i.action === 'Försök igen' && this.actions.refresh) return html`<div class="row"><span>${i.text}</span><button class="btn2" @click=${() => this.actions.refresh?.()}>${i.action}</button></div>`;
     return html`<div class="row"><span>${i.text}</span><a class="btn2" href="#/samtal" @click=${() => this.actions.ask(i.text)}>${i.action}</a></div>`;
   }
 
   private card(c: SourceStatus) {
-    const map: Record<string, Pick> = { 'Musik (Spotify)': 'Musik (Spotify)', SmartThings: 'SmartThings', 'DEFA-laddaren': 'DEFA-laddaren', 'Bilen (Kia)': 'Bilen (Kia)', Platser: 'Platser', 'Dreame och Nest': 'Dreame och Nest', Claude: 'Claude' };
+    const map: Record<string, Pick> = { 'Musik (Spotify)': 'Musik (Spotify)', SmartThings: 'SmartThings', 'DEFA-laddaren': 'DEFA-laddaren', 'Bilen (Kia)': 'Bilen (Kia)', Telefonerna: 'Telefonerna', 'Dreame och Nest': 'Dreame och Nest', Claude: 'Claude' };
     const p = map[c.name];
     const inner = html`<span style="font-size:16px;display:flex;align-items:center;gap:8px;white-space:nowrap;overflow:hidden"><i class="dot ${c.ok ? 'ok' : ''}"></i>${c.name}</span><span class="muted">${c.state}</span>`;
     return p
@@ -375,35 +375,29 @@ export class ChKopplingar extends View {
 
   private howTo(name: string, url: string, id = '') {
     return html`<div class="tile" style="background:var(--surface2);gap:10px">
-      <span style="font-size:17px">Så delar ${name} sin plats</span>
-      <span class="txt">Görs i ${name}s egen iPhone, av ${name}. Skanna koden med ${name}s telefon, så finns adressen och stegen där. Adressen är personlig – dela den bara med ${name}.</span>
+      <span style="font-size:17px">Koppla ${name}s telefon</span>
+      <span class="txt">Skanna koden med ${name}s iPhone. Där finns stegen: Genvägen som synkar kalender och inköpslistan, Siri, notiser och plats. Allt görs i telefonen, av ${name}.</span>
       ${id ? html`<ch-par what=${'platser-' + id} label=${'QR-kod till ' + name + 's telefon'}></ch-par>` : nothing}
+      <span class="muted">Platsadressen, om den behövs här:</span>
       <div class="url">${url}</div>
-      <div class="ctl"><button class="btn2 small" @click=${() => void navigator.clipboard?.writeText(url)}>Kopiera adressen</button></div>
-      <ol>
-        <li>Öppna <b>Genvägar</b> → <b>Automatisering</b> → <b>+</b> → <b>Lämna</b>. Välj hemadressen, ”Kör omedelbart”.</li>
-        <li>Lägg till åtgärden <b>Hämta aktuell plats</b>.</li>
-        <li>Lägg till <b>Hämta innehåll från URL</b> med adressen ovan. Metod <b>POST</b>, brödtext <b>JSON</b> med fälten <b>lat</b> = Aktuell plats › Latitud och <b>lon</b> = Aktuell plats › Longitud. Lägg gärna till <b>event</b> = lämnar.</li>
-        <li>Gör likadant med <b>Anländer</b> (event = kommer) och gärna en automation <b>Tid på dagen</b> varje timme, så att kartan hålls färsk.</li>
-      </ol>
-      <span class="txt" style="color:var(--text3)">Vill ${name} sluta dela: stäng av automationerna i Genvägar. Panelen sparar bara senaste positionen, ingen historik.</span>
-      <button class="btn2 small" @click=${() => (this.showUrl = null)}>Klar</button>
+      <div class="ctl"><button class="btn2 small" @click=${() => void navigator.clipboard?.writeText(url)}>Kopiera</button><button class="btn2 small" @click=${() => (this.showUrl = null)}>Klar</button></div>
     </div>`;
   }
 
   private platsPanel() {
     const pl = this.state.plats;
     if (!pl?.available)
-      return html`<section class="tile"><h2>Platser</h2><span class="txt">Platser går via panelens server och fungerar på den publicerade panelen, inte i utvecklingsläget.</span></section>`;
+      return html`<section class="tile"><h2>Telefonerna</h2><span class="txt">Telefonerna går via panelens server och fungerar på den publicerade panelen, inte i utvecklingsläget.</span></section>`;
     const people = this.state.people ?? [];
     const choices = this.actions.presenceChoices?.() ?? [];
     return html`<section class="tile">
-      <h2>Platser</h2>
-      <span class="txt">Var familjen är: hemma eller borta, och på kartan. Hemma/borta kan komma från SmartThings-appens närvaro; kartan kräver att var och en slår på delning i sin egen telefon.</span>
+      <h2>Telefonerna</h2>
+      <span class="txt">Var och ens iPhone är bryggan till hemmet. En QR-kod och en Genväg per telefon ger panelen kalendrarna, inköpslistan i Påminnelser, var man är och möjligheten att få telefonen att låta. Ingen Apple-inloggning behövs; Apple släpper inte in andra appar, så telefonen skickar själv det ni väljer.</span>
       ${pl.error ? html`<span class="err">${pl.error}</span>` : nothing}
       ${people.map((p) => html`<div class="person">
           <span class="av" style="background:${p.color}">${p.initial}</span>
-          <span class="grow"><span style="font-size:17px">${p.name}</span><span class="muted">${p.text}${p.age ? ` · ${p.age}` : ''}</span></span>
+          <span class="grow"><span style="font-size:17px">${p.name}</span><span class="muted">${p.text}${p.age ? ` · ${p.age}` : ''}</span>
+            <span class="muted">${[p.synkAt ? `kalender och inköp synkade ${ageText(p.synkAt, this.state.now.getTime())}` : 'kalender och inköp: inte inställt', p.phones ? 'notiser på' : 'inga notiser'].join(' · ')}</span></span>
           <button class="btn2 small" @click=${() => this.openUrl(p.id, p.name)}>Telefonen</button>
         </div>
         ${this.showUrl?.id === p.id ? this.howTo(p.name, this.showUrl.url, p.id) : nothing}
@@ -421,7 +415,7 @@ export class ChKopplingar extends View {
         </div>`)}
       ${this.showUrl && !people.some((p) => p.id === this.showUrl?.id) ? this.howTo(this.showUrl.name, this.showUrl.url, this.showUrl.id) : nothing}
       <span class="label" style="margin-top:6px">Lägg till person</span>
-      <span class="txt">Enklast: skanna koden med den nya personens telefon. Hen skriver sitt namn där och får plats-delningen inställd i samma telefon.</span>
+      <span class="txt">Enklast: skanna koden med den nya personens telefon. Hen skriver sitt namn där och får allt inställt i samma telefon.</span>
       <ch-par what="platser" label="Lägg till med telefonen" @poll=${() => this.actions.recheck?.('platser')}></ch-par>
       <span class="label">Eller här på paddan</span>
       <label>Namn<input .value=${this.newName} maxlength="24" @input=${(e: Event) => (this.newName = (e.target as HTMLInputElement).value)} /></label>
@@ -498,7 +492,7 @@ export class ChKopplingar extends View {
           </div>
         </main>
         <aside>
-          ${cur === 'Musik (Spotify)' ? this.spotifyPanel() : cur === 'SmartThings' ? this.stPanel() : cur === 'DEFA-laddaren' ? this.defaPanel() : cur === 'Bilen (Kia)' ? this.kiaPanel() : cur === 'Platser' ? this.platsPanel() : cur === 'Dreame och Nest' ? this.shortcutsPanel() : cur === 'Claude' ? this.claudePanel() : this.panelPanel()}
+          ${cur === 'Musik (Spotify)' ? this.spotifyPanel() : cur === 'SmartThings' ? this.stPanel() : cur === 'DEFA-laddaren' ? this.defaPanel() : cur === 'Bilen (Kia)' ? this.kiaPanel() : cur === 'Telefonerna' ? this.platsPanel() : cur === 'Dreame och Nest' ? this.shortcutsPanel() : cur === 'Claude' ? this.claudePanel() : this.panelPanel()}
         </aside>
       </div>
     </div>`;

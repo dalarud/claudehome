@@ -22,6 +22,7 @@ export interface LarmServer {
   events: LarmEvent[];
   vapidKey: string;
   phones: string[];
+  telefoner?: { name: string; person: string | null; at: number }[];
 }
 
 export class LarmError extends Error {
@@ -69,8 +70,11 @@ export class LarmClient {
   sirenDone(): Promise<{ ok: boolean }> {
     return this.call('/sirenen-klar', { method: 'POST' });
   }
-  subscribe(sub: PushSubscriptionJSON, namn: string): Promise<{ ok: boolean; test: number }> {
-    return this.call('/prenumerera', { method: 'POST', body: JSON.stringify({ sub, namn }) });
+  subscribe(sub: PushSubscriptionJSON, namn: string, person?: string): Promise<{ ok: boolean; test: number }> {
+    return this.call('/prenumerera', { method: 'POST', body: JSON.stringify({ sub, namn, person }) });
+  }
+  find(person: string, fran: string): Promise<{ ok: boolean; sent: number }> {
+    return this.call('/hitta', { method: 'POST', body: JSON.stringify({ person, fran }) });
   }
   unsubscribe(endpoint: string): Promise<{ ok: boolean }> {
     return this.call('/prenumerera', { method: 'DELETE', body: JSON.stringify({ endpoint }) });

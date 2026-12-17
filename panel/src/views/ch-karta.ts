@@ -259,10 +259,10 @@ export class ChKarta extends View {
         <aside>
           <section class="tile">
             <span class="label">Familjen</span>
-            ${people.length ? people.map((p) => this.personCard(p)) : html`<span class="txt">Ingen har lagts till än. Under Kopplingar › Platser lägger ni till er själva; var och en slår sedan på delningen i sin egen telefon.</span>`}
+            ${people.length ? people.map((p) => this.personCard(p)) : html`<span class="txt">Ingen har lagts till än. Under Kopplingar › Telefonerna lägger ni till er själva; var och en slår sedan på delningen i sin egen telefon.</span>`}
           </section>
           ${car ? this.carCard(car) : html`<section class="tile"><span class="label">Bilen</span><span class="txt">Logga in med Kia-appens konto under Kopplingar så syns bilen här.</span></section>`}
-          <a class="btn2" href="#/kopplingar?valj=platser">Platser och bilen i Kopplingar</a>
+          <a class="btn2" href="#/kopplingar?valj=platser">Telefonerna i Kopplingar</a>
           <span class="muted" style="font-size:15px">Bara senaste positionen sparas. Den som delar kan sluta när som helst i sin egen telefon.</span>
         </aside>
       </div>

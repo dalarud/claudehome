@@ -176,6 +176,9 @@ export interface CalEvent {
   time: string;
   title: string;
   id?: string;
+  /** Från någons telefon (via Genvägen): personens färg och namn. Kan inte tas bort i panelen. */
+  color?: string;
+  who?: string;
 }
 
 export interface Timer {
@@ -293,6 +296,21 @@ export interface PersonView {
   presence: boolean;
   /** Kopplad närvaroenhet i SmartThings. */
   stId: string | null;
+  /** Telefoner med notiser som hör till personen. */
+  phones?: number;
+  /** När personens Genväg senast synkade kalender och inköpslista. */
+  synkAt?: number | null;
+}
+
+/** Väckarklockorna (fristående läge, panelens server). */
+export interface VackInfo {
+  available: boolean;
+  error: string;
+  list: import('./hem').Vackning[];
+  /** Den som ringer just nu. */
+  ringing: import('./hem').Vackning | null;
+  /** Panelen spelar själv (ingen högtalare, eller den svarade inte). */
+  panelSound: boolean;
 }
 
 export interface PlatsInfo {
@@ -341,6 +359,7 @@ export interface RestInfo {
 
 export interface HomeState {
   vakt?: VaktInfo;
+  vack?: VackInfo;
   rest?: RestInfo;
   kia?: KiaInfo;
   people?: PersonView[];
@@ -489,4 +508,15 @@ export interface Actions {
   /** Notis till familjens telefoner (utrop). Returnerar hur många som fick den, eller fel. */
   notifyPhones?(title: string, body: string): Promise<number | string>;
   larmImage?(id: string): string;
+  // Telefonerna och väckarklockan (fristående läge)
+  /** Få personens telefon att låta (notis med ljud). Returnerar meddelande; "!" först = fel. */
+  findPhone?(personId: string): Promise<string>;
+  /** Adresserna till personens Genväg (synk, Siri-inköp, plats). */
+  shortcutUrls?(personId: string): Promise<{ synk: string; handla: string; plats: string } | string>;
+  saveVack?(v: import('./hem').VackningInput): Promise<string>;
+  removeVack?(id: string): Promise<void>;
+  stopVack?(id: string, snooze: boolean): Promise<void>;
+  skipVack?(id: string): Promise<void>;
+  /** Spela väckarklockans ljud en kort stund. Returnerar fel eller ''. */
+  testVack?(v: import('./hem').VackningInput): Promise<string>;
 }

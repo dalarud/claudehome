@@ -4,13 +4,16 @@ import { mmss } from '../data/format';
 import { spark } from '../icons';
 import { shared, tokens } from '../styles';
 import { View } from './base';
+import '../components/ch-vackark';
+import { whenText } from '../data/hem';
 
-type Sheet = '' | 'utrop' | 'rost' | 'ring' | 'hitta';
+type Sheet = '' | 'utrop' | 'rost' | 'ring' | 'hitta' | 'vack';
 const QUICK: { key: Sheet; label: string; hint: string }[] = [
   { key: 'utrop', label: 'Utrop', hint: 'Till allas telefoner' },
-  { key: 'rost', label: 'Röstlapp', hint: 'Spelas när någon kommer hem' },
+  { key: 'vack', label: 'Väckarklocka', hint: 'Musik i högtalaren' },
+  { key: 'hitta', label: 'Hitta mobilen', hint: 'Få den att låta' },
+  { key: 'rost', label: 'Röstlapp', hint: 'När någon kommer hem' },
   { key: 'ring', label: 'Ring', hint: 'FaceTime från panelen' },
-  { key: 'hitta', label: 'Hitta mobilen', hint: 'Ringer även på ljudlöst' },
 ];
 
 /** 5 · Familjen */
@@ -62,6 +65,12 @@ export class ChFamilj extends View {
     if (!this.msg.startsWith('!')) this.text = '';
   }
 
+  private async find(id: string) {
+    this.busy = true;
+    this.msg = (await this.actions.findPhone?.(id)) ?? '';
+    this.busy = false;
+  }
+
   private async record() {
     if (this.recording) {
       this.rec?.stop();
@@ -104,7 +113,7 @@ export class ChFamilj extends View {
     else if (this.sheet === 'rost') {
       const saved = getLapp();
       body = html`<h1>Röstlapp</h1>
-        <span class="muted">Spela in upp till 30 sekunder. Panelen spelar lappen när personen kommer hem (via Platser), eller när ni trycker på den.</span>
+        <span class="muted">Spela in upp till 30 sekunder. Panelen spelar lappen när personen kommer hem (via Telefonerna), eller när ni trycker på den.</span>
         ${saved
           ? html`<div class="lapp"><span>Lapp ${saved.to ? `till ${saved.to}` : 'till den som kommer hem först'} · ${saved.secs} s</span>
               <button class="btn2" @click=${() => playLapp(saved)}>Spela</button>
@@ -138,15 +147,38 @@ export class ChFamilj extends View {
           <button class="btn2" type="submit">Lägg till</button>
         </form>
         ${close}`;
-    else
+    else if (this.sheet === 'vack')
+      return html`<div class="scrim" @click=${(e: Event) => e.target === e.currentTarget && (this.sheet = '')}><div class="sheet wide">
+        <ch-vackark .state=${this.state} .actions=${this.actions} @close=${() => (this.sheet = '')}></ch-vackark></div></div>`;
+    else {
+      const people = this.state.people ?? [];
+      // I en hemskärmsapp öppnas länkar i ett eget fönster utan inloggningen; x-safari öppnar riktiga Safari där den sparas.
+      const ios = /iPad|iPhone|Macintosh/.test(navigator.userAgent) && 'ontouchend' in document;
+      const findUrl = ios ? 'x-safari-https://www.icloud.com/find' : 'https://www.icloud.com/find';
       body = html`<h1>Hitta mobilen</h1>
-        <span class="muted">Apples Hitta spelar upp ett ljud på telefonen, även när den står på ljudlöst. Logga in med telefonens Apple-ID första gången.</span>
-        <a class="btn1" href="https://www.icloud.com/find" target="_blank" rel="noopener">Öppna Hitta</a>
-        <span class="muted">Eller ring den, om den ligger nära:</span>
-        <div class="seg">${this.names().filter((n) => this.contacts[n]).map((n) => html`<a class="btn2" href=${`facetime-audio:${facetimeTarget(this.contacts[n])}`}>Ring ${n}</a>`)}
-          ${this.names().some((n) => this.contacts[n]) ? nothing : html`<button class="btn2" @click=${() => this.openSheet('ring')}>Lägg in nummer</button>`}</div>
+        ${people.length
+          ? people.map((p) => {
+              const num = this.contacts[p.name];
+              return html`<div class="lapp">
+                <span class="dot" style="background:${p.color}"></span>
+                <span style="flex-grow:1;display:flex;flex-direction:column"><span>${p.name}</span><span class="muted" style="font-size:15px">${p.text}${p.age ? ' · ' + p.age : ''}</span></span>
+                ${p.phones ? html`<button class="btn1" ?disabled=${this.busy} @click=${() => this.find(p.id)}>Få den att låta</button>` : html`<span class="muted" style="font-size:15px;max-width:150px">Notiser inte påslagna</span>`}
+                ${num ? html`<a class="btn2" href=${`facetime-audio:${facetimeTarget(num)}`}>Ring</a>` : nothing}
+                ${p.pos ? html`<a class="btn2" href="#/karta">Kartan</a>` : nothing}
+              </div>`;
+            })
+          : html`<span class="muted">Lägg till familjen under Kopplingar › Telefonerna, så går det att få en telefon att låta härifrån.</span>`}
+        <span class="muted">”Få den att låta” skickar en notis med ljud från Claude Home. Står telefonen på ljudlöst hörs bara Apples Hitta:</span>
+        <a class="btn2" href=${findUrl} target="_blank" rel="noopener">Öppna Apples Hitta i Safari</a>
+        <span class="muted" style="font-size:15px">Med Familjedelning ser en inloggning hela familjens telefoner. Inloggningen sparas i Safari, inte i panelen; Apple släpper inte in andra appar i Hitta.</span>
         ${close}`;
+    }
     return html`<div class="scrim" @click=${(e: Event) => e.target === e.currentTarget && (this.sheet = '')}><div class="sheet">${body}${msg}</div></div>`;
+  }
+  private nextAlarm(): string {
+    const now = this.state.now.getTime();
+    const next = (this.state.vack?.list ?? []).filter((v) => v.next).sort((a, b) => a.next! - b.next!)[0];
+    return next?.next ? `Nästa ${whenText(next.next, now)}` : '';
   }
   shopDraft = '';
   evOpen = false;
@@ -173,11 +205,11 @@ export class ChFamilj extends View {
     this.evOpen = false;
   }
 
-  private events(list: { time: string; title: string; id?: string }[]) {
+  private events(list: { time: string; title: string; id?: string; color?: string; who?: string }[]) {
     if (!list.length) return html`<span class="muted" style="padding:10px 0 6px">Inget inbokat</span>`;
     const rm = this.actions.removeEvent;
     return list.map(
-      (e) => html`<div class="row ev"><span>${e.time}</span><span style="flex-grow:1">${e.title}</span>
+      (e) => html`<div class="row ev"><span>${e.time}</span><span style="flex-grow:1;display:flex;align-items:center;gap:8px;min-width:0">${e.color ? html`<span class="dot" style="background:${e.color}" title=${e.who ?? ''}></span>` : nothing}<span>${e.title}</span></span>
         ${rm && e.id ? html`<button class="x" aria-label="Ta bort ${e.title}" @click=${() => rm(e.id!)}>×</button>` : null}</div>`,
     );
   }
@@ -189,7 +221,7 @@ export class ChFamilj extends View {
       .cols { flex-grow: 1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; min-height: 0; }
       h1 { font-size: 26px; margin: 0 0 10px; }
       .ev { justify-content: flex-start; gap: 16px; }
-      .ev span:first-child { width: 56px; color: var(--text2); }
+      .ev > span:first-child { width: 56px; color: var(--text2); flex-shrink: 0; }
       .timer { min-height: 84px; padding: 0 18px; border-radius: 18px; background: var(--surface2); display: flex; align-items: center; justify-content: space-between; }
       .timer .v { font-size: 34px; font-weight: 300; font-variant-numeric: tabular-nums; }
       .cook { min-height: 84px; padding: 0 18px; border-radius: 18px; border: 1px solid var(--line); display: flex; align-items: center; gap: 14px; }
@@ -213,7 +245,10 @@ export class ChFamilj extends View {
       .presets button { flex: 1; min-height: 48px; border-radius: 14px; border: 1px solid var(--line); background: transparent; color: var(--text); font-size: 16px; cursor: pointer; }
       .seg { display: flex; gap: 6px; }
       .seg .choice { flex: 1; min-height: 48px; font-size: 16px; cursor: pointer; }
-      .quick { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+      .quick { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+      .dot { width: 10px; height: 10px; border-radius: 5px; flex-shrink: 0; }
+      .sheet.wide { width: 760px; }
+      .nextal { display: flex; align-items: baseline; gap: 6px; }
       :host { position: relative; display: block; }
       .scrim { position: absolute; inset: 0; background: rgba(20, 19, 18, 0.8); display: flex; align-items: center; justify-content: center; z-index: 10; }
       .sheet { width: 560px; max-height: 92%; overflow: auto; background: var(--surface); border-radius: 26px; padding: 26px 28px; display: flex; flex-direction: column; gap: 14px; }
@@ -311,13 +346,13 @@ export class ChFamilj extends View {
                 </form>
                 ${s.shopping.some((i) => i.done) && a.clearDoneShop
                   ? html`<button class="btn2" style="margin-top:8px" @click=${() => a.clearDoneShop!()}>Rensa avbockade</button>`
-                  : html`<span class="muted" style="margin-top:8px">Sparas på den här enheten</span>`}`
+                  : html`<span class="muted" style="margin-top:8px">${s.vack?.available ? ((s.people ?? []).some((p) => p.synkAt) ? 'Synkas med telefonernas Påminnelser' : 'Delas med telefonerna via Kopplingar › Telefonerna') : 'Sparas på den här enheten'}</span>`}`
             : html`<span class="muted">Synkas till allas mobiler</span>`}
         </section>
       </div>
 
       <div class="quick">
-        ${QUICK.map((q) => html`<button @click=${() => this.openSheet(q.key)}><span style="font-size:18px">${q.label}</span><span class="muted">${q.hint}</span></button>`)}
+        ${QUICK.map((q) => html`<button @click=${() => this.openSheet(q.key)}><span style="font-size:18px">${q.label}</span><span class="muted">${q.key === 'vack' ? this.nextAlarm() || q.hint : q.hint}</span></button>`)}
       </div>
     </div>
     ${this.sheet ? this.sheetView() : nothing}`;

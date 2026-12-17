@@ -51,3 +51,23 @@ export function notify(title: string, body: string): void {
     /* iPad utan installerad webbapp saknar notiser */
   }
 }
+
+/** Väckarklockans ton, ett par sekunder i taget. level 0–1 (mjuk start). */
+export function wakeTone(kind: string, level = 1): void {
+  unlockAudio();
+  const g = 0.06 + 0.24 * Math.max(0, Math.min(1, level));
+  if (kind === 'klassisk') {
+    for (let i = 0; i < 4; i++) [0, 0.14].forEach((d) => tone(1000, i * 0.6 + d, 0.1, g));
+  } else if (kind === 'fagel') {
+    [0, 0.18, 0.36, 1.2, 1.38].forEach((t, i) => tone([2200, 2600, 2400, 2300, 2700][i], t, 0.12, g * 0.7));
+  } else {
+    // Mjuk: stigande treklang.
+    [0, 0.35, 0.7].forEach((t, i) => tone([523, 659, 784][i], t, 0.9, g));
+  }
+}
+
+export const WAKE_TONES: { id: string; label: string }[] = [
+  { id: 'mjuk', label: 'Mjuk' },
+  { id: 'fagel', label: 'Fågelsång' },
+  { id: 'klassisk', label: 'Klassisk' },
+];

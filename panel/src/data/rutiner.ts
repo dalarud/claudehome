@@ -199,7 +199,7 @@ export function rutinFromInput(
     if (extra.includes(q)) return q;
     return personer.find((p) => p.toLowerCase() === q) ?? personer.find((p) => p.toLowerCase().startsWith(q) && q.length >= 2) ?? null;
   };
-  const vemFel = `Okänd person. Finns: ${personer.join(', ') || 'ingen än (lägg till under Kopplingar → Platser)'}.`;
+  const vemFel = `Okänd person. Finns: ${personer.join(', ') || 'ingen än (lägg till under Kopplingar → Telefonerna)'}.`;
   const namn = String(input.namn ?? '').trim();
   if (!namn) return 'Rutinen behöver ett kort namn.';
   const enhet = (q: unknown): EnhetRef | string => {

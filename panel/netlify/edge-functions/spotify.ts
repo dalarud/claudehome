@@ -72,6 +72,20 @@ async function access(): Promise<Tokens | null> {
   return next;
 }
 
+/** Spotify-anrop från serverns egna funktioner (väckarklockan). null om Spotify inte är kopplat. */
+export async function spotifyApi(path: string, init: RequestInit = {}): Promise<Response | null> {
+  const t = await access();
+  if (!t) return null;
+  const method = init.method ?? 'GET';
+  const headers: Record<string, string> = { authorization: `Bearer ${t.access}` };
+  if (method !== 'GET') headers['content-type'] = 'application/json';
+  try {
+    return await fetch(API + path, { ...init, method, headers, body: method === 'GET' ? undefined : (init.body ?? '{}') });
+  } catch {
+    return null;
+  }
+}
+
 export default async (req: Request) => {
   const url = new URL(req.url);
   const path = url.pathname.replace(/^\/spotify\/?/, '');

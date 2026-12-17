@@ -173,6 +173,20 @@ och visar när det är klart. Spotifys och SmartThings återkomst landar också 
 Platser: den nya personen skannar, skriver sitt namn och får sin delningsadress och stegen för
 Genvägar i sin egen telefon. Länkarna skapas bara av en inloggad panel (`gate.ts`).
 
+### Telefonerna som brygga (Kopplingar › Telefonerna)
+
+Apple har inga öppna gränssnitt för Kalender, Påminnelser eller Hitta, och ett Apple-ID kan inte kopplas till en annan app. Därför är var och ens iPhone bryggan: en QR-kod och en Genväg per telefon, ingen Apple-inloggning i panelen.
+
+- **QR-koden** (Kopplingar › Telefonerna › Telefonen) öppnar `#/koppla/platser-<id>` på telefonen med fyra steg: Genvägen *Synka hemmet*, Siri, notiser och plats. Adresserna har personens egen nyckel (samma som platsdelningen) och ligger utanför kodspärren.
+- **Kalendern:** Genvägen skickar de kommande 14 dagarna (`start | slut | titel | kalender`, ISO 8601) till `POST /hem/g/<nyckel>/synk`. Panelen visar dem med personens färg; samma händelse från två telefoner visas en gång. Händelser som läggs in på panelen stannar på panelen.
+- **Inköpslistan** synkas åt båda hållen med listan *Inköp* i Påminnelser. Servern minns vad varje telefon hade förra gången och svarar med `lagg_till` och `klara`. Siri: ”Lägg till mjölk på Inköp”, eller direkt till panelen via `/hem/g/<nyckel>/handla`.
+- **Hitta mobilen:** ”Få den att låta” skickar en brådskande notis till personens telefoner (de som slagit på notiser och valt vem de är). Ljudlöst läge hörs bara av Apples Hitta; knappen öppnar den i riktiga Safari (`x-safari-https://`), där inloggningen sparas. Med Familjedelning räcker en inloggning för hela familjen.
+- **Delarna hjälper varandra:** den som lämnar hemmet får inköpslistan som notis, och när alla som delar plats har gått med larmet av kommer en påminnelse om bortalarmet.
+
+### Väckarklockan (Familjen › Väckarklocka)
+
+Tid, dagar, ljud och högtalare. Musiken spelas med Spotify Connect i vald högtalare (Nest syns för Spotify när den nyligen spelat därifrån), med mjuk start som höjer volymen under tre minuter. Utan högtalare, eller om den inte svarar, ringer panelen själv med en ton och personen får en notis. Servern väcker även när panelen sover (Durable Objects alarm på Cloudflare; på Netlify påminner panelen servern). Snooze 9 minuter, hoppa över nästa gång, och efter Stäng av en god morgon med väder, dagens första saker och morgonbeskedet, som kan läsas upp. Är det under 2° ute kan bilen förvärmas en kvart före. Nästa väckning visas i vilan.
+
 ### Vila och larmcentral
 
 Skärmen går till vila efter vald tid (Inställningar → Vila: 3, 10, 20, 30 min eller aldrig;

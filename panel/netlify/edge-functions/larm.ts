@@ -13,7 +13,8 @@
 //   POST   /larm/beslut {id, beslut: 'ok'|'siren', code?}  ← telefonen
 //   POST   /larm/sirenen-klar            ← iPaden har spelat sirenen
 //   POST   /larm/prenumerera {sub, namn} / DELETE /larm/prenumerera {endpoint}
-//   POST   /larm/notis {title, body}     → notis till alla telefoner (utrop, rutiner)
+//   POST   /larm/notis {title, body, person?} → notis till alla telefoner, eller en persons
+//   POST   /larm/hitta {person}          → "Hitta mobilen": brådskande notis med ljud till personens telefoner
 //
 // Bilder sparas bara vid rörelse när det är larmat, högst 20 händelser, och raderas efter 48 h.
 
@@ -22,7 +23,7 @@ import { newVapid, sendPush, type PushSub, type Vapid } from '../lib/webpush.ts'
 
 type Mode = 'disarmed' | 'armed_night' | 'armed_away';
 interface Ev { id: string; at: number; kind: string; text: string; image: boolean; decided?: string }
-interface Phone { sub: PushSub; name: string; at: number }
+interface Phone { sub: PushSub; name: string; at: number; person?: string }
 interface State { mode: Mode; since: number; by: string; codeHash: string; siren: boolean; fails: { n: number; first: number } | null }
 
 const store = () => getStore({ name: 'larm', consistency: 'strong' });
@@ -80,23 +81,33 @@ async function events(): Promise<Ev[]> {
 }
 
 async function pushAll(origin: string, data: { title: string; body: string; url?: string; tag?: string }, urgent = false): Promise<number> {
+  return pushTo(origin, data, null, urgent);
+}
+
+/** Notis till telefonerna; med person bara till de telefoner som hör till den personen. */
+export async function pushTo(origin: string, data: { title: string; body: string; url?: string; tag?: string }, person: string | null, urgent = false): Promise<number> {
   const phones = await getJson<Phone[]>('phones', []);
-  if (!phones.length) return 0;
+  const targets = person ? phones.filter((p) => p.person === person) : phones;
+  if (!targets.length) return 0;
   const v = await vapid();
   let sent = 0;
-  const alive: Phone[] = [];
-  for (const p of phones) {
+  const dead = new Set<string>();
+  for (const p of targets) {
     try {
       const status = await sendPush(p.sub, { ...data, url: data.url ?? '/#/mobil' }, v, origin, urgent ? 'high' : 'normal');
-      if (status === 404 || status === 410) continue; // telefonen har slutat ta emot
-      alive.push(p);
-      if (status < 300) sent++;
+      if (status === 404 || status === 410) dead.add(p.sub.endpoint); // telefonen har slutat ta emot
+      else if (status < 300) sent++;
     } catch {
-      alive.push(p);
+      /* försök igen nästa gång */
     }
   }
-  if (alive.length !== phones.length) await store().setJSON('phones', alive);
+  if (dead.size) await store().setJSON('phones', phones.filter((p) => !dead.has(p.sub.endpoint)));
   return sent;
+}
+
+/** Vilka personer som har minst en telefon med notiser. */
+export async function phonePeople(): Promise<string[]> {
+  return [...new Set((await getJson<Phone[]>('phones', [])).map((p) => p.person ?? '').filter(Boolean))];
 }
 
 function dataUrlToBytes(d: string): Uint8Array | null {
@@ -125,6 +136,7 @@ export default async (req: Request) => {
     return json({
       mode: st.mode, since: st.since, by: st.by, siren: st.siren, codeSet: !!st.codeHash,
       events: await events(), vapidKey: (await vapid()).publicKey, phones: phones.map((p) => p.name),
+      telefoner: phones.map((p) => ({ name: p.name, person: p.person ?? null, at: p.at })),
     });
   }
 
@@ -216,7 +228,8 @@ export default async (req: Request) => {
       const sub = b.sub as PushSub | undefined;
       if (!sub?.endpoint || !sub.keys?.p256dh || !sub.keys?.auth || !/^https:\/\//.test(sub.endpoint)) return json({ error: 'Ogiltig prenumeration.' }, 400);
       const name = String(b.namn ?? 'Telefon').slice(0, 30);
-      const next = [...phones.filter((p) => p.sub.endpoint !== sub.endpoint), { sub, name, at: Date.now() }].slice(-10);
+      const person = typeof b.person === 'string' && /^[0-9a-f]{12}$/.test(b.person) ? b.person : undefined;
+      const next = [...phones.filter((p) => p.sub.endpoint !== sub.endpoint), { sub, name, at: Date.now(), person }].slice(-12);
       await store().setJSON('phones', next);
       const v = await vapid();
       const status = await sendPush(sub, { title: 'Notiser påslagna', body: `${name} får nu notiser från Claude Home.`, url: '/#/mobil' }, v, origin).catch(() => 0);
@@ -233,7 +246,18 @@ export default async (req: Request) => {
     const title = String(b.title ?? 'Claude Home').slice(0, 60);
     const text = String(b.body ?? '').slice(0, 200);
     if (!text) return json({ error: 'Tomt meddelande.' }, 400);
-    return json({ ok: true, sent: await pushAll(origin, { title, body: text, tag: 'notis-' + rid() }) });
+    const person = typeof b.person === 'string' ? b.person : null;
+    return json({ ok: true, sent: await pushTo(origin, { title, body: text, tag: 'notis-' + rid() }, person) });
+  }
+
+  if (path === '/larm/hitta' && req.method === 'POST') {
+    const b = await body();
+    const person = String(b.person ?? '');
+    if (!person) return json({ error: 'Vems telefon?' }, 400);
+    const from = String(b.fran ?? 'panelen').slice(0, 30);
+    const sent = await pushTo(origin, { title: 'Här är jag!', body: `Någon letar efter telefonen (från ${from}). Tryck för att stänga.`, url: '/#/mobil?hitta=1', tag: 'hitta-' + rid() }, person, true);
+    if (!sent) return json({ error: 'Telefonen har inga notiser påslagna i Claude Home.', sent }, 409);
+    return json({ ok: true, sent });
   }
 
   return json({ error: 'Okänd adress.' }, 404);

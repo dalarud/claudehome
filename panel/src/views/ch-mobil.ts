@@ -2,9 +2,12 @@ import { LitElement, css, html, nothing } from 'lit';
 import { LarmClient, type LarmEvent, type LarmServer } from '../data/larm';
 import type { AlarmMode } from '../data/model';
 import { b64ToBytes } from '../data/push';
+import { PlatsClient, type PlatsPerson } from '../data/plats';
 import { shared, tokens } from '../styles';
 
 const NAME_KEY = 'claude-home-phone-name';
+/** Vems telefon det här är (personens id i Platser), så att panelen kan nå just den. */
+const ME_KEY = 'ch-jag';
 const LABEL: Record<AlarmMode, string> = { disarmed: 'Larmet är av', armed_night: 'Nattlarmet är på', armed_away: 'Bortalarmet är på' };
 const time = (t: number) => new Date(t).toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' });
 const day = (t: number) => {
@@ -30,7 +33,11 @@ export class ChMobil extends LitElement {
     name: { state: true },
     pushOn: { state: true },
     open: { state: true },
+    people: { state: true },
+    me: { state: true },
   };
+  people: PlatsPerson[] = [];
+  me = localStorage.getItem(ME_KEY) ?? '';
   data: LarmServer | null = null;
   error = '';
   /** Vad koden ska användas till. */
@@ -43,6 +50,7 @@ export class ChMobil extends LitElement {
   open = '';
 
   private client = new LarmClient();
+  private plats = new PlatsClient();
   private timer?: number;
 
   static styles = [
@@ -55,6 +63,10 @@ export class ChMobil extends LitElement {
       .card { background: var(--surface); border-radius: 20px; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
       .state { font-size: 28px; font-weight: 300; }
       .muted { color: var(--text3); font-size: 15px; }
+      .who { display: flex; flex-wrap: wrap; gap: 8px; }
+      .who button { padding: 0 16px; gap: 8px; }
+      .who button[aria-pressed='true'] { border-color: var(--text); background: var(--surface2); }
+      .dot { width: 12px; height: 12px; border-radius: 6px; display: inline-block; }
       .row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
       button, a.btn {
         min-height: 52px; border-radius: 14px; border: 1px solid var(--line); background: transparent; color: var(--text);
@@ -98,6 +110,7 @@ export class ChMobil extends LitElement {
     try {
       this.data = await this.client.get();
       this.error = '';
+      this.people = await this.plats.people().catch(() => this.people);
     } catch (err) {
       this.error = (err as Error).message;
     }
@@ -119,9 +132,10 @@ export class ChMobil extends LitElement {
   private async enablePush() {
     this.msg = '';
     if (!this.name.trim()) {
-      this.msg = '!Skriv ditt namn först, så syns det vem som tar ställning.';
+      this.msg = this.people.length ? '!Välj vem du är först.' : '!Skriv ditt namn först, så syns det vem som tar ställning.';
       return;
     }
+    localStorage.setItem(ME_KEY, this.me);
     localStorage.setItem(NAME_KEY, this.name.trim());
     if (!('PushManager' in window)) {
       this.msg = this.standalone()
@@ -136,7 +150,7 @@ export class ChMobil extends LitElement {
       const reg = await navigator.serviceWorker.ready;
       const key = this.data?.vapidKey ?? (await this.client.get()).vapidKey;
       const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) as BufferSource }));
-      await this.client.subscribe(sub.toJSON(), this.name.trim());
+      await this.client.subscribe(sub.toJSON(), this.name.trim(), this.me || undefined);
       this.pushOn = true;
       this.msg = 'Klart. En provnotis är på väg.';
       void this.load();
@@ -267,9 +281,13 @@ export class ChMobil extends LitElement {
         <span style="font-size:18px">Notiser till den här telefonen</span>
         ${this.pushOn
           ? html`<span class="ok">Notiser är på${this.name ? ` för ${this.name}` : ''}.</span>
+              ${this.people.length && !this.me ? html`<span class="muted">Slå av och på notiserna och välj vem du är, så kan panelen hitta just den här telefonen.</span>` : nothing}
               <button @click=${() => this.disablePush()}>Stäng av notiser</button>`
           : html`<span class="muted">Du får en notis med bild när kameran ser rörelse medan det är larmat, och när någon gör ett utrop från panelen.</span>
-              <input placeholder="Ditt namn" .value=${this.name} @input=${(e: Event) => (this.name = (e.target as HTMLInputElement).value)} />
+              ${this.people.length
+                ? html`<span class="muted">Vem är du?</span>
+                    <div class="who">${this.people.map((p) => html`<button aria-pressed=${this.me === p.id ? 'true' : 'false'} @click=${() => { this.me = p.id; this.name = p.name; }}><span class="dot" style="background:${p.color}"></span>${p.name}</button>`)}</div>`
+                : html`<input placeholder="Ditt namn" .value=${this.name} @input=${(e: Event) => (this.name = (e.target as HTMLInputElement).value)} />`}
               <button class="primary" ?disabled=${this.busy} @click=${() => this.enablePush()}>Slå på notiser</button>
               ${this.standalone()
                 ? nothing

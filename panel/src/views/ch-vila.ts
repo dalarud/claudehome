@@ -156,12 +156,19 @@ export class ChVila extends View {
     } else this.codeError = 'Fel kod. Försök igen.';
   }
 
+  /** Nästa väckning inom ett dygn, som på en sängklocka. */
+  private nextAlarm(): string {
+    const now = this.state.now.getTime();
+    const next = (this.state.vack?.list ?? []).map((v) => v.next).filter((t): t is number => !!t && t - now < 24 * 3600_000).sort((a, b) => a - b)[0];
+    return next ? ` · väckning ${new Date(next).toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' })}` : '';
+  }
+
   private left(night: boolean, line: string, mod = false) {
     const s = this.state;
     const w = s.weather;
     const clockColor = night ? '#9c6650' : '#f3efe6';
     return html`<div class="left">
-      <div class="date" style=${night ? 'color:#6b5248' : ''}>${longDate(s.now)}</div>
+      <div class="date" style=${night ? 'color:#6b5248' : ''}>${longDate(s.now)}${this.nextAlarm()}</div>
       <div class="grow"></div>
       <div class="clock" style="color:${clockColor}">${clock(s.now)}</div>
       ${s.outdoor !== null

@@ -22,6 +22,7 @@ import './views/ch-mobil';
 import { parseKoppla } from './data/koppla';
 import './views/ch-koppla';
 import './components/ch-vakt';
+import './components/ch-vackning';
 import { getMode, setMode } from './data/settings';
 import { unlockAudio } from './data/sound';
 import { keepAwake } from './pwa';
@@ -59,7 +60,10 @@ export class ChApp extends LitElement {
     route: { state: true },
     hs: { state: true },
     scale: { state: true },
+    morning: { state: true },
   };
+  /** Väckarklockans god morgon visas en stund efter att den stängts av. */
+  morning = false;
   route: Route = parseRoute(location.hash);
   hs: HomeState | null = null;
   scale = 1;
@@ -238,7 +242,10 @@ export class ChApp extends LitElement {
         default: view = html`<ch-hem .state=${s} .actions=${a}></ch-hem>`;
       }
     }
-    return html`<div class="stage" style="width:${this.stageW}px;height:${this.stageH}px;transform: scale(${this.scale})">${view}</div>
+    const ringing = !!s?.vack?.ringing;
+    if (ringing && !this.morning) this.morning = true;
+    return html`<div class="stage" style="width:${this.stageW}px;height:${this.stageH}px;transform: scale(${this.scale})">${view}
+        ${s && a && (ringing || this.morning) ? html`<ch-vackning .state=${s} .actions=${a} @done=${() => (this.morning = false)}></ch-vackning>` : null}</div>
       ${s?.vakt && a
         ? html`<ch-vakt .active=${s.vakt.camera} .watching=${!!s.vakt.watching} .sensitivity=${s.vakt.sens}
             @motion=${(e: CustomEvent<string>) => a.motion?.(e.detail)}
