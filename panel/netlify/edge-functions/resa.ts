@@ -13,7 +13,7 @@
 // Vägvalet och vädret hämtar panelen själv (OSRM och Open-Meteo).
 
 import { getStore } from '@netlify/blobs';
-import { placesAlong, type Kind } from '../lib/platser';
+import { placesAlong, speedLimit, type Kind } from '../lib/platser';
 
 const API = 'https://api.trafikinfo.trafikverket.se/v2/data.json';
 const store = () => getStore({ name: 'resa', consistency: 'strong' });
@@ -226,6 +226,18 @@ export default async (req: Request) => {
       const kind = String(b.kind ?? 'mat') as Kind;
       if (pts.length < 2 || !['mat', 'bad', 'laddning', 'sevardhet', 'rast'].includes(kind)) return json({ error: 'Rutt eller typ saknas.' }, 400);
       return json({ places: await placesAlong(pts, kind, 0, 1, Number(b.radius ?? 3000), String(b.match ?? '')) });
+    }
+    if (path === '/fartgrans' && req.method === 'POST') {
+      const b = (await req.json().catch(() => ({}))) as { lat?: number; lon?: number; heading?: number | null };
+      const lat = Number(b.lat);
+      const lon = Number(b.lon);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return json({ error: 'Position saknas.' }, 400);
+      const h = b.heading === null || b.heading === undefined || !Number.isFinite(Number(b.heading)) ? null : Number(b.heading);
+      try {
+        return json(await speedLimit([lat, lon], h));
+      } catch (err) {
+        return json({ error: (err as Error).message }, 502);
+      }
     }
     return json({ error: 'Okänd adress.' }, 404);
   } catch (err) {

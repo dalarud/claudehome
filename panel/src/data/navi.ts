@@ -291,3 +291,40 @@ export function arrowOf(s: NavStep): 'left' | 'right' | 'slight-left' | 'slight-
       return 'straight';
   }
 }
+
+// ---- kameran ----------------------------------------------------------------------------
+/** Riktning i grader (0 = norr, 90 = öster) från a till b. */
+export function bearing(a: P, b: P): number {
+  const toR = Math.PI / 180;
+  const y = Math.sin((b[1] - a[1]) * toR) * Math.cos(b[0] * toR);
+  const x = Math.cos(a[0] * toR) * Math.sin(b[0] * toR) - Math.sin(a[0] * toR) * Math.cos(b[0] * toR) * Math.cos((b[1] - a[1]) * toR);
+  return (Math.atan2(y, x) / toR + 360) % 360;
+}
+
+/** Punkten `along` meter in på vägen. */
+export function pointAt(route: NavRoute, along: number): P {
+  const { coords: c, cum } = route;
+  if (!c.length) return [0, 0];
+  if (along <= 0) return c[0];
+  if (along >= cum[cum.length - 1]) return c[c.length - 1];
+  let lo = 0;
+  let hi = cum.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (cum[mid] <= along) lo = mid;
+    else hi = mid;
+  }
+  const k = (along - cum[lo]) / Math.max(1e-6, cum[hi] - cum[lo]);
+  return [c[lo][0] + (c[hi][0] - c[lo][0]) * k, c[lo][1] + (c[hi][1] - c[lo][1]) * k];
+}
+
+/** Vägens riktning där bilen är: från en bit bakom till en bit framför, så att kurvor blir mjuka. */
+export function routeBearing(route: NavRoute, along: number, ahead = 45): number {
+  return bearing(pointAt(route, Math.max(0, along - 10)), pointAt(route, along + ahead));
+}
+
+/** Kortaste vägen mellan två vinklar, en andel `t` av vägen. */
+export function lerpAngle(a: number, b: number, t: number): number {
+  const d = ((b - a + 540) % 360) - 180;
+  return (a + d * t + 360) % 360;
+}

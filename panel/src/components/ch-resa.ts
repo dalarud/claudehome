@@ -509,7 +509,7 @@ export class ChResa extends LitElement {
     const r = this.planRoute;
     const last = p.stopp[p.stopp.length - 1];
     const stopMin = p.stopp.reduce((m, x) => m + (x.typ === 'mal' ? 0 : x.minuter), 0);
-    const targets: NavTarget[] = p.stopp.map((x) => ({ lat: x.lat, lon: x.lon, name: x.namn, stay: x.typ === 'mal' ? 0 : x.minuter }));
+    const targets: NavTarget[] = p.stopp.map((x) => ({ lat: x.lat, lon: x.lon, name: x.namn, stay: x.typ === 'mal' ? 0 : x.minuter, why: x.varfor }));
     return html`<section class="box" aria-label=${p.titel}>
       <div class="top"><span class="dn" style="color:var(--text);font-size:19px">${p.titel}</span>
         <button class="x" aria-label="Stäng planen" @click=${() => this.close()}>×</button></div>

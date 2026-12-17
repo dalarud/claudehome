@@ -118,3 +118,19 @@ describe('Claudes reseplan', () => {
     expect(hhmm('11:45')).toBe('11:45');
   });
 });
+
+import { bearing, lerpAngle, pointAt, routeBearing } from './navi';
+describe('kameran', () => {
+  const r = buildRoute(osrm);
+  it('riktning, punkt längs vägen och mjuka vinklar', () => {
+    expect(bearing([57.7, 14.1], [57.8, 14.1])).toBeCloseTo(0, 0);
+    expect(bearing([57.7, 14.1], [57.7, 14.2])).toBeGreaterThan(89);
+    const p = pointAt(r, 500);
+    expect(p[0]).toBeGreaterThan(57.704);
+    expect(p[0]).toBeLessThan(57.7055);
+    expect(Math.abs(routeBearing(r, 300))).toBeLessThan(2);
+    expect(routeBearing(r, r.steps[1].at + 100)).toBeGreaterThan(85);
+    expect(lerpAngle(350, 10, 0.5)).toBeCloseTo(0, 5);
+    expect(lerpAngle(10, 350, 0.25)).toBeCloseTo(5, 5);
+  });
+});

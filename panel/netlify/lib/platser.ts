@@ -123,3 +123,49 @@ export async function placesAlong(coords: P[], kind: Kind, fromAt = 0, toAt = 1,
   for (const x of out.sort((a, b) => a.offM - b.offM)) if (!seen.some((s) => s.name === x.name && distM([s.lat, s.lon], [x.lat, x.lon]) < 500)) seen.push(x);
   return seen.slice(0, limit).sort((a, b) => a.at - b.at);
 }
+
+/** Riktning i grader (0 = norr) från a till b. */
+function bearingOf(a: P, b: P): number {
+  const toR = Math.PI / 180;
+  const y = Math.sin((b[1] - a[1]) * toR) * Math.cos(b[0] * toR);
+  const x = Math.cos(a[0] * toR) * Math.sin(b[0] * toR) - Math.sin(a[0] * toR) * Math.cos(b[0] * toR) * Math.cos((b[1] - a[1]) * toR);
+  return ((Math.atan2(y, x) / toR) + 360) % 360;
+}
+
+/**
+ * Hastighetsgränsen där bilen är: närmaste bilväg i OpenStreetMap med "maxspeed",
+ * där vägens riktning stämmer med färdriktningen (så att en korsande väg inte vinner).
+ */
+export async function speedLimit(p: P, heading: number | null, f: typeof fetch = (u, i) => fetch(u, i)): Promise<{ maxspeed: number | null; road: string }> {
+  const q = `[out:json][timeout:10];way(around:35,${p[0].toFixed(5)},${p[1].toFixed(5)})["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|motorway_link|trunk_link|primary_link|secondary_link|living_street|service)$"];out tags geom;`;
+  for (const host of ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter']) {
+    try {
+      const res = await f(host, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'claude-home-panel (familjens hemmapanel)' }, body: 'data=' + encodeURIComponent(q) });
+      if (!res.ok) continue;
+      const d = (await res.json()) as { elements?: { tags?: Record<string, string>; geometry?: { lat: number; lon: number }[] }[] };
+      let best: { score: number; max: number | null; road: string } | null = null;
+      for (const w of d.elements ?? []) {
+        const g = (w.geometry ?? []).map((x) => [x.lat, x.lon] as P);
+        for (let i = 0; i < g.length - 1; i++) {
+          const mid: P = [(g[i][0] + g[i + 1][0]) / 2, (g[i][1] + g[i + 1][1]) / 2];
+          const dist = Math.min(distM(p, g[i]), distM(p, g[i + 1]), distM(p, mid));
+          let score = dist;
+          if (heading !== null) {
+            const b = bearingOf(g[i], g[i + 1]);
+            const diff = Math.abs(((b - heading + 540) % 360) - 180);
+            score += Math.min(diff, 180 - diff) * 0.6; // vägen kan vara ritad åt andra hållet
+          }
+          if (!best || score < best.score) {
+            const t = w.tags ?? {};
+            const n = parseInt(t.maxspeed ?? '', 10);
+            best = { score, max: Number.isFinite(n) ? n : null, road: t.ref || t.name || '' };
+          }
+        }
+      }
+      return { maxspeed: best?.max ?? null, road: best?.road ?? '' };
+    } catch {
+      /* nästa server */
+    }
+  }
+  throw new Error('Hastighetsgränsen gick inte att hämta.');
+}
