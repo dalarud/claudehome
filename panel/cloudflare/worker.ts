@@ -14,6 +14,7 @@ import larm from '../netlify/edge-functions/larm';
 import spotify from '../netlify/edge-functions/spotify';
 import hem, { hemTick } from '../netlify/edge-functions/hem';
 import resa from '../netlify/edge-functions/resa';
+import claude from '../netlify/edge-functions/claude';
 
 interface Env {
   HOME: DurableObjectNamespace<HomeStore>;
@@ -37,6 +38,7 @@ const API: [RegExp, Handler][] = [
   [/^\/spotify(\/|$)/, spotify as Handler],
   [/^\/hem(\/|$)/, hem as Handler],
   [/^\/resa(\/|$)/, resa as Handler],
+  [/^\/claude(\/|$)/, claude as Handler],
 ];
 /** Sådant som hämtas utan kaka (hemskärmsikonen, telefonernas Genvägar med egen nyckel). */
 const OPEN = /^\/(manifest\.webmanifest$|icons\/|plats\/rapport\/|hem\/g\/)/;

@@ -368,6 +368,8 @@ export interface HomeState {
   genvagar?: { synka: boolean; handla: boolean; plats?: boolean };
   rest?: RestInfo;
   kia?: KiaInfo;
+  /** Claude på panelens server (reseplanering i telefonen). */
+  claudeServer?: { configured: boolean; model: string; available: boolean };
   people?: PersonView[];
   plats?: PlatsInfo;
   claude?: ClaudeHub;
@@ -463,6 +465,8 @@ export interface Actions {
   deviceControl?(id: string, key: string): Promise<string | null>;
   /** Claudes råd inför en resa (null utan nyckel). */
   tripAdvice?(facts: string): Promise<string | null>;
+  /** Lägg panelens Claude-nyckel på servern (för reseplanering i telefonen), eller ta bort den. */
+  claudeServer?(on: boolean): Promise<string>;
   markServiced?(id: string): void;
   smartThingsDevices?(): Promise<StChoice[]>;
   /** Spara en personlig SmartThings-token på panelens server. Returnerar meddelande; "!" först = fel. */

@@ -8,6 +8,8 @@ export interface TripView {
   sel: number;
   dest: Place;
   from?: P | null;
+  /** Stopp längs vägen (Claudes reseplan), numrerade på kartan. */
+  stops?: { lat: number; lon: number; name: string }[];
 }
 
 function farthest(c: P[], from: P[]): P {
@@ -28,6 +30,7 @@ export const routeCss = `
   .rlabel { background: #2a2825; color: #e8e4dc; border: 1px solid #4a4641; border-radius: 10px; padding: 3px 9px; font: 500 14px Inter, system-ui, sans-serif; box-shadow: 0 2px 6px rgba(0,0,0,.4); white-space: nowrap; }
   .rlabel.sel { background: #d97757; color: #1a1714; border-color: #d97757; }
   .rlabel::before { display: none; }
+  .rstop { width: 26px; height: 26px; border-radius: 50%; background: #e8e4dc; color: #1a1714; display: grid; place-items: center; font: 600 14px Inter, system-ui, sans-serif; box-shadow: 0 0 0 3px #1c1b19, 0 2px 8px rgba(0,0,0,.5); }
   .rdot { width: 22px; height: 22px; border-radius: 50%; box-shadow: 0 0 0 3px #1c1b19, 0 2px 8px rgba(0,0,0,.5); }
 `;
 
@@ -60,6 +63,12 @@ export function drawTrip(layer: L.LayerGroup, t: TripView, pick: (i: number) => 
     }
   }
   if (t.from) L.marker(t.from, { icon: L.divIcon({ className: '', iconSize: [22, 22], iconAnchor: [11, 11], html: '<div class="rdot" style="background:#e8e4dc"></div>' }), interactive: false }).addTo(layer);
+  t.stops?.forEach((s, i) =>
+    L.marker([s.lat, s.lon], {
+      icon: L.divIcon({ className: '', iconSize: [26, 26], iconAnchor: [13, 13], html: `<div class="rstop">${i + 1}</div>` }),
+      title: s.name,
+    }).addTo(layer),
+  );
   L.marker([t.dest.lat, t.dest.lon], {
     icon: L.divIcon({ className: '', iconSize: [22, 22], iconAnchor: [11, 11], html: '<div class="rdot" style="background:#d97757"></div>' }),
     title: t.dest.name,

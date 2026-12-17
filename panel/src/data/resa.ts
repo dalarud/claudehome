@@ -401,6 +401,66 @@ export function navUrl(app: 'apple' | 'google' | 'waze', to: Place): string {
   return `https://waze.com/ul?ll=${ll}&navigate=yes`;
 }
 
+/** Google Maps med stoppen på vägen (Apple Kartor tar inte emot stopp via länk). */
+export function googleVia(stops: { lat: number; lon: number }[]): string {
+  const dest = stops[stops.length - 1];
+  const via = stops.slice(0, -1).map((s) => `${s.lat},${s.lon}`).join('|');
+  return `https://www.google.com/maps/dir/?api=1&destination=${dest.lat},${dest.lon}${via ? `&waypoints=${encodeURIComponent(via)}` : ''}&travelmode=driving`;
+}
+
+// ---- Claudes reseplan --------------------------------------------------------------------
+export type StopKind = 'mat' | 'bad' | 'laddning' | 'sevardhet' | 'paus' | 'mal';
+export interface PlanStop {
+  namn: string;
+  typ: StopKind;
+  lat: number;
+  lon: number;
+  ankomst: string;
+  minuter: number;
+  varfor: string;
+}
+export interface TripPlan {
+  titel: string;
+  sammanfattning: string;
+  avresa: string;
+  framme: string;
+  stopp: PlanStop[];
+  tips: string[];
+  varningar: string[];
+}
+export interface SavedPlan {
+  at: number;
+  request: string;
+  from: { lat: number; lon: number; name?: string };
+  plan: TripPlan;
+}
+
+/** Läser en NDJSON-ström rad för rad. */
+export async function readLines(res: Response, on: (o: Record<string, unknown>) => void): Promise<void> {
+  if (!res.body) {
+    for (const line of (await res.text()).split('\n')) if (line.trim()) on(JSON.parse(line));
+    return;
+  }
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (value) buf += dec.decode(value, { stream: true });
+    let i: number;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim();
+      buf = buf.slice(i + 1);
+      if (line) on(JSON.parse(line));
+    }
+    if (done) break;
+  }
+  if (buf.trim()) on(JSON.parse(buf));
+}
+
+/** "HH:MM" eller "ÅÅÅÅ-MM-DDTHH:MM" → "HH:MM". */
+export const hhmm = (s: string) => (String(s).match(/(\d{1,2}:\d{2})(?!.*\d{1,2}:\d{2})/)?.[1] ?? '');
+
 // ---- panelens server --------------------------------------------------------------------
 export class ResaClient {
   constructor(private f: F = defaultFetch) {}
@@ -433,6 +493,29 @@ export class ResaClient {
   }
   home(): Promise<{ home: { lat: number; lon: number } | null }> {
     return this.call('/plats/hem');
+  }
+  claudeStatus(): Promise<{ configured: boolean; model: string | null }> {
+    return this.call('/claude/status');
+  }
+  latestPlan(): Promise<{ senaste: SavedPlan | null }> {
+    return this.call('/claude/senaste');
+  }
+  /** Låt Claude planera resan. Stegen kommer medan Claude arbetar. */
+  async plan(request: string, from: { lat: number; lon: number; name?: string }, onStep: (s: string) => void): Promise<TripPlan> {
+    const res = await this.f('/claude/resa', { method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ request, from }) });
+    if (!res.ok) {
+      const d = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(d.error ?? `Servern svarade ${res.status}.`);
+    }
+    let plan: TripPlan | null = null;
+    let fel = '';
+    await readLines(res, (o) => {
+      if (typeof o.steg === 'string') onStep(o.steg);
+      if (o.plan) plan = o.plan as TripPlan;
+      if (typeof o.fel === 'string') fel = o.fel;
+    });
+    if (plan) return plan;
+    throw new Error(fel || 'Claude blev inte klar. Försök igen.');
   }
   car(): Promise<CarInfo | null> {
     return this.call<{ vehicles?: { name: string; soc: number | null; range: number | null; ev: boolean }[] }>('/kia/vehicles')

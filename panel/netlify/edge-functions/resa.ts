@@ -6,12 +6,14 @@
 //   GET    /resa/status              → { configured, error }
 //   PUT    /resa/nyckel {key}        → provar nyckeln och sparar den
 //   DELETE /resa/nyckel
+//   POST   /resa/platser {points, kind, match?, radius?} → platser längs vägen (OpenStreetMap)
 //   POST   /resa/trafik {points: [[lat, lon], …]}
 //          → { situations, conditions, stations, at, error? }
 //
 // Vägvalet och vädret hämtar panelen själv (OSRM och Open-Meteo).
 
 import { getStore } from '@netlify/blobs';
+import { placesAlong, type Kind } from '../lib/platser';
 
 const API = 'https://api.trafikinfo.trafikverket.se/v2/data.json';
 const store = () => getStore({ name: 'resa', consistency: 'strong' });
@@ -118,6 +120,13 @@ const s = (v: unknown) => (v === undefined || v === null ? '' : String(v));
 const num = (v: unknown) => (v === undefined || v === null || v === '' || isNaN(Number(v)) ? null : Number(v));
 const pathOf = (o: any, p: string) => p.split('.').reduce((x, k) => (x == null ? undefined : x[k]), o);
 
+/** Trafikverkets läge längs en väg, eller null utan nyckel (för Claudes planering). */
+export async function trafficFor(route: P[]): Promise<ReturnType<typeof routeReport> | null> {
+  const key = await store().get('key', { type: 'text' });
+  if (!key) return null;
+  return routeReport(await national(key), route);
+}
+
 export function routeReport(data: Awaited<ReturnType<typeof national>>, route: P[]) {
   const b = box(route, 15);
   const situations: Record<string, unknown>[] = [];
@@ -210,6 +219,13 @@ export default async (req: Request) => {
       if (pts.length < 2) return json({ error: 'Rutten saknas.' }, 400);
       const data = await national(key);
       return json(routeReport(data, pts));
+    }
+    if (path === '/platser' && req.method === 'POST') {
+      const b = (await req.json().catch(() => ({}))) as { points?: unknown; kind?: string; match?: string; radius?: number };
+      const pts = (Array.isArray(b.points) ? b.points : []).map((p) => [Number((p as number[])[0]), Number((p as number[])[1])] as P).filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1])).slice(0, 2000);
+      const kind = String(b.kind ?? 'mat') as Kind;
+      if (pts.length < 2 || !['mat', 'bad', 'laddning', 'sevardhet', 'rast'].includes(kind)) return json({ error: 'Rutt eller typ saknas.' }, 400);
+      return json({ places: await placesAlong(pts, kind, 0, 1, Number(b.radius ?? 3000), String(b.match ?? '')) });
     }
     return json({ error: 'Okänd adress.' }, 404);
   } catch (err) {

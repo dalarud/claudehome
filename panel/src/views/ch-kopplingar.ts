@@ -35,6 +35,7 @@ export class ChKopplingar extends View {
     code: { state: true },
     kiaEmail: { state: true },
     tvKey: { state: true },
+    claudeMsg: { state: true },
     tvMsg: { state: true },
     kiaPass: { state: true },
     kiaPin: { state: true },
@@ -51,6 +52,7 @@ export class ChKopplingar extends View {
   spMsg = '';
   kiaEmail = '';
   tvKey = '';
+  claudeMsg = '';
   tvMsg = '';
   kiaPass = '';
   kiaPin = '';
@@ -552,6 +554,14 @@ export class ChKopplingar extends View {
       <h2>Claude</h2>
       <span class="txt">Claude skriver morgonbeskedet, svarar på frågor och kan trycka på knapparna i Hemmet efter ert ja. Värmen styrs av en fast algoritm, inte av Claude.</span>
       <a class="btn1" href="#/installningar">Inställningar</a>
+      <span class="label" style="margin-top:6px">Reseplanering i telefonen</span>
+      ${this.state.claudeServer?.configured
+        ? html`<span class="txt">På. Claude planerar resor på kartan och i telefonerna med nyckeln på panelens server. Planerna görs med Opus, den mest kapabla modellen, eftersom en resa kräver många steg.</span>
+            <div class="ctl"><button class="btn2 small" @click=${async () => (this.claudeMsg = (await this.actions.claudeServer?.(true)) ?? '')}>Uppdatera nyckeln</button>
+            <button class="btn2 small danger" @click=${async () => (this.claudeMsg = (await this.actions.claudeServer?.(false)) ?? '')}>Stäng av</button></div>`
+        : html`<span class="txt">Telefonerna har ingen egen Claude-nyckel. Slår du på det här sparas panelens nyckel på panelens server, bakom koden, så att Claude kan planera resor (stopp för mat, bad och laddning) även från telefonen. Varje plan kostar några kronor i API-avgift.</span>
+            <button class="btn1" ?disabled=${!this.state.claudeServer?.available} @click=${async () => (this.claudeMsg = (await this.actions.claudeServer?.(true)) ?? '')}>Slå på reseplanering</button>`}
+      ${this.msgLine(this.claudeMsg)}
     </section>`;
   }
 

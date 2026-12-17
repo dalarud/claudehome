@@ -269,6 +269,8 @@ export class LocalBackend extends Backend {
   private resa: ResaClient;
   /** Trafikverket (väglag och händelser för resor), nyckeln på servern. */
   private tvInfo = { configured: false, error: '', available: true };
+  /** Claude-nyckeln på servern (för telefonernas reseplanering). */
+  private claudeSrv = { configured: false, model: '', available: true };
   private kiaInfo: KiaInfo = { configured: false, email: null, error: '', available: true, vehicles: 0 };
   private kiaStatus: Record<string, KiaVehicle> = {};
   private kiaPolledAt = 0;
@@ -390,6 +392,7 @@ export class LocalBackend extends Backend {
     void this.pollDefa(true);
     void this.pollKia(true);
     void this.pollResa();
+    void this.pollClaudeServer();
     void this.pollPlats();
     void this.pollLarm();
     void this.pollHem();
@@ -753,6 +756,7 @@ export class LocalBackend extends Backend {
       conversation: this.state?.conversation ?? emptyConversation('Panelen'),
       claude: this.claudeHub(now),
       kia: this.kiaInfo,
+      claudeServer: this.claudeSrv,
       people: this.peopleViews(now),
       vack: this.vackInfo(),
       genvagar: this.hemData?.filer,
@@ -1630,6 +1634,17 @@ export class LocalBackend extends Backend {
 
 
   // ---- resor (Trafikverket) --------------------------------------------------------
+  private async pollClaudeServer(): Promise<void> {
+    try {
+      const res = await this.fetcher('/claude/status', { cache: 'no-store' });
+      const d = (await res.json()) as { configured: boolean; model: string | null };
+      this.claudeSrv = { configured: !!d.configured, model: d.model ?? '', available: true };
+    } catch {
+      this.claudeSrv = { configured: false, model: '', available: false };
+    }
+    this.refreshState();
+  }
+
   private async pollResa(): Promise<void> {
     try {
       const s = await this.resa.status();
@@ -2516,6 +2531,24 @@ export class LocalBackend extends Backend {
         this.log(`${d.name} togs bort från Hemmet.`, 'I panelen');
       }),
     deviceControl: (did, key) => this.control(did, key, 'I panelen'),
+    claudeServer: async (on) => {
+      try {
+        if (!on) {
+          await this.fetcher('/claude/nyckel', { method: 'DELETE' });
+          await this.pollClaudeServer();
+          return 'Nyckeln är borttagen från servern.';
+        }
+        if (!this.cfg.apiKey) return '!Lägg in Claude-nyckeln under Inställningar först.';
+        const res = await this.fetcher('/claude/nyckel', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: this.cfg.apiKey, model: 'claude-opus-5-5' }) });
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) return '!' + (d.error ?? `Servern svarade ${res.status}.`);
+        this.mut(() => this.log('Claude-nyckeln lades på panelens server för reseplanering.', 'I panelen'));
+        await this.pollClaudeServer();
+        return 'Klart. Reseplanering med Claude fungerar nu på panelen och i telefonerna.';
+      } catch {
+        return '!Ingen kontakt med panelens server.';
+      }
+    },
     tripAdvice: async (facts) => {
       if (!this.cfg.apiKey) return null;
       try {
