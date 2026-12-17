@@ -98,6 +98,8 @@ export interface Child {
   /** Kvar i dag; null när obegränsat. */
   kvarMin: number | null;
   slutAtgard?: string;
+  /** Speltiden gick inte att läsa (då visas inga siffror). */
+  fel?: string;
 }
 
 /** Ny gräns i dag efter +/- minuter, i hela kvartar. Aldrig under en kvart (noll återställer schemat hos Sony). */

@@ -123,6 +123,15 @@ export class ChSpel extends LitElement {
   }
 
   private kid(c: PsChild) {
+    if (c.fel)
+      return html`<div class="kid">
+        <div class="av" aria-hidden="true">${c.bild ? html`<img src=${c.bild} alt="" referrerpolicy="no-referrer" />` : c.namn.charAt(0).toUpperCase()}${c.online ? html`<i></i>` : nothing}</div>
+        <div class="body">
+          <div class="name"><b>${c.namn}</b><span class="left">Okänt</span></div>
+          <div class="now ${c.spelar ? 'on' : ''}">${c.spelar ? `Spelar ${c.spelar.titel}` : c.online ? 'Online' : 'Inte online'}</div>
+          <span class="muted">${c.fel}</span>
+        </div>
+      </div>`;
     const lim = c.gransMin;
     const left = c.kvarMin;
     const pct = lim ? Math.min(100, (c.anvMin / lim) * 100) : 0;

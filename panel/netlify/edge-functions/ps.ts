@@ -105,6 +105,7 @@ async function auth(force = false): Promise<Auth> {
   return n;
 }
 
+let lastErrors: unknown = null;
 async function gql<T = Record<string, any>>(op: keyof typeof OPS, variables: Record<string, unknown>): Promise<T> {
   for (let attempt = 0; attempt < 2; attempt++) {
     const a = await auth(attempt > 0);
@@ -123,9 +124,11 @@ async function gql<T = Record<string, any>>(op: keyof typeof OPS, variables: Rec
     });
     if (res.status === 401 && attempt === 0) continue;
     const d = (await res.json().catch(() => ({}))) as { data?: T; errors?: { message?: string }[] };
+    lastErrors = d.errors ?? null;
+    if (d.errors?.length && d.data && Object.values(d.data as object).some((v) => v)) return d.data as T; // delvis svar: använd det som kom
     if (res.status === 403) throw new PsError('Sony nekade. Kontot måste vara familjeansvarig (Family Manager) i PlayStation-familjen.', 403);
     if (res.status === 401) throw new PsError('Sony godtar inte inloggningen längre. Logga in igen.', 401);
-    if (d.errors?.length) throw new PsError(`Sony: ${d.errors[0].message ?? 'fel'}`);
+    if (d.errors?.length) throw new PsError(`Sony: ${d.errors[0].message || JSON.stringify(d.errors[0]).slice(0, 300)}`);
     if (!res.ok) throw new PsError(`Sony svarade ${res.status}.`);
     return (d.data ?? {}) as T;
   }
@@ -139,9 +142,19 @@ async function members(): Promise<Member[]> {
     .map((m) => ({ memberId: m.id, accountId: String(m.identity?.accountId ?? ''), namn: String(m.identity?.onlineId ?? m.identity?.displayName ?? 'Barn'), bild: m.identity?.displayPicture?.url }));
 }
 
-async function playtime(accountId: string): Promise<Playtime | null> {
-  const d = await gql<{ familyMember?: { playtime?: Playtime } }>('ohanaGetPlaytimeLimitData', { accountId });
-  return d.familyMember?.playtime ?? null;
+async function playtime(accountId: string): Promise<Playtime> {
+  const d = await gql<{ familyMember?: { playtime?: Playtime | null } }>('ohanaGetPlaytimeLimitData', { accountId });
+  const pt = d.familyMember?.playtime;
+  if (!pt || !pt.limitSettings) {
+    const e = (lastErrors as { extensions?: { errorCode?: number; statusCode?: number } }[] | null)?.[0]?.extensions;
+    throw new PsError(
+      e?.statusCode === 401 || e?.statusCode === 403
+        ? `Sony låter inte det inloggade kontot se speltiden för det här barnet (fel ${e.errorCode ?? e.statusCode}). Kontot behöver vara förälder eller vårdnadshavare för barnet i PS Family.`
+        : 'Sony skickade ingen speltid för det här barnet.',
+      403,
+    );
+  }
+  return pt;
 }
 
 async function children(): Promise<Child[]> {
@@ -151,7 +164,8 @@ async function children(): Promise<Child[]> {
   const out: Child[] = [];
   for (const m of ms) {
     const p = pres.childPresences?.find((x) => String(x.accountId) === m.accountId);
-    const pt = await playtime(m.accountId).catch(() => null);
+    let fel: string | undefined;
+    const pt = await playtime(m.accountId).catch((e: Error) => ((fel = e.message), null));
     const lim = todayLimit(pt);
     const used = usedToday(pt);
     const t = p?.nowPlayingTitle?.title;
@@ -165,6 +179,7 @@ async function children(): Promise<Child[]> {
       anvMin: Math.round(used / 60),
       kvarMin: lim.sec === null ? null : Math.max(0, Math.round((lim.sec - used) / 60)),
       slutAtgard: pt?.limitSettings?.onLimitReached,
+      ...(fel ? { fel } : {}),
     });
   }
   return out;
@@ -207,6 +222,17 @@ async function handle(req: Request): Promise<Response> {
     await store().delete('auth');
     await store().delete('barn');
     return json({ ok: true });
+  }
+  // Felsökning: Sonys rådata för speltiden (bara läsning).
+  if (path === '/radata' && req.method === 'GET') {
+    const ms = await members();
+    const out = [];
+    for (const m of ms) {
+      const pt = await playtime(m.accountId).catch((e: Error) => ({ fel: e.message }));
+      out.push({ namn: m.namn, playtime: pt, fel: lastErrors });
+    }
+    const pres = await gql('ohanaGetChildPresences', { accountIds: ms.map((m) => m.accountId), includeNowPlaying: true }).catch((e: Error) => ({ fel: e.message }));
+    return json({ nu: new Date().toISOString(), barn: out, presence: pres });
   }
   if (path === '/barn' && req.method === 'GET') return json(await cachedChildren(url.searchParams.has('farsk')));
   if (path === '/logg' && req.method === 'GET') {

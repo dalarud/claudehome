@@ -13,6 +13,8 @@ export interface PsChild {
   idag: boolean;
   anvMin: number;
   kvarMin: number | null;
+  /** Speltiden gick inte att läsa. */
+  fel?: string;
 }
 
 export interface PsLogg {
