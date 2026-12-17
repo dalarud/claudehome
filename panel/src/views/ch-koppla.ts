@@ -273,7 +273,7 @@ export class ChKoppla extends LitElement {
     return html`<div class="card"><span class="txt">${p.name}, den här telefonen blir nu en del av hemmet. Ingen Apple-inloggning lämnar telefonen: en Genväg skickar det som behövs till panelen, och du bestämmer vad.</span>
         <span class="muted">Adresserna nedan är personliga. Dela dem inte vidare.</span></div>
       ${this.filer?.synka
-        ? html`${step('auto', 'Genvägarna, med ett tryck', 'Synka hemmet och Handla', html`
+        ? html`${step('auto', 'Genvägarna, med ett tryck', this.filer?.plats ? 'Synka hemmet, Handla och Dela plats' : 'Synka hemmet och Handla', html`
             <span class="txt">Tryck på knappen. Din adress kopieras och genvägen öppnas. Tryck <b>Lägg till genväg</b> och klistra in adressen när den frågar.</span>
             <button class="primary" ?disabled=${!u?.synk} @click=${() => this.fetchShortcut('synka')}>1. Hämta Synka hemmet</button>
             <span class="muted">Kör den en gång i Genvägar och tryck <b>Tillåt</b> för kalendern. Sedan syns dina händelser på panelen med din färg.</span>
@@ -281,7 +281,15 @@ export class ChKoppla extends LitElement {
               ? html`<button ?disabled=${!u?.synk} @click=${() => this.fetchShortcut('handla')}>2. Hämta Handla</button>
                   <span class="muted">Säg <b>”Hej Siri, Handla”</b> och sedan vad som ska köpas, till exempel ”mjölk och ägg”. Säger du inget läser Siri upp listan.</span>`
               : nothing}
-            <span class="txt"><b>3. Låt den köra av sig själv</b> (det enda Apple inte låter oss göra åt dig): Genvägar › <b>Automatisering</b> › <b>+</b> › <b>Laddare</b> › <b>Är ansluten</b> › <b>Kör omedelbart</b> › välj <b>Synka hemmet</b>. Då synkar telefonen varje gång den laddas.</span>
+            ${this.filer?.plats
+              ? html`<button ?disabled=${!(u?.plats || p.url)} @click=${() => this.fetchShortcut('plats')}>3. Hämta Dela plats</button>
+                  <span class="muted">Kör den en gång och tryck <b>Tillåt</b> för platsen. Då syns du på kartan. Den har en egen adress, som kopieras när du trycker. Klistra in den när genvägen frågar.</span>`
+              : nothing}
+            <span class="txt"><b>Låt dem köra av sig själva</b> (det enda Apple inte låter oss göra åt dig). I Genvägar › <b>Automatisering</b> › <b>+</b>, välj <b>Kör omedelbart</b> i varje:</span>
+            <ul>
+              <li><b>Laddare</b> › <b>Är ansluten</b> › <b>Synka hemmet</b>. Synkar när telefonen laddas.</li>
+              ${this.filer?.plats ? html`<li><b>Lämna</b> › välj hemmet › <b>Dela plats</b>.</li><li><b>Anländer</b> › välj hemmet › <b>Dela plats</b>.</li>` : nothing}
+            </ul>
             <a class="btn" href="shortcuts://">Öppna Genvägar</a>`)}`
         : nothing}
       ${step('synk', this.filer?.synka ? 'Extra: Påminnelser och mer' : '1. Kalender och inköpslista', this.filer?.synka ? 'Bygg själv om du vill synka listan Inköp' : 'Synkar med Kalender och Påminnelser', html`
