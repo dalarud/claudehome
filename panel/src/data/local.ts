@@ -41,6 +41,7 @@ import { SmartThingsClient, SmartThingsError, stFriendly } from './smartthings';
 import { checkCode, hashCode, isNightAt, loadSettings, onSettings, saveSettings, type LocalSettings } from './settings';
 import { describePlan, type HomePlan } from './beskriv';
 import { addFloor, addRoom, floorList, renameRoom as renameRoomLayout } from './layout';
+import { RadioPlayer, STATIONS } from './radio';
 import { SpotifyClient, SpotifyError, type SpotifyPlaylist } from './spotify';
 import { LarmClient, LarmError, type LarmEvent } from './larm';
 import { getLapp, lappFor, playLapp, setLapp } from './rostlapp';
@@ -105,6 +106,9 @@ interface StoredEvent {
   title: string;
 }
 
+/** Spotify ser bara högtalare som nyligen använts. Så väcker man en. */
+export const WAKE_HINT = 'Högtalaren sover för Spotify. Väck den en gång: säg ”Hey Google, spela Spotify” till den, eller välj den i Spotify-appen under Enheter. Sedan går den att styra härifrån.';
+
 interface Persisted {
   v: 1;
   heatMode: string;
@@ -120,6 +124,8 @@ interface Persisted {
   /** Inköpslistan som den senast stämde med servern, och dess id:n. */
   shopSynced?: string;
   shopKnown?: string[];
+  /** Spotify-högtalare som setts, så att de syns även när de sover. */
+  musicSeen?: { id: string; name: string; type: string; at: number }[];
   events: StoredEvent[];
   timers: StoredTimer[];
   lights: Record<string, number>;
@@ -252,6 +258,7 @@ export class LocalBackend extends Backend {
   private defaPolledAt = 0;
   private defaBusy = false;
   private spotify: SpotifyClient;
+  private radio = new RadioPlayer(() => this.refreshState());
   private music: MusicInfo = { available: true, configured: false, connected: false, user: '', redirect: '', error: '', now: null, devices: [] };
   private musicPolledAt = 0;
   private musicCheckedAt = 0;
@@ -705,7 +712,8 @@ export class LocalBackend extends Backend {
       devices,
       smartthings: { ...this.stInfo },
       defa: { ...this.defaInfo, connectors: Object.keys(this.defaStatus).length },
-      music: { ...this.music },
+      music: { ...this.music, sleeping: this.sleepingSpeakers() },
+      radio: this.radio.state,
       security: {
         checks: codeSet
           ? [{ id: 'sens', text: 'Dörrar, fönster och rök ansluts via Home Assistant', ok: true }]
@@ -997,9 +1005,11 @@ export class LocalBackend extends Backend {
       if (!this.music.connected) return;
       try {
         this.music.now = await this.spotify.now();
+        this.music.fetchedAt = Date.now();
         if (Date.now() - this.devicesAt > 45_000 || !this.music.devices.length) {
           this.devicesAt = Date.now();
           this.music.devices = await this.spotify.devices();
+          this.rememberSpeakers();
         }
         this.music.error = '';
       } catch (err) {
@@ -1012,18 +1022,38 @@ export class LocalBackend extends Backend {
     }
   }
 
+  /** Kom ihåg högtalarna Spotify ser, så att de går att välja även när de somnat. */
+  private rememberSpeakers(): void {
+    const seen = new Map((this.p.musicSeen ?? []).map((d) => [d.name, d]));
+    const now = Date.now();
+    let changed = false;
+    for (const d of this.music.devices) {
+      const old = seen.get(d.name);
+      if (!old || old.id !== d.id || now - old.at > 3600_000) changed = true;
+      seen.set(d.name, { id: d.id, name: d.name, type: d.type, at: now });
+    }
+    if (!changed) return;
+    this.p.musicSeen = [...seen.values()].filter((d) => now - d.at < 60 * 86400_000).sort((a, b) => b.at - a.at).slice(0, 12);
+    this.save();
+  }
+
+  private sleepingSpeakers() {
+    const awake = new Set(this.music.devices.map((d) => d.name));
+    return (this.p.musicSeen ?? []).filter((d) => !awake.has(d.name)).map((d) => ({ id: d.id, name: d.name, type: d.type, active: false, volume: null }));
+  }
+
   /** Styr musiken. Returnerar ett felmeddelande, eller '' om det gick. */
-  private async musicCmd(cmd: 'play' | 'pause' | 'next' | 'prev' | 'volume' | 'speaker' | 'playlist', arg?: string | number): Promise<string> {
+  private async musicCmd(cmd: 'play' | 'pause' | 'next' | 'prev' | 'volume' | 'speaker' | 'playlist', arg?: string | number, device?: string): Promise<string> {
     const sp = this.spotify;
     const cur = this.music.now;
     try {
-      const target = cur?.device?.id || this.music.devices.find((d) => d.active)?.id || this.music.devices[0]?.id;
+      const target = device || cur?.device?.id || this.music.devices.find((d) => d.active)?.id || this.music.devices[0]?.id || this.p.musicSeen?.[0]?.id;
       if ((cmd === 'play' || cmd === 'playlist') && !target) {
         this.devicesAt = 0;
         void this.pollMusic();
-        return 'Ingen högtalare syns för Spotify just nu. Spela något en gång från Spotify-appen på högtalaren eller telefonen, så dyker den upp här.';
+        return WAKE_HINT;
       }
-      if (cmd === 'play') await sp.play(cur?.device ? {} : { deviceId: target });
+      if (cmd === 'play') await sp.play(cur?.device && (!device || device === cur.device.id) ? {} : { deviceId: target });
       else if (cmd === 'pause') await sp.pause();
       else if (cmd === 'next') await sp.next();
       else if (cmd === 'prev') await sp.previous();
@@ -1033,6 +1063,9 @@ export class LocalBackend extends Backend {
       // Optimistiskt: visa ändringen direkt, hämta sanningen strax efter.
       if (cur && (cmd === 'play' || cmd === 'pause')) this.music.now = { ...cur, playing: cmd === 'play' };
       if (cur?.device && cmd === 'volume') this.music.now = { ...cur, device: { ...cur.device, volume: Number(arg) } };
+      // Bara en sak i taget: startar Spotify tystnar radion i panelen.
+      if (cmd === 'play' || cmd === 'playlist' || cmd === 'speaker') this.radio.stop();
+      this.devicesAt = cmd === 'speaker' ? 0 : this.devicesAt;
       this.refreshState();
       window.setTimeout(() => void this.pollMusic(), cmd === 'volume' ? 1500 : 700);
       return '';
@@ -1041,12 +1074,12 @@ export class LocalBackend extends Backend {
       if (e.status === 404 && cmd === 'speaker') {
         this.devicesAt = 0;
         void this.pollMusic();
-        return 'Högtalaren svarar inte. Starta något på den från Spotify-appen en gång, så syns den här.';
+        return WAKE_HINT;
       }
       if (e.status === 404) {
         this.devicesAt = 0;
         void this.pollMusic();
-        return 'Högtalaren svarar inte längre. Välj en annan, eller starta något på den från Spotify-appen.';
+        return WAKE_HINT;
       }
       if (e.status === 403) return 'Spotify tillät inte det just nu (högtalaren eller kontot begränsar det).';
       return e.message;
@@ -2753,8 +2786,19 @@ export class LocalBackend extends Backend {
       }),
     dismissNotice: () => this.mut((p) => (p.notice = null)),
     claudeContext: () => this.context(new Date()),
-    music: (cmd, arg) => this.musicCmd(cmd, arg),
+    music: (cmd, arg, device) => this.musicCmd(cmd, arg, device),
     musicPlaylists: (): Promise<SpotifyPlaylist[]> => this.spotify.playlists(),
+    radioPlay: (id) => {
+      const st = STATIONS.find((s) => s.id === id);
+      if (!st) return;
+      this.radio.play(st);
+      // Bara en sak i taget: låter Spotify i en högtalare pausas den.
+      if (this.music.now?.playing) void this.musicCmd('pause');
+    },
+    radioStop: () => this.radio.stop(),
+    radioVolume: (v) => this.radio.setVolume(v),
+    radioAirplay: () => this.radio.showAirplay(),
+    radioOnAir: () => void this.radio.refreshOnAir(),
     spotifySetup: async (clientId) => {
       try {
         await this.spotify.setClientId(clientId);

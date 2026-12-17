@@ -96,6 +96,10 @@ export interface MusicInfo {
   error: string;
   now: import('./spotify').SpotifyNow | null;
   devices: import('./spotify').SpotifyDevice[];
+  /** Högtalare Spotify sett förut men som sover nu (Nest och tv syns bara en stund). */
+  sleeping?: import('./spotify').SpotifyDevice[];
+  /** När now hämtades, för att räkna förloppet mellan hämtningarna. */
+  fetchedAt?: number;
 }
 
 export interface SmartThingsInfo {
@@ -376,6 +380,8 @@ export interface HomeState {
   smartthings?: SmartThingsInfo;
   defa?: DefaInfo;
   music?: MusicInfo;
+  /** Panelen som egen högtalare: radio direkt i paddan. */
+  radio?: import('./radio').RadioState;
   connected: boolean;
   error: string | null;
   name: string;
@@ -467,8 +473,14 @@ export interface Actions {
   recheck?(what: 'spotify' | 'smartthings' | 'defa' | 'kia' | 'platser'): void;
   /** DEFA: be om sms-kod. Returnerar meddelande; "!" först = fel. */
   /** Musik: play, pause, next, prev, volume (arg = procent), speaker (arg = enhetens id), playlist (arg = uri). Returnerar fel eller ''. */
-  music?(cmd: 'play' | 'pause' | 'next' | 'prev' | 'volume' | 'speaker' | 'playlist', arg?: string | number): Promise<string>;
+  music?(cmd: 'play' | 'pause' | 'next' | 'prev' | 'volume' | 'speaker' | 'playlist', arg?: string | number, device?: string): Promise<string>;
   musicPlaylists?(): Promise<import('./spotify').SpotifyPlaylist[]>;
+  /** Radio i panelen. Anropas direkt i trycket (iPad kräver det för ljud). */
+  radioPlay?(id: number): void;
+  radioStop?(): void;
+  radioVolume?(pct: number): void;
+  radioAirplay?(): void;
+  radioOnAir?(): void;
   /** Spara Spotify-appens Client ID. Returnerar fel eller ''. */
   spotifySetup?(clientId: string): Promise<string>;
   spotifyLogout?(): Promise<void>;
