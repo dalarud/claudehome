@@ -497,7 +497,7 @@ export interface Actions {
   setupSmartThingsOAuth?(manual?: { id: string; secret: string }): Promise<string>;
   refreshSmartThings?(): void;
   /** Fråga servern igen om en koppling (efter att telefonen loggat in via QR-koden). */
-  recheck?(what: 'spotify' | 'smartthings' | 'defa' | 'kia' | 'platser' | 'trafikverket'): void;
+  recheck?(what: 'ps' | 'spotify' | 'smartthings' | 'defa' | 'kia' | 'platser' | 'trafikverket'): void;
   /** DEFA: be om sms-kod. Returnerar meddelande; "!" först = fel. */
   /** Musik: play, pause, next, prev, volume (arg = procent), speaker (arg = enhetens id), playlist (arg = uri). Returnerar fel eller ''. */
   music?(cmd: 'play' | 'pause' | 'next' | 'prev' | 'volume' | 'speaker' | 'playlist', arg?: string | number, device?: string): Promise<string>;

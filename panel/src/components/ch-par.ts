@@ -3,7 +3,7 @@ import { unsafeSVG } from 'lit/directives/unsafe-svg.js';
 import qrcode from 'qrcode-generator';
 import { shared, tokens } from '../styles';
 
-export type ParWhat = 'spotify' | 'smartthings' | 'defa' | 'kia' | 'platser' | `platser-${string}`;
+export type ParWhat = 'spotify' | 'smartthings' | 'defa' | 'kia' | 'ps' | 'platser' | `platser-${string}`;
 
 /** QR-kod som en svg-sträng: mörka moduler på ljus botten (skannas bäst så). */
 export function qrSvg(text: string): string {

@@ -78,6 +78,7 @@ export class ChApp extends LitElement {
   private backend: Backend | null = null;
   private unsub?: () => void;
   private idleTimer?: number;
+  private shownAt = Date.now();
   private restKey = '';
 
   static styles = css`
@@ -94,7 +95,13 @@ export class ChApp extends LitElement {
     super.connectedCallback();
     window.addEventListener('hashchange', this.onHash);
     window.addEventListener('resize', this.fit);
-    for (const ev of ['pointerdown', 'keydown', 'input', 'focusin']) window.addEventListener(ev, this.poke, { passive: true });
+    for (const ev of ['pointerdown', 'keydown', 'input', 'focusin', 'paste']) window.addEventListener(ev, this.poke, { passive: true });
+    // Byter man app (t.ex. för att kopiera en kod) räknas inte den tiden: nedräkningen börjar om när man kommer tillbaka.
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') this.shownAt = Date.now();
+      this.rearm();
+    });
+    window.addEventListener('pageshow', () => { this.shownAt = Date.now(); this.rearm(); });
     // iPadens tangentbord skjuter upp sidan. När det fälls ned ska scenen tillbaka, annars hamnar nästa tryck fel.
     window.addEventListener('focusout', () => window.setTimeout(() => { if (!typing() && (window.scrollY || document.documentElement.scrollTop)) window.scrollTo(0, 0); }, 120));
     this.addEventListener('switch-mode', this.switchMode);
@@ -216,9 +223,11 @@ export class ChApp extends LitElement {
     if (!ms) return;
     this.idleTimer = window.setTimeout(() => {
       const alarm = this.hs && (this.hs.alarm === 'pending' || this.hs.alarm === 'triggered');
-      const busy = ['samtal', 'installningar', 'anpassa', 'mobil'].includes(this.route);
+      const busy = ['samtal', 'installningar', 'anpassa', 'mobil', 'kopplingar'].includes(this.route);
       // Skriver någon (tangentbordet uppe på paddan) går panelen aldrig till vila mitt i.
       if (!alarm && typing()) return this.rearm();
+      // I bakgrunden, eller nyss tillbaka från en annan app: vänta en hel period till.
+      if (!alarm && (document.hidden || Date.now() - this.shownAt < Math.min(ms, 60_000))) return this.rearm();
       if (!alarm && (!busy || armed) && !parseKoppla(location.hash)) location.hash = '#/vila';
     }, ms);
   }

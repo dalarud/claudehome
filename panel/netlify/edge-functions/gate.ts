@@ -30,7 +30,7 @@ const LOGIN = '/__login';
 // koder och lösenord skrivs över till paddan.
 const PAR = '/__par/';
 const PAR_MS = 10 * 60_000;
-const PAR_WHAT = /^(spotify|smartthings|defa|kia|platser)(-[\w-]{1,40})?$/;
+const PAR_WHAT = /^(spotify|smartthings|defa|kia|platser|ps)(-[\w-]{1,40})?$/;
 
 const hex = (b: ArrayBuffer | Uint8Array) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
 const store = () => getStore({ name: 'gate', consistency: 'strong' });

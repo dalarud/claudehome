@@ -73,7 +73,7 @@ export class ChKopplingar extends View {
   stMsg = '';
   defaMsg = '';
   psMsg = '';
-  npsso = '';
+  npsso = sessionStorage.getItem('ch-npsso') ?? '';
   psKey = 0;
   token = '';
   manual = false;
@@ -580,6 +580,7 @@ export class ChKopplingar extends View {
     try {
       const r = await new PsClient().login(this.npsso.trim());
       this.npsso = '';
+      sessionStorage.removeItem('ch-npsso');
       this.psMsg = r.barn.length ? `Kopplat. Barn i familjen: ${r.barn.join(', ')}.` : 'Kopplat, men inga barnkonton syns i PlayStation-familjen.';
       window.dispatchEvent(new CustomEvent('ch-ps'));
       this.psKey++;
@@ -612,7 +613,9 @@ export class ChKopplingar extends View {
               <li>Öppna <b>ca.account.sony.com/api/v1/ssocookie</b> i samma webbläsare.</li>
               <li>Kopiera värdet för <b>npsso</b> (64 tecken) hit.</li>
             </ol>
-            <label>npsso<input autocomplete="off" spellcheck="false" .value=${this.npsso} @input=${(ev: Event) => (this.npsso = (ev.target as HTMLInputElement).value)} /></label>
+            <ch-par what="ps" @poll=${() => this.actions.recheck?.('ps')}></ch-par>
+            <span class="label">Eller här på paddan</span>
+            <label>npsso<input autocomplete="off" autocapitalize="off" spellcheck="false" .value=${this.npsso} @input=${(ev: Event) => { this.npsso = (ev.target as HTMLInputElement).value; sessionStorage.setItem('ch-npsso', this.npsso); }} /></label>
             <button class="btn1" ?disabled=${this.npsso.trim().length < 40 || this.busy === 'ps'} @click=${() => this.psLogin()}>${this.busy === 'ps' ? 'Loggar in …' : 'Koppla PlayStation'}</button>
             <span class="txt" style="color:var(--text3)">npsso används en gång för att få nycklar och sparas inte. Nycklarna ligger på panelens server bakom koden och räcker ungefär två månader. Logga ut här så raderas de.</span>`}
       ${this.msgLine(this.psMsg)}

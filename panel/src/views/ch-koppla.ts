@@ -6,9 +6,11 @@ import { SmartThingsClient, type StServerStatus } from '../data/smartthings';
 import { SpotifyClient, type SpotifyStatus } from '../data/spotify';
 import { parseKoppla, type What } from '../data/koppla';
 import { HemClient } from '../data/hem';
+import { PsClient } from '../data/ps';
+type PsStatus = { configured: boolean; expired: boolean; refreshExp: number | null };
 import { shared, tokens } from '../styles';
 
-const TITLE: Record<What, string> = { spotify: 'Spotify', smartthings: 'SmartThings', defa: 'DEFA-laddaren', kia: 'Bilen (Kia)', platser: 'Din telefon' };
+const TITLE: Record<What, string> = { spotify: 'Spotify', smartthings: 'SmartThings', defa: 'DEFA-laddaren', kia: 'Bilen (Kia)', platser: 'Din telefon', ps: 'PlayStation' };
 
 /**
  * Koppla på telefonen. Hit kommer man genom att skanna QR-koden på paddan.
@@ -34,7 +36,7 @@ export class ChKoppla extends LitElement {
   /** Vilket steg som är utfällt. */
   open = 'synk';
   hash = location.hash;
-  st: SpotifyStatus | StServerStatus | DefaServerStatus | KiaServerStatus | null = null;
+  st: SpotifyStatus | StServerStatus | DefaServerStatus | KiaServerStatus | PsStatus | null = null;
   msg = '';
   done = '';
   busy = false;
@@ -61,7 +63,7 @@ export class ChKoppla extends LitElement {
       .txt { color: var(--text2); font-size: 16px; line-height: 1.45; }
       .muted { color: var(--text3); font-size: 15px; line-height: 1.4; }
       label { display: flex; flex-direction: column; gap: 6px; font-size: 15px; color: var(--text3); }
-      input {
+      input, textarea {
         min-height: 52px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface2); color: var(--text);
         font: inherit; font-size: 19px; padding: 0 14px; width: 100%; box-sizing: border-box; outline: none;
       }
@@ -123,6 +125,7 @@ export class ChKoppla extends LitElement {
       else if (k.what === 'smartthings') this.st = await this.smart.status();
       else if (k.what === 'defa') this.st = await this.defa.status();
       else if (k.what === 'kia') this.st = await this.kia.status();
+      else if (k.what === 'ps') this.st = await new PsClient().status();
       else if (k.id) await this.me(await this.plats.get(k.id));
     } catch (e) {
       this.msg = (e as Error).message;
@@ -250,6 +253,25 @@ export class ChKoppla extends LitElement {
     </div>`;
   }
 
+  // ---- PlayStation ----
+  private psView(s: PsStatus) {
+    if (s.configured && !s.expired) return this.ok('PlayStation är kopplat. Speltiden syns under Familjen › Speltid.');
+    const v = (this.f.npsso ?? '').trim();
+    return html`<div class="card">
+      <span class="txt">Inofficiellt: kopplingen pratar med Sony som PS Family-appen gör. Den kan sluta fungera, och bryter troligen mot Sonys villkor.</span>
+      <ol>
+        <li>Tryck på knappen nedan och logga in med kontot som är <b>familjeansvarig</b>.</li>
+        <li>Kom tillbaka hit och tryck <b>Hämta koden</b>. En sida med text öppnas.</li>
+        <li>Kopiera allt på den sidan och klistra in här. Panelen plockar ut koden själv.</li>
+      </ol>
+      <a class="btn" href="https://www.playstation.com/" target="_blank" rel="noopener">1. Logga in på playstation.com</a>
+      <a class="btn" href="https://ca.account.sony.com/api/v1/ssocookie" target="_blank" rel="noopener">2. Hämta koden</a>
+      <label>Klistra in här<textarea rows="3" autocomplete="off" spellcheck="false" autocapitalize="off" .value=${this.f.npsso ?? ''} @input=${(e: Event) => (this.f = { ...this.f, npsso: (e.target as HTMLTextAreaElement).value })}></textarea></label>
+      <button class="primary" ?disabled=${v.length < 40 || this.busy} @click=${() => this.run(async () => { await new PsClient().login(v); this.st = await new PsClient().status(); })}>${this.busy ? 'Loggar in …' : 'Koppla PlayStation'}</button>
+      <span class="muted">Koden används en gång och sparas inte. Inloggningen räcker ungefär två månader.</span>
+    </div>`;
+  }
+
   // ---- Kia ----
   private kiaView(s: KiaServerStatus) {
     if (s.configured) return this.ok(`Bilen är kopplad${s.email ? ' via ' + s.email : ''}.`);
@@ -364,6 +386,7 @@ export class ChKoppla extends LitElement {
     else if (s && k.what === 'smartthings') body = this.stView(s as StServerStatus);
     else if (s && k.what === 'defa') body = this.defaView(s as DefaServerStatus);
     else if (s && k.what === 'kia') body = this.kiaView(s as KiaServerStatus);
+    else if (s && k.what === 'ps') body = this.psView(s as PsStatus);
     return html`<main>
       <header><svg width="18" height="18" viewBox="0 0 24 24" fill="#d97757" aria-hidden="true"><path d="M12 2l1.6 6.9L20 6l-4.1 5.4L22 13l-6.6 1.2L18 21l-6-4.4L6 21l2.6-6.8L2 13l6.1-1.6L4 6l6.4 2.9z" /></svg>Claude Home · koppla från telefonen</header>
       <h1>${TITLE[k.what]}</h1>

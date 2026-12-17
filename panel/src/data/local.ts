@@ -2572,6 +2572,7 @@ export class LocalBackend extends Backend {
       else if (what === 'defa') void this.pollDefa(true);
       else if (what === 'kia') void this.pollKia(true);
       else if (what === 'trafikverket') void this.pollResa();
+      else if (what === 'ps') void this.pollPs();
       else {
         void this.pollPlats();
         void this.pollHem();
