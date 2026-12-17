@@ -1748,6 +1748,8 @@ export class LocalBackend extends Backend {
     }
   }
 
+  private homeSent = '';
+
   private async pollPlats(): Promise<void> {
     if (this.platsBusy) return;
     this.platsBusy = true;
@@ -1755,6 +1757,10 @@ export class LocalBackend extends Backend {
     try {
       this.people = await this.plats.people();
       this.platsInfo = { available: true, error: '' };
+      // Servern behöver hemmets läge för att se om Dela plats betyder hemma eller borta.
+      const h = this.home();
+      const key = `${h.lat},${h.lon}`;
+      if (this.homeSent !== key) await this.plats.setHome(h.lat, h.lon).then(() => (this.homeSent = key)).catch(() => undefined);
       this.noticePeople();
     } catch (err) {
       const missing = err instanceof PlatsError && err.status === 404;

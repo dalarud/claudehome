@@ -14,7 +14,7 @@
 //   POST   /hem/vack/:id/nu             → panelen: dags att ringa (om servern inte hunnit)
 //   POST   /hem/vack/:id/prova          → spela ljudet en kort stund nu
 //   GET    /hem/genvag/:person          → synkadressen för personens Genväg
-//   GET    /hem/fil/:namn-osignerad.shortcut → Genvägen att signera på en Mac (namn: synka, handla)
+//   GET    /hem/fil/:namn-osignerad.shortcut → Genvägen att signera på en Mac (namn: synka, handla, plats)
 //   PUT    /hem/fil/:namn               ← den signerade filen (från panelen)
 //   GET    /hem/fil/:namn.shortcut      → den signerade filen, för telefonerna
 //
@@ -30,7 +30,7 @@ import {
   cap, mergeCalendars, mergeFromPanel, nextDue, nextRing, parseCalendar, splitItems, sthlm, syncPhone,
   type HemEvent, type ShopEntry, type Vack,
 } from '../lib/hem-logik.ts';
-import { genvag, GENVAG_TITEL, type GenvagNamn } from '../lib/genvag.ts';
+import { genvag, GENVAG_NAMN, GENVAG_TITEL, type GenvagNamn } from '../lib/genvag.ts';
 
 type Person = { id: string; name: string; color: string; token: string };
 type Sync = { at: number; cal: number; shop: number; seen: string[] };
@@ -213,7 +213,7 @@ async function overview(now: number) {
     handla: await getJson<ShopEntry[]>('handla', []),
     vack: (await alarms()).map((v) => pubAlarm(v, now)),
     synk: syncs.filter((s) => 'at' in s).map((s) => ({ person: s.person, at: s.at, cal: s.cal, shop: s.shop })),
-    filer: { synka: !!(await store().get('fil:synka', { type: 'text' })), handla: !!(await store().get('fil:handla', { type: 'text' })) },
+    filer: Object.fromEntries(await Promise.all(GENVAG_NAMN.map(async (n) => [n, !!(await store().get(`fil:${n}`, { type: 'text' }))]))),
   };
 }
 
@@ -314,7 +314,7 @@ export default async (req: Request) => {
   }
 
   if (parts[0] === 'fil' && parts[1]) {
-    const m = parts[1].match(/^(synka|handla)(-osignerad)?(\.shortcut)?$/);
+    const m = parts[1].match(/^(synka|handla|plats)(-osignerad)?(\.shortcut)?$/);
     if (!m) return json({ error: 'Okänd fil.' }, 404);
     const namn = m[1] as GenvagNamn;
     // Den osignerade får ett enkelt namn utan mellanslag, så att kommandot på Macen hittar den.

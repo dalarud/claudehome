@@ -361,7 +361,7 @@ export interface HomeState {
   vakt?: VaktInfo;
   vack?: VackInfo;
   /** Signerade genvägsfiler för telefonerna (Synka hemmet, Handla). */
-  genvagar?: { synka: boolean; handla: boolean };
+  genvagar?: { synka: boolean; handla: boolean; plats?: boolean };
   rest?: RestInfo;
   kia?: KiaInfo;
   people?: PersonView[];

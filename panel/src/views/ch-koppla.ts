@@ -30,7 +30,7 @@ export class ChKoppla extends LitElement {
   };
   urls: { synk: string; handla: string; plats: string } | null = null;
   /** Finns signerade genvägar att hämta? */
-  filer: { synka: boolean; handla: boolean } | null = null;
+  filer: { synka: boolean; handla: boolean; plats?: boolean } | null = null;
   /** Vilket steg som är utfällt. */
   open = 'synk';
   hash = location.hash;
@@ -144,8 +144,8 @@ export class ChKoppla extends LitElement {
   }
 
   /** Kopiera personens adress (behövs i genvägens fråga) och öppna den signerade genvägen. */
-  private async fetchShortcut(namn: 'synka' | 'handla') {
-    const url = this.urls?.synk ?? '';
+  private async fetchShortcut(namn: 'synka' | 'handla' | 'plats') {
+    const url = (namn === 'plats' ? this.urls?.plats || this.person?.url : this.urls?.synk) ?? '';
     try {
       await navigator.clipboard?.writeText(url);
     } catch {
@@ -310,7 +310,14 @@ export class ChKoppla extends LitElement {
         </ol>
         <span class="txt">Då kan panelen få den här telefonen att låta (Hitta mobilen), skicka utrop, larm, inköpslistan när du går och säga till om väckarklockans högtalare inte svarar.</span>
         <a class="btn" href="/#/mobil">Öppna telefonvyn</a>`)}
-      ${step('plats', '4. Var du är', 'Hemma, borta och på kartan', html`
+      ${step('plats', '4. Var du är', 'Hemma, borta och på kartan', this.filer?.plats
+        ? html`
+        <span class="txt">Panelen sparar bara senaste positionen, ingen historik. Den räknar själv ut om du kommer hem eller går.</span>
+        <button class="primary" ?disabled=${!(u?.plats || p.url)} @click=${() => this.fetchShortcut('plats')}>Hämta Dela plats</button>
+        <span class="muted">Tryck <b>Lägg till genväg</b> och klistra in adressen. Kör den en gång och tryck <b>Tillåt</b> för platsen. Då syns du på kartan direkt.</span>
+        <span class="txt"><b>Låt den köra av sig själv:</b> Genvägar › <b>Automatisering</b> › <b>+</b> › <b>Lämna</b> › välj hemmet › <b>Kör omedelbart</b> › välj <b>Dela plats</b>. Gör likadant med <b>Anländer</b>.</span>
+        <a class="btn" href="shortcuts://">Öppna Genvägar</a>`
+        : html`
         <span class="txt">Görs med automationer i Genvägar. Panelen sparar bara senaste positionen, ingen historik.</span>
         ${u?.plats || p.url ? copy(u?.plats || p.url || '') : nothing}
         <ol>

@@ -11,7 +11,9 @@
 //   PATCH  /plats/personer/:id {name?, color?, stId?}
 //   DELETE /plats/personer/:id           → ta bort personen och platsen
 //   DELETE /plats/personer/:id/position  → glöm senaste platsen
+//   PUT    /plats/hem {lat, lon}          → hemmets läge (från panelen), så att servern vet hemma/borta
 //   POST   /plats/rapport/:nyckel {lat, lon, acc?, batt?, event?}  ← från telefonen (ingen kaka)
+//          Utan event räknar servern ut det: kommer hem, lämnar, hemma eller borta.
 
 import { getStore } from '@netlify/blobs';
 import { pushTo } from './larm.ts';
@@ -59,6 +61,26 @@ async function body(req: Request): Promise<Record<string, unknown>> {
   }
 }
 
+/** Inom så här många meter från hemmet räknas man som hemma (lite mer än panelens 150 m, för GPS-fladder). */
+const HOME_RADIUS = 200;
+
+function distM(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
+  const r = Math.PI / 180;
+  const x = (b.lon - a.lon) * r * Math.cos(((a.lat + b.lat) / 2) * r);
+  const y = (b.lat - a.lat) * r;
+  return Math.sqrt(x * x + y * y) * 6371000;
+}
+
+/** Genvägen Dela plats skickar bara läget; jämför med förra läget och hemmet. */
+async function guessEvent(pos: Pos, prev: Pos | null): Promise<string> {
+  const home = (await store().get('home', { type: 'json' })) as { lat: number; lon: number } | null;
+  if (!home) return '';
+  const inside = distM(pos, home) < HOME_RADIUS;
+  const was = prev ? distM(prev, home) < HOME_RADIUS : null;
+  if (inside) return was === false ? 'kommer hem' : 'hemma';
+  return was === true ? 'lämnar' : 'borta';
+}
+
 /**
  * Delarna hjälper varandra: den som lämnar hemmet får inköpslistan i telefonen,
  * och när sista personen gått utan att larmet är på kommer en påminnelse.
@@ -74,7 +96,7 @@ async function whenLeaving(p: Person, people: Person[], origin: string): Promise
     const more = open.length > 6 ? ` och ${open.length - 6} till` : '';
     await pushTo(origin, { title: 'Inköpslistan', body: `${open.slice(0, 6).join(', ')}${more}.`, tag: 'handla' }, p.id);
   }
-  const home = (x: Person) => x.pos && !/^l[äa]mna/i.test(x.pos.event) && now - x.pos.at < 12 * 3600_000;
+  const home = (x: Person) => x.pos && !/^(l[äa]mna|borta)/i.test(x.pos.event) && now - x.pos.at < 12 * 3600_000;
   const larm = ((await getStore({ name: 'larm', consistency: 'strong' }).get('state', { type: 'json' })) as { mode?: string } | null) ?? {};
   const sharing = people.filter((x) => x.pos);
   if (sharing.length > 1 && !sharing.some(home) && (larm.mode ?? 'disarmed') === 'disarmed' && now - (nudges.away ?? 0) > 3 * 3600_000) {
@@ -102,6 +124,7 @@ export default async (req: Request) => {
       await new Promise((r) => setTimeout(r, 500));
       return json({ error: 'Okänd nyckel.' }, 404);
     }
+    const prev = p.pos;
     const acc = num(b.acc ?? b.noggrannhet);
     const batt = num(b.batt ?? b.batteri);
     p.pos = {
@@ -112,9 +135,19 @@ export default async (req: Request) => {
       event: String(b.event ?? b.handelse ?? '').slice(0, 40),
       at: Date.now(),
     };
+    if (!p.pos.event) p.pos.event = await guessEvent(p.pos, prev);
     await save(people);
     if (/^l[äa]mna/i.test(p.pos.event)) await whenLeaving(p, people, url.origin).catch(() => undefined);
     return json({ ok: true, name: p.name });
+  }
+
+  if (parts[0] === 'hem' && req.method === 'PUT') {
+    const b = await body(req);
+    const lat = num(b.lat);
+    const lon = num(b.lon);
+    if (lat === null || lon === null) return json({ error: 'Saknar lat och lon.' }, 400);
+    await store().setJSON('home', { lat, lon });
+    return json({ ok: true });
   }
 
   const people = await load();

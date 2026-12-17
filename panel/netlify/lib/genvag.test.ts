@@ -15,3 +15,14 @@ describe('genvägsfilerna', () => {
     expect(genvag('handla')).toContain('Vad ska vi handla?');
   });
 });
+
+describe('Dela plats', () => {
+  it('skickar latitud, longitud och batteri till rapportadressen', () => {
+    const x = genvag('plats');
+    expect(x).toContain('is.workflow.actions.getcurrentlocation');
+    expect(x).toContain('is.workflow.actions.getbatterylevel');
+    expect(x).toContain('<string>Latitude</string>');
+    expect(x).toContain('<string>Longitude</string>');
+    expect(x).toMatch(/<key>ActionIndex<\/key>\s*<integer>2<\/integer>/);
+  });
+});

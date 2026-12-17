@@ -48,6 +48,9 @@ export class PlatsClient {
     return data as T;
   }
 
+  setHome(lat: number, lon: number): Promise<unknown> {
+    return this.call('/hem', { method: 'PUT', body: JSON.stringify({ lat, lon }) });
+  }
   async people(): Promise<PlatsPerson[]> {
     return (await this.call<{ people: PlatsPerson[] }>('')).people;
   }

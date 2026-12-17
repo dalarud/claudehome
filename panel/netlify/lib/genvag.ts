@@ -4,12 +4,15 @@
 //
 //   synka:  kommande kalenderhändelser → POST {kalender} till personens adress
 //   handla: "Vad ska vi handla?" → POST {vara} → läser upp svaret (Siri: "Handla")
+//   plats:  aktuell plats och batteri → POST {lat, lon, batt} till rapportadressen;
+//           servern räknar själv ut om man kommer hem eller lämnar
 //
 // Adressen frågas efter när genvägen läggs till (importfråga), och QR-sidan har
 // redan kopierat den.
 
-export type GenvagNamn = 'synka' | 'handla';
-export const GENVAG_TITEL: Record<GenvagNamn, string> = { synka: 'Synka hemmet', handla: 'Handla' };
+export type GenvagNamn = 'synka' | 'handla' | 'plats';
+export const GENVAG_NAMN: GenvagNamn[] = ['synka', 'handla', 'plats'];
+export const GENVAG_TITEL: Record<GenvagNamn, string> = { synka: 'Synka hemmet', handla: 'Handla', plats: 'Dela plats' };
 
 type P = string | number | boolean | P[] | { [k: string]: P };
 
@@ -56,6 +59,8 @@ function tokens(...parts: (string | Ref)[]): P {
   }
   return { Value: { string: s, attachmentsByRange: att }, WFSerializationType: 'WFTextTokenString' };
 }
+
+const prop = (r: Ref, name: string): Ref => ({ ...r, Aggrandizements: [{ Type: 'WFPropertyVariableAggrandizement', PropertyName: name }] });
 
 const attachment = (r: Ref): P => ({ Value: r, WFSerializationType: 'WFTextTokenAttachment' });
 
@@ -120,6 +125,20 @@ export function genvag(namn: GenvagNamn): string {
       post(U.url, [jsonField('kalender', tokens(output(U.loop, 'Repeat Results')))]),
     ];
     return plist(shell(actions, 4, 59511, 463140863));
+  }
+  if (namn === 'plats') {
+    const U = { loc: 'C3F9E402-3B6D-4E30-9A83-2E2A7A7C0001', batt: 'C3F9E402-3B6D-4E30-9A83-2E2A7A7C0002', url: 'C3F9E402-3B6D-4E30-9A83-2E2A7A7C0003' };
+    const loc = output(U.loc, 'Current Location');
+    const actions: P[] = [
+      act('getcurrentlocation', { UUID: U.loc }),
+      act('getbatterylevel', { UUID: U.batt }),
+      post(U.url, [
+        jsonField('lat', tokens(prop(loc, 'Latitude'))),
+        jsonField('lon', tokens(prop(loc, 'Longitude'))),
+        jsonField('batt', tokens(output(U.batt, 'Battery Level'))),
+      ]),
+    ];
+    return plist(shell(actions, 2, 59718, 4251333119));
   }
   const U = { ask: 'B2E8D3F1-2A5C-4D2F-8F72-1D1F6F6B0001', url: 'B2E8D3F1-2A5C-4D2F-8F72-1D1F6F6B0002', val: 'B2E8D3F1-2A5C-4D2F-8F72-1D1F6F6B0003' };
   const actions: P[] = [
