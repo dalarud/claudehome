@@ -33,6 +33,9 @@ const OPS = {
   ohanaGetFamilyMembers: '0c6c570e23c0dbbd602fd4154113884d8d36b7190348b7624252b4baaa0fa9ea',
   ohanaGetChildPresences: 'd39d11b74e66fa877544cacced1ba274eb0ff1cb3f756d216d86951124af733d',
   ohanaGetPlaytimeLimitData: '6d864cedf3f6b16238759aa5a21adfe8ba55a2c001681c8e13b44608ae549cde',
+  ohanaGetPlaytime: 'bf536bc6bcffabd3544c4b36641ac0d61c08c0f507f6d46036220ec224dae2b8',
+  ohanaGetPlaytimeLimitsForEditDailyLimitScreen: 'cbafc1ba35fceb9f5df53bab4a546259c0e475afe85defa30e9c008734394b17',
+  ohanaGetWhenPlaytimeEndsData: '91f96139d644109cc6ed79fb2454c93db24da4d8c99976ceef27072fb675ce30',
   updateTodaysPlaytimeLimit: '2b86536fc8f6836ad033649722208f5d1c4baa9c591096dd55fd35ff42681517',
 } as const;
 
@@ -225,6 +228,16 @@ async function handle(req: Request): Promise<Response> {
   }
   // Felsökning: Sonys rådata för speltiden (bara läsning).
   if (path === '/radata' && req.method === 'GET') {
+    const op = url.searchParams.get('op');
+    if (op && ['ohanaGetPlaytime', 'ohanaGetPlaytimeLimitsForEditDailyLimitScreen', 'ohanaGetWhenPlaytimeEndsData', 'ohanaGetPlaytimeLimitData'].includes(op)) {
+      const ms = await members();
+      const out = [];
+      for (const m of ms) {
+        const d = await gql(op as keyof typeof OPS, { accountId: m.accountId }).catch((e: Error) => ({ fel: e.message }));
+        out.push({ namn: m.namn, accountId: m.accountId, memberId: m.memberId, data: d, fel: lastErrors });
+      }
+      return json({ op, barn: out });
+    }
     const ms = await members();
     const out = [];
     for (const m of ms) {
