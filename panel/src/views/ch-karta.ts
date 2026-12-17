@@ -7,7 +7,8 @@ import { kindIcon, kindIconString } from '../icons';
 import { shared, tokens } from '../styles';
 import { View } from './base';
 import '../components/ch-resa';
-import type { P, Place } from '../data/resa';
+import { drawTrip, routeCss, type TripView } from '../components/route-layer';
+import type { ChResa } from '../components/ch-resa';
 
 const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c);
 
@@ -79,13 +80,14 @@ export class ChKarta extends View {
   private fitted = false;
   private sig = '';
   /** Resan som visas: vägalternativen, den valda och målet. */
-  private trip: { routes: P[][]; sel: number; dest: Place } | null = null;
+  private trip: TripView | null = null;
   private tripLayer?: L.LayerGroup;
 
   static styles = [
     tokens,
     shared,
     unsafeCSS(leafletCss),
+    unsafeCSS(routeCss),
     css`
       .wrap { flex-grow: 1; display: flex; gap: 18px; min-height: 0; }
       .mapbox { flex-grow: 1; position: relative; border-radius: 22px; overflow: hidden; background: #1d1c1a; }
@@ -232,24 +234,18 @@ export class ChKarta extends View {
     }
   }
 
-  private showTrip(t: { routes: P[][]; sel: number; dest: Place } | null) {
+  private showTrip(t: TripView | null) {
     const first = !this.trip || !t || this.trip.dest !== t.dest || this.trip.routes.length !== t.routes.length;
     this.trip = t;
     if (!this.map) return;
     if (!this.tripLayer) this.tripLayer = L.layerGroup().addTo(this.map);
-    this.tripLayer.clearLayers();
-    if (!t || !t.routes.length) return;
-    t.routes.forEach((c, i) => {
-      if (i !== t.sel) L.polyline(c, { color: '#8a857c', weight: 5, opacity: 0.55 }).addTo(this.tripLayer!);
-    });
-    const sel = t.routes[t.sel];
-    L.polyline(sel, { color: '#1c1b19', weight: 10, opacity: 0.8 }).addTo(this.tripLayer);
-    L.polyline(sel, { color: '#d97757', weight: 6, opacity: 1 }).addTo(this.tripLayer);
-    L.marker([t.dest.lat, t.dest.lon], {
-      icon: L.divIcon({ className: '', iconSize: [24, 24], iconAnchor: [12, 12], html: '<div class="mk" style="width:24px;height:24px;background:#d97757"></div>' }),
-      title: t.dest.name,
-    }).addTo(this.tripLayer);
-    if (first) this.map.fitBounds(L.latLngBounds(sel), { padding: [50, 50] });
+    if (!t) {
+      this.tripLayer.clearLayers();
+      return;
+    }
+    const resa = this.renderRoot.querySelector('ch-resa') as ChResa | null;
+    const bounds = drawTrip(this.tripLayer, t, (i) => resa?.selectRoute(i));
+    if (first && bounds) this.map.fitBounds(bounds, { padding: [60, 60] });
   }
 
   private fit() {
@@ -345,7 +341,7 @@ export class ChKarta extends View {
         </div>
         <aside>
           <ch-resa .advise=${(f: string) => this.actions.tripAdvice?.(f) ?? Promise.resolve(null)}
-            @route=${(e: CustomEvent<{ routes: P[][]; sel: number; dest: Place } | null>) => this.showTrip(e.detail)}></ch-resa>
+            @route=${(e: CustomEvent<TripView | null>) => this.showTrip(e.detail)}></ch-resa>
           <section class="tile">
             <span class="label">Familjen</span>
             ${people.length ? people.map((p) => this.personCard(p)) : html`<span class="txt">Ingen har lagts till än. Under Kopplingar › Telefonerna lägger ni till er själva; var och en slår sedan på delningen i sin egen telefon.</span>`}

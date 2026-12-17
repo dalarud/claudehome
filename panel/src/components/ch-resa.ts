@@ -1,4 +1,7 @@
-import { LitElement, css, html, nothing } from 'lit';
+import { LitElement, css, html, nothing, unsafeCSS } from 'lit';
+import L from 'leaflet';
+import leafletCss from 'leaflet/dist/leaflet.css?inline';
+import { drawTrip, routeCss, type TripView } from './route-layer';
 import {
   ResaClient, assess, clock, kmText, minText, navUrl, routes, searchPlaces, tripFacts, weatherAlong,
   type Assessment, type CarInfo, type Dest, type P, type Place, type Route, type TvReport,
@@ -58,10 +61,16 @@ export class ChResa extends LitElement {
   private api = new ResaClient();
   private timer?: number;
   private run = 0;
+  private map?: L.Map;
+  private mapEl?: HTMLElement;
+  private layer?: L.LayerGroup;
+  private drawn = '';
 
   static styles = [
     tokens,
     shared,
+    unsafeCSS(leafletCss),
+    unsafeCSS(routeCss),
     css`
       :host { display: flex; flex-direction: column; gap: 14px; }
       .box { background: var(--surface); border-radius: 22px; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
@@ -106,6 +115,11 @@ export class ChResa extends LitElement {
       .row input { flex: 1; min-width: 0; min-height: 48px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface2); color: var(--text); font: inherit; font-size: 17px; padding: 0 12px; outline: none; }
       .small { min-height: 48px; padding: 0 14px; font-size: 15px; }
       :host([phone]) .big { font-size: 40px; }
+      .rmap { height: 280px; border-radius: 16px; overflow: hidden; background: #1d1c1a; margin: 0 -4px; }
+      .rmap .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.85) saturate(0.35); }
+      .leaflet-container { background: #1d1c1a; font: inherit; }
+      .hint { font-size: 14px; color: var(--text3); }
+      .leaflet-control-attribution { font-size: 10px !important; line-height: 1.4; }
     `,
   ];
 
@@ -197,8 +211,62 @@ export class ChResa extends LitElement {
     }
   }
 
+  /** Vägarna för kartan: restid på den snabbaste, skillnaden på de andra. */
+  private tripView(): TripView | null {
+    if (!this.dest || !this.list.length) return null;
+    const best = this.list[0].durationS;
+    return {
+      routes: this.list.map((r) => r.coords),
+      labels: this.list.map((r, i) => (i === 0 ? minText(r.durationS / 60) : `+${Math.max(1, Math.round((r.durationS - best) / 60))} min`)),
+      sel: this.sel,
+      dest: this.dest,
+      from: this.from(),
+    };
+  }
+
+  /** Välj en annan väg (från listan eller genom att trycka på kartan). */
+  selectRoute(i: number) {
+    if (i === this.sel || !this.list[i]) return;
+    this.sel = i;
+    void this.evaluate();
+  }
+
   private emitRoute() {
-    this.dispatchEvent(new CustomEvent('route', { detail: this.dest ? { routes: this.list.map((r) => r.coords), sel: this.sel, dest: this.dest } : null, bubbles: true, composed: true }));
+    this.dispatchEvent(new CustomEvent('route', { detail: this.tripView(), bubbles: true, composed: true }));
+  }
+
+  protected updated(): void {
+    if (!this.phone) return;
+    const el = this.renderRoot.querySelector('.rmap') as HTMLElement | null;
+    if (!el) {
+      this.map?.remove();
+      this.map = undefined;
+      this.mapEl = undefined;
+      this.drawn = '';
+      return;
+    }
+    if (el !== this.mapEl) {
+      this.map?.remove();
+      this.mapEl = el;
+      this.map = L.map(el, { zoomControl: false, attributionControl: true });
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(this.map);
+      this.layer = L.layerGroup().addTo(this.map);
+      this.drawn = '';
+    }
+    const t = this.tripView();
+    if (!t || !this.map || !this.layer) return;
+    const key = JSON.stringify([t.routes.length, t.routes[0]?.[0], t.dest.lat, t.dest.lon]);
+    const bounds = drawTrip(this.layer, t, (i) => this.selectRoute(i));
+    if (key !== this.drawn && bounds) {
+      this.drawn = key;
+      // Kartan får sin storlek först när kortet är utlagt; passa in vägen igen strax efter.
+      const fit = () => {
+        this.map?.invalidateSize();
+        this.map?.fitBounds(bounds, { padding: [24, 24] });
+      };
+      requestAnimationFrame(fit);
+      window.setTimeout(fit, 350);
+    }
   }
 
   private close() {
@@ -271,11 +339,12 @@ export class ChResa extends LitElement {
         : html`
           <div class="big">${minText(a ? a.minutes : r.durationS / 60)}${a && a.extraMin >= 2 ? html`<small>+${a.extraMin} min för väglaget</small>` : nothing}</div>
           <span class="sub">${kmText(r.distanceM)}${r.summary ? ` via ${r.summary}` : ''} · framme ca ${clock(departAt + (a ? a.minutes : r.durationS / 60) * 60_000)}</span>
+          ${this.phone ? html`<div class="rmap" aria-label="Kartan med vägen"></div>${this.list.length > 1 ? html`<span class="hint">Tryck på en grå väg för att välja den.</span>` : nothing}` : nothing}
           <div class="seg" role="group" aria-label="När åker du? Väglaget räknas för den tiden.">
             ${DEPART.map((m) => html`<button class="chip" aria-pressed=${this.depart === m ? 'true' : 'false'} @click=${() => { this.depart = m; void this.evaluate(); }}>${m === 0 ? 'Åk nu' : m < 60 ? `+${m} min` : `+${m / 60} h`}</button>`)}
           </div>
           ${this.list.length > 1
-            ? html`<div class="seg" role="group" aria-label="Vägval">${this.list.map((x, i) => html`<button class="chip" aria-pressed=${this.sel === i ? 'true' : 'false'} @click=${() => { this.sel = i; void this.evaluate(); }}>${x.summary || `Väg ${i + 1}`} · ${minText(x.durationS / 60)}</button>`)}</div>`
+            ? html`<div class="seg" role="group" aria-label="Vägval">${this.list.map((x, i) => html`<button class="chip" aria-pressed=${this.sel === i ? 'true' : 'false'} @click=${() => this.selectRoute(i)}>${i === 0 ? 'Snabbast' : `+${Math.max(1, Math.round((x.durationS - this.list[0].durationS) / 60))} min`} · ${x.summary || `väg ${i + 1}`}</button>`)}</div>`
             : nothing}
           ${a
             ? html`<div class="verdict"><span class="pill">${toneLabel[a.tone]}</span>${a.headline}</div>

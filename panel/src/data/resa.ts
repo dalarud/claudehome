@@ -167,18 +167,71 @@ function dedupe(list: Place[]): Place[] {
 }
 
 // ---- vägen ----------------------------------------------------------------------
-export async function routes(from: P, to: P, f: F = defaultFetch): Promise<Route[]> {
-  const u = `https://router.project-osrm.org/route/v1/driving/${from[1]},${from[0]};${to[1]},${to[0]}?overview=full&geometries=geojson&alternatives=true&steps=true`;
+type OsrmRoute = { duration: number; distance: number; geometry: { coordinates: [number, number][] }; legs: { summary?: string; steps?: { name?: string; ref?: string; distance: number }[] }[] };
+
+async function osrm(pts: P[], alternatives: boolean, f: F): Promise<OsrmRoute[]> {
+  const u = `https://router.project-osrm.org/route/v1/driving/${pts.map((p) => `${p[1].toFixed(5)},${p[0].toFixed(5)}`).join(';')}?overview=full&geometries=geojson&alternatives=${alternatives}&steps=true`;
   const res = await f(u);
   if (!res.ok) throw new Error('Vägvalet svarar inte just nu. Försök igen om en stund.');
-  const d = (await res.json()) as { code: string; routes?: { duration: number; distance: number; geometry: { coordinates: [number, number][] }; legs: { summary?: string; steps?: { name?: string; ref?: string; distance: number }[] }[] }[] };
+  const d = (await res.json()) as { code: string; routes?: OsrmRoute[] };
   if (d.code !== 'Ok' || !d.routes?.length) throw new Error('Hittade ingen väg dit.');
-  return d.routes.slice(0, 3).map((r) => ({
-    durationS: r.duration,
-    distanceM: r.distance,
-    summary: roads(r.legs[0]?.steps ?? []) || r.legs[0]?.summary || '',
-    coords: r.geometry.coordinates.map(([lon, lat]) => [lat, lon] as P),
-  }));
+  return d.routes;
+}
+
+const toRoute = (r: OsrmRoute): Route => ({
+  durationS: r.duration,
+  distanceM: r.distance,
+  summary: roads(r.legs.flatMap((l) => l.steps ?? [])) || r.legs[0]?.summary || '',
+  coords: r.geometry.coordinates.map(([lon, lat]) => [lat, lon] as P),
+});
+
+/** Vänder vägen tillbaka samma väg (en omväg in och ut ur en återvändsgata)? */
+export function backtracks(c: P[]): boolean {
+  const pts = along(c, 60).map((x) => x.p);
+  for (let i = 0; i < pts.length; i++) for (let j = i + 4; j < pts.length; j++) if (distM(pts[i], pts[j]) < 60) return true;
+  return false;
+}
+
+/** Hur stor del av rutten b som går på samma väg som a (0–1). */
+export function overlap(a: P[], b: P[]): number {
+  const step = Math.max(1, Math.floor(b.length / 40));
+  let same = 0;
+  let n = 0;
+  for (let i = 0; i < b.length; i += step) {
+    n++;
+    for (let j = 0; j < a.length; j += Math.max(1, Math.floor(a.length / 300))) if (distM(a[j], b[i]) < 120) { same++; break; }
+  }
+  return n ? same / n : 1;
+}
+
+/**
+ * Vägen dit och upp till två rimliga alternativ. OSRM ger sällan egna alternativ,
+ * så panelen provar också vägar via en punkt vid sidan av den snabbaste.
+ */
+export async function routes(from: P, to: P, f: F = defaultFetch): Promise<Route[]> {
+  const first = (await osrm([from, to], true, f)).map(toRoute);
+  const out = [first[0]];
+  const keep = (r: Route) => !backtracks(r.coords) && r.durationS < out[0].durationS * 1.4 && out.every((o) => overlap(o.coords, r.coords) < 0.8);
+  for (const r of first.slice(1)) if (out.length < 3 && keep(r)) out.push(r);
+  if (out.length < 3 && first[0].distanceM > 3000) {
+    const mid = along(first[0].coords, 3)[1].p;
+    const dLat = to[0] - from[0];
+    const dLon = (to[1] - from[1]) * Math.cos((from[0] * Math.PI) / 180);
+    const len = Math.hypot(dLat, dLon) || 1;
+    const base = first[0].distanceM / 111_000;
+    const vias: P[] = [];
+    for (const k of [0.07, 0.13])
+      for (const side of [1, -1]) {
+        const off = Math.min(0.3, Math.max(0.006, base * k)) * side;
+        vias.push([mid[0] + (-dLon / len) * off, mid[1] + ((dLat / len) * off) / Math.cos((mid[0] * Math.PI) / 180)]);
+      }
+    const extra = await Promise.allSettled(vias.map((v) => osrm([from, v, to], false, f)));
+    const cands = extra.flatMap((e) => (e.status === 'fulfilled' ? [toRoute(e.value[0])] : [])).sort((x, y) => x.durationS - y.durationS);
+    for (const r of cands) if (out.length < 3) {
+      if (keep(r)) out.push(r);
+    }
+  }
+  return out.sort((a, b) => a.durationS - b.durationS);
 }
 
 /** De vägar man kör längst på, t.ex. "E4 och väg 40". */
@@ -186,7 +239,7 @@ export function roads(steps: { name?: string; ref?: string; distance: number }[]
   const by = new Map<string, number>();
   for (const s of steps) {
     const ref = (s.ref ?? '').split(';')[0].trim();
-    const key = ref ? (/^E\s?\d/.test(ref) ? ref.replace(/\s/g, '') : `väg ${ref}`) : (s.name ?? '').trim();
+    const key = ref ? (/^E\s?\d/.test(ref) ? ref.replace(/\s/g, '') : `väg ${ref.replace(/^[A-Z]{1,2}\s+/, '')}`) : (s.name ?? '').trim();
     if (key) by.set(key, (by.get(key) ?? 0) + s.distance);
   }
   const top = [...by].sort((a, b) => b[1] - a[1]).filter(([, m]) => m > 1500).slice(0, 2).map(([k]) => k);

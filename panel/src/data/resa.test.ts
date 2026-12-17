@@ -97,3 +97,14 @@ describe('bilens förvärmning', () => {
     expect(r.state).not.toMatch(/Klimat/);
   });
 });
+
+describe('alternativa vägar', () => {
+  it('känner igen en väg som vänder tillbaka', async () => {
+    const { backtracks, overlap } = await import('./resa');
+    const line: [number, number][] = Array.from({ length: 50 }, (_, i) => [57.7 + i * 0.001, 14.1]);
+    expect(backtracks(line)).toBe(false);
+    expect(backtracks([...line, ...[...line].reverse()])).toBe(true);
+    expect(overlap(line, line)).toBe(1);
+    expect(overlap(line, line.map(([a, b]) => [a, b + 0.05] as [number, number]))).toBe(0);
+  });
+});
