@@ -244,7 +244,7 @@ export class ChKarta extends View {
     const car = this.car();
     const avail = this.state.plats?.available;
     return html`<div class="screen">
-      ${this.header('familjen')}
+      ${this.header('karta')}
       <div class="wrap">
         <div class="mapbox">
           ${avail || car

@@ -234,7 +234,7 @@ export class ChHem extends View {
     const home = people.filter((p) => p.where === 'hemma').length;
     const right = people.length ? html`<span class="muted">${home === people.length ? 'Alla hemma' : home ? `${home} hemma` : 'Ingen hemma'}</span>` : nothing;
     return html`<a href="#/karta" class="tile" aria-label="Var är alla">
-      <div class="head"><span class="label">Var är alla</span>${right}</div>
+      <div class="head"><span class="label">Var är alla ›</span>${right}</div>
       ${people.slice(0, 4).map(
         (p) => html`<div class="dev">
           <span class="ico" style="border-radius:20px;background:${p.color};color:#1a1714;display:grid;place-items:center;font-weight:600;font-size:17px">${p.initial}</span>

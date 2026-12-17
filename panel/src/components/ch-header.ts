@@ -1,7 +1,7 @@
 import { LitElement, css, html } from 'lit';
 import { clock, shortDate, deg } from '../data/format';
 import type { AlarmState } from '../data/model';
-import { moon, note, sliders, spark } from '../icons';
+import { mapPin, moon, note, sliders, spark } from '../icons';
 import { shared, tokens } from '../styles';
 
 export const TABS: [string, string][] = [
@@ -90,6 +90,7 @@ export class ChHeader extends LitElement {
           )}
         </nav>
         <a class="icon ${this.playing ? 'playing' : ''}" href="#/musik" aria-label="Musik" aria-current=${this.active === 'musik' ? 'page' : 'false'}>${note}</a>
+        <a class="icon" href="#/karta" aria-label="Kartan: var familjen och bilen är" aria-current=${this.active === 'karta' ? 'page' : 'false'}>${mapPin}</a>
         <a class="icon" href="#/vila" aria-label="Vila nu">${moon}</a>
         <a class="icon" href="#/kopplingar" aria-label="Kopplingar och inställningar" aria-current=${this.active === 'kopplingar' ? 'page' : 'false'}>${sliders}</a>
         <a class="claude" href="#/claude" aria-label="Claude: förslag, rutiner och samtal" aria-current=${this.active === 'claude' ? 'page' : 'false'}>${spark(20, '#1C1B19')}</a>
