@@ -3,6 +3,7 @@ import { css, html, nothing } from 'lit';
 import type { SourceStatus } from '../data/model';
 import { check, spark } from '../icons';
 import { ageText, PERSON_COLORS } from '../data/plats';
+import { HemClient } from '../data/hem';
 import { shared, tokens } from '../styles';
 import { View } from './base';
 
@@ -384,6 +385,51 @@ export class ChKopplingar extends View {
     </div>`;
   }
 
+  private hemClient = new HemClient();
+  private filMsg = '';
+
+  private async upload(namn: 'synka' | 'handla', e: Event) {
+    const f = (e.target as HTMLInputElement).files?.[0];
+    if (!f) return;
+    try {
+      await this.hemClient.uploadShortcut(namn, await f.arrayBuffer());
+      this.filMsg = `${namn === 'synka' ? 'Synka hemmet' : 'Handla'} är uppladdad.`;
+      this.actions.recheck?.('platser');
+    } catch (err) {
+      this.filMsg = '!' + (err as Error).message;
+    }
+    this.requestUpdate();
+  }
+
+  /** Genvägarna signeras en gång på en Mac; sedan räcker QR-koden för varje telefon. */
+  private genvagar() {
+    const g = this.state.genvagar;
+    const done = !!g?.synka && !!g?.handla;
+    const cmd = 'cd ~/Downloads && shortcuts sign --mode anyone --input "Synka hemmet (osignerad).shortcut" --output "Synka hemmet.shortcut" && shortcuts sign --mode anyone --input "Handla (osignerad).shortcut" --output "Handla.shortcut"';
+    return html`<span class="label" style="margin-top:6px">Genvägarna, en gång från en Mac</span>
+      <span class="txt">${done
+        ? 'Klart. Telefonerna hämtar Synka hemmet och Handla direkt från QR-sidan.'
+        : 'iPhone tar bara emot signerade genvägar, och bara en Mac kan signera. Gör detta en gång på Macen, så slipper alla bygga genvägar själva.'}</span>
+      <div class="ctl">
+        <span class="muted">Synka hemmet: ${g?.synka ? 'uppladdad' : 'inte än'} · Handla: ${g?.handla ? 'uppladdad' : 'inte än'}</span>
+      </div>
+      ${done
+        ? nothing
+        : html`<ol>
+            <li>Öppna panelen i Safari på Macen och gå hit (Kopplingar › Telefonerna).</li>
+            <li>Hämta <a href="/hem/fil/synka-osignerad.shortcut" download>Synka hemmet</a> och <a href="/hem/fil/handla-osignerad.shortcut" download>Handla</a>. De hamnar i Hämtade filer.</li>
+            <li>Öppna Terminal och kör:</li>
+          </ol>
+          <div class="url">${cmd}</div>
+          <div class="ctl"><button class="btn2 small" @click=${() => void navigator.clipboard?.writeText(cmd)}>Kopiera kommandot</button></div>
+          <ol start="4"><li>Ladda upp de två signerade filerna här:</li></ol>`}
+      <div class="ctl">
+        <label class="btn2 small" style="cursor:pointer">${g?.synka ? 'Byt' : 'Ladda upp'} Synka hemmet<input type="file" accept=".shortcut" style="display:none" @change=${(e: Event) => this.upload('synka', e)} /></label>
+        <label class="btn2 small" style="cursor:pointer">${g?.handla ? 'Byt' : 'Ladda upp'} Handla<input type="file" accept=".shortcut" style="display:none" @change=${(e: Event) => this.upload('handla', e)} /></label>
+      </div>
+      ${this.msgLine(this.filMsg)}`;
+  }
+
   private platsPanel() {
     const pl = this.state.plats;
     if (!pl?.available)
@@ -414,6 +460,7 @@ export class ChKopplingar extends View {
             : html`<button class="btn2 small danger" @click=${() => (this.confirmPerson = p.id)}>Ta bort</button>`}
         </div>`)}
       ${this.showUrl && !people.some((p) => p.id === this.showUrl?.id) ? this.howTo(this.showUrl.name, this.showUrl.url, this.showUrl.id) : nothing}
+      ${this.genvagar()}
       <span class="label" style="margin-top:6px">Lägg till person</span>
       <span class="txt">Enklast: skanna koden med den nya personens telefon. Hen skriver sitt namn där och får allt inställt i samma telefon.</span>
       <ch-par what="platser" label="Lägg till med telefonen" @poll=${() => this.actions.recheck?.('platser')}></ch-par>

@@ -19,6 +19,8 @@ describe('kalender från Genvägar', () => {
     expect(parseWhen('2026-12-17T09:00:00+01:00')?.ms).toBe(T('2026-12-17T08:00:00Z'));
     expect(parseWhen('17 dec. 2026 09:00')?.ms).toBe(T('2026-12-17T08:00:00Z'));
     expect(parseWhen('18 december 2026 kl. 14.30')?.ms).toBe(T('2026-12-18T13:30:00Z'));
+    expect(parseWhen('Dec 17, 2026 at 9:00 PM')?.ms).toBe(T('2026-12-17T20:00:00Z'));
+    expect(parseWhen('17 dec. 2026 at 09:00')?.ms).toBe(T('2026-12-17T08:00:00Z'));
     const text = [
       '2026-12-17T09:00:00+01:00 | 2026-12-17T10:00:00+01:00 | Tandläkare | Hem',
       '2026-12-24 | 2026-12-25 | Julafton',

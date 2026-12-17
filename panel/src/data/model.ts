@@ -360,6 +360,8 @@ export interface RestInfo {
 export interface HomeState {
   vakt?: VaktInfo;
   vack?: VackInfo;
+  /** Signerade genvägsfiler för telefonerna (Synka hemmet, Handla). */
+  genvagar?: { synka: boolean; handla: boolean };
   rest?: RestInfo;
   kia?: KiaInfo;
   people?: PersonView[];

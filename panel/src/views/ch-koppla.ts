@@ -25,9 +25,12 @@ export class ChKoppla extends LitElement {
     f: { state: true },
     person: { state: true },
     urls: { state: true },
+    filer: { state: true },
     open: { state: true },
   };
   urls: { synk: string; handla: string; plats: string } | null = null;
+  /** Finns signerade genvägar att hämta? */
+  filer: { synka: boolean; handla: boolean } | null = null;
   /** Vilket steg som är utfällt. */
   open = 'synk';
   hash = location.hash;
@@ -136,6 +139,19 @@ export class ChKoppla extends LitElement {
       /* privat läge */
     }
     this.urls = await this.hem.shortcut(p.id).catch(() => (p.url ? { synk: '', handla: '', plats: p.url } : null));
+    this.filer = (await this.hem.get().catch(() => null))?.filer ?? null;
+    if (this.filer?.synka) this.open = 'auto';
+  }
+
+  /** Kopiera personens adress (behövs i genvägens fråga) och öppna den signerade genvägen. */
+  private async fetchShortcut(namn: 'synka' | 'handla') {
+    const url = this.urls?.synk ?? '';
+    try {
+      await navigator.clipboard?.writeText(url);
+    } catch {
+      /* visas nedan också */
+    }
+    location.href = `/hem/fil/${namn}.shortcut`;
   }
 
   private async run(fn: () => Promise<unknown>) {
@@ -256,7 +272,19 @@ export class ChKoppla extends LitElement {
     </div>`;
     return html`<div class="card"><span class="txt">${p.name}, den här telefonen blir nu en del av hemmet. Ingen Apple-inloggning lämnar telefonen: en Genväg skickar det som behövs till panelen, och du bestämmer vad.</span>
         <span class="muted">Adresserna nedan är personliga. Dela dem inte vidare.</span></div>
-      ${step('synk', '1. Kalender och inköpslista', 'Synkar med Kalender och Påminnelser', html`
+      ${this.filer?.synka
+        ? html`${step('auto', 'Genvägarna, med ett tryck', 'Synka hemmet och Handla', html`
+            <span class="txt">Tryck på knappen. Din adress kopieras och genvägen öppnas. Tryck <b>Lägg till genväg</b> och klistra in adressen när den frågar.</span>
+            <button class="primary" ?disabled=${!u?.synk} @click=${() => this.fetchShortcut('synka')}>1. Hämta Synka hemmet</button>
+            <span class="muted">Kör den en gång i Genvägar och tryck <b>Tillåt</b> för kalendern. Sedan syns dina händelser på panelen med din färg.</span>
+            ${this.filer?.handla
+              ? html`<button ?disabled=${!u?.synk} @click=${() => this.fetchShortcut('handla')}>2. Hämta Handla</button>
+                  <span class="muted">Säg <b>”Hej Siri, Handla”</b> och sedan vad som ska köpas, till exempel ”mjölk och ägg”. Säger du inget läser Siri upp listan.</span>`
+              : nothing}
+            <span class="txt"><b>3. Låt den köra av sig själv</b> (det enda Apple inte låter oss göra åt dig): Genvägar › <b>Automatisering</b> › <b>+</b> › <b>Laddare</b> › <b>Är ansluten</b> › <b>Kör omedelbart</b> › välj <b>Synka hemmet</b>. Då synkar telefonen varje gång den laddas.</span>
+            <a class="btn" href="shortcuts://">Öppna Genvägar</a>`)}`
+        : nothing}
+      ${step('synk', this.filer?.synka ? 'Extra: Påminnelser och mer' : '1. Kalender och inköpslista', this.filer?.synka ? 'Bygg själv om du vill synka listan Inköp' : 'Synkar med Kalender och Påminnelser', html`
         <span class="txt">Skapa en Genväg som heter <b>Synka hemmet</b>. Den skickar de kommande två veckorna i dina kalendrar och listan <b>Inköp</b> i Påminnelser, och lägger in det som lagts till på panelen.</span>
         ${u?.synk ? copy(u.synk) : html`<span class="muted">Hämtar adressen …</span>`}
         <ol>

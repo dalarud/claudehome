@@ -58,7 +58,18 @@ export function parseWhen(raw: string): { ms: number; hasTime: boolean } | null 
     }
     return { ms: fromSthlm(+y, +mo, +d, +h, +mi), hasTime: true };
   }
-  m = s.toLowerCase().match(/^(\d{1,2})\s+([a-zåäö]+)\.?\s+(\d{4})(?:,?\s*(?:kl\.?\s*)?(\d{1,2})[:.](\d{2}))?/);
+  // "Dec 17, 2026 at 9:00 AM" (engelska)
+  const en = s.match(/^([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4})(?:,?\s*(?:at\s*)?(\d{1,2}):(\d{2})\s*([AaPp][Mm])?)?/);
+  if (en) {
+    const mo = MONTHS_EN.indexOf(en[1].toLowerCase());
+    if (mo >= 0) {
+      const hasTime = en[4] !== undefined;
+      let h = hasTime ? +en[4] : 0;
+      if (en[6]) h = (h % 12) + (/p/i.test(en[6]) ? 12 : 0);
+      return { ms: fromSthlm(+en[3], mo + 1, +en[2], h, hasTime ? +en[5] : 0), hasTime };
+    }
+  }
+  m = s.toLowerCase().match(/^(\d{1,2})\s+([a-zåäö]+)\.?\s+(\d{4})(?:,?\s*(?:kl\.?\s*|at\s*)?(\d{1,2})[:.](\d{2}))?/);
   if (m) {
     const mon = m[2].slice(0, 3);
     let mo = MONTHS.indexOf(mon);

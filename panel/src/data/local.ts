@@ -741,6 +741,7 @@ export class LocalBackend extends Backend {
       kia: this.kiaInfo,
       people: this.peopleViews(now),
       vack: this.vackInfo(),
+      genvagar: this.hemData?.filer,
       plats: { ...this.platsInfo, home: this.home(), claudeSees: !!this.p.claudeSeesPlaces },
     };
   }
@@ -2394,7 +2395,10 @@ export class LocalBackend extends Backend {
       else if (what === 'smartthings') void this.pollSmartThings(true);
       else if (what === 'defa') void this.pollDefa(true);
       else if (what === 'kia') void this.pollKia(true);
-      else void this.pollPlats();
+      else {
+        void this.pollPlats();
+        void this.pollHem();
+      }
     },
     saveDevice: (input) => {
       const { id: existing, ...rest } = input;

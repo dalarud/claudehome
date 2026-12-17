@@ -14,9 +14,12 @@
 //   POST   /hem/vack/:id/nu             → panelen: dags att ringa (om servern inte hunnit)
 //   POST   /hem/vack/:id/prova          → spela ljudet en kort stund nu
 //   GET    /hem/genvag/:person          → synkadressen för personens Genväg
+//   GET    /hem/fil/:namn-osignerad.shortcut → Genvägen att signera på en Mac (namn: synka, handla)
+//   PUT    /hem/fil/:namn               ← den signerade filen (från panelen)
+//   GET    /hem/fil/:namn.shortcut      → den signerade filen, för telefonerna
 //
 //   Öppna (nyckeln i adressen är behörigheten, ingen kaka):
-//   POST   /hem/g/:nyckel/synk {kalender, inkop}  ← Genvägen; svarar {lagg_till: [...], klara: [...], text}
+//   POST   /hem/g/:nyckel/synk {kalender?, inkop?, vara?}  ← Genvägarna; svarar {lagg_till: [...], klara: [...], text}
 //   GET    /hem/g/:nyckel/handla        → inköpslistan som text (för Siri)
 //   POST   /hem/g/:nyckel/handla {vara} → lägg till (för Siri)
 
@@ -27,6 +30,7 @@ import {
   cap, mergeCalendars, mergeFromPanel, nextDue, nextRing, parseCalendar, splitItems, sthlm, syncPhone,
   type HemEvent, type ShopEntry, type Vack,
 } from '../lib/hem-logik.ts';
+import { genvag, GENVAG_TITEL, type GenvagNamn } from '../lib/genvag.ts';
 
 type Person = { id: string; name: string; color: string; token: string };
 type Sync = { at: number; cal: number; shop: number; seen: string[] };
@@ -209,6 +213,7 @@ async function overview(now: number) {
     handla: await getJson<ShopEntry[]>('handla', []),
     vack: (await alarms()).map((v) => pubAlarm(v, now)),
     synk: syncs.filter((s) => 'at' in s).map((s) => ({ person: s.person, at: s.at, cal: s.cal, shop: s.shop })),
+    filer: { synka: !!(await store().get('fil:synka', { type: 'text' })), handla: !!(await store().get('fil:handla', { type: 'text' })) },
   };
 }
 
@@ -252,6 +257,21 @@ export default async (req: Request) => {
       const sync = await getJson<Sync>(`synk:${p.id}`, { at: 0, cal: 0, shop: 0, seen: [] });
       const out: Record<string, unknown> = { ok: true, lagg_till: [], klara: [] };
       const said: string[] = [];
+      if (typeof b.vara === 'string' || Array.isArray(b.vara)) {
+        // Siri: "Handla" → "mjölk och ägg".
+        const items = splitItems(asText(b.vara).replace(/\s+och\s+/gi, ','));
+        if (!items.length) {
+          const open = list.filter((x) => !x.done).map((x) => x.name);
+          return json({ ok: true, text: open.length ? `På listan: ${open.join(', ')}.` : 'Inköpslistan är tom.' });
+        }
+        for (const name of items) {
+          const hit = list.find((x) => x.name.toLowerCase() === name.toLowerCase());
+          if (hit) Object.assign(hit, { done: false, at: now, by: p.name });
+          else list.push({ id: rid(), name: cap(name), done: false, at: now, by: p.name });
+        }
+        await put('handla', list);
+        return json({ ok: true, text: `${items.map((x, i) => (i ? x.toLowerCase() : cap(x))).join(', ').replace(/, ([^,]*)$/, ' och $1')} ligger på inköpslistan.` });
+      }
       if ('kalender' in b) {
         const events = parseCalendar(asText(b.kalender), now);
         await put(`kal:${p.id}`, events);
@@ -291,6 +311,40 @@ export default async (req: Request) => {
     const next = mergeFromPanel(await getJson<ShopEntry[]>('handla', []), items, known, now);
     await put('handla', next);
     return json({ ok: true, handla: next });
+  }
+
+  if (parts[0] === 'fil' && parts[1]) {
+    const m = parts[1].match(/^(synka|handla)(-osignerad)?(\.shortcut)?$/);
+    if (!m) return json({ error: 'Okänd fil.' }, 404);
+    const namn = m[1] as GenvagNamn;
+    const file = (data: BodyInit, suffix = '') =>
+      new Response(data, {
+        headers: {
+          'content-type': 'application/octet-stream',
+          'content-disposition': `attachment; filename="${encodeURIComponent(GENVAG_TITEL[namn] + suffix)}.shortcut"; filename*=UTF-8''${encodeURIComponent(GENVAG_TITEL[namn] + suffix)}.shortcut`,
+          'cache-control': 'no-store',
+        },
+      });
+    if (req.method === 'GET' && m[2]) return file(genvag(namn), ' (osignerad)');
+    if (req.method === 'GET') {
+      const b64 = (await store().get(`fil:${namn}`, { type: 'text' })) as string | null;
+      if (!b64) return json({ error: 'Genvägen är inte signerad och uppladdad än. Görs en gång från en Mac under Kopplingar › Telefonerna.' }, 404);
+      return file(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
+    }
+    if (req.method === 'PUT') {
+      const buf = new Uint8Array(await req.arrayBuffer());
+      if (buf.length < 100 || buf.length > 400_000) return json({ error: 'Filen har fel storlek.' }, 400);
+      // Signerade genvägar är Apple Encrypted Archive ("AEA1").
+      if (String.fromCharCode(...buf.slice(0, 4)) !== 'AEA1') return json({ error: 'Det är inte en signerad genväg. Kör shortcuts sign på Macen först.' }, 400);
+      let bin = '';
+      for (let i = 0; i < buf.length; i += 8192) bin += String.fromCharCode(...buf.subarray(i, i + 8192));
+      await store().set(`fil:${namn}`, btoa(bin));
+      return json({ ok: true });
+    }
+    if (req.method === 'DELETE') {
+      await store().delete(`fil:${namn}`);
+      return json({ ok: true });
+    }
   }
 
   if (parts[0] === 'genvag' && parts[1] && req.method === 'GET') {
