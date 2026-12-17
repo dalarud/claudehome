@@ -25,6 +25,8 @@ export interface Route {
   distanceM: number;
   summary: string;
   coords: P[];
+  /** Meter per väg ("E4", "väg 40", gatunamn). */
+  roadM?: Record<string, number>;
 }
 
 export interface WxPoint {
@@ -183,7 +185,16 @@ const toRoute = (r: OsrmRoute): Route => ({
   distanceM: r.distance,
   summary: roads(r.legs.flatMap((l) => l.steps ?? [])) || r.legs[0]?.summary || '',
   coords: r.geometry.coordinates.map(([lon, lat]) => [lat, lon] as P),
+  roadM: Object.fromEntries(roadMeters(r.legs.flatMap((l) => l.steps ?? []))),
 });
+
+/** Vad som skiljer ett alternativ från den snabbaste vägen, t.ex. "via väg 47". */
+export function viaText(alt: Route, best: Route): string {
+  const a = alt.roadM ?? {};
+  const b = best.roadM ?? {};
+  const diff = Object.entries(a).map(([k, m]) => [k, m - (b[k] ?? 0)] as const).filter(([, m]) => m > 800).sort((x, y) => y[1] - x[1]);
+  return diff.length ? `via ${diff[0][0]}` : alt.summary;
+}
 
 /** Vänder vägen tillbaka samma väg (en omväg in och ut ur en återvändsgata)? */
 export function backtracks(c: P[]): boolean {
@@ -236,14 +247,19 @@ export async function routes(from: P, to: P, f: F = defaultFetch): Promise<Route
 
 /** De vägar man kör längst på, t.ex. "E4 och väg 40". */
 export function roads(steps: { name?: string; ref?: string; distance: number }[]): string {
+  const by = roadMeters(steps);
+  const top = [...by].sort((a, b) => b[1] - a[1]).filter(([, m]) => m > 1500).slice(0, 2).map(([k]) => k);
+  return top.length === 2 ? `${top[0]} och ${top[1]}` : top[0] ?? '';
+}
+
+function roadMeters(steps: { name?: string; ref?: string; distance: number }[]): Map<string, number> {
   const by = new Map<string, number>();
   for (const s of steps) {
     const ref = (s.ref ?? '').split(';')[0].trim();
     const key = ref ? (/^E\s?\d/.test(ref) ? ref.replace(/\s/g, '') : `väg ${ref.replace(/^[A-Z]{1,2}\s+/, '')}`) : (s.name ?? '').trim();
     if (key) by.set(key, (by.get(key) ?? 0) + s.distance);
   }
-  const top = [...by].sort((a, b) => b[1] - a[1]).filter(([, m]) => m > 1500).slice(0, 2).map(([k]) => k);
-  return top.length === 2 ? `${top[0]} och ${top[1]}` : top[0] ?? '';
+  return by;
 }
 
 // ---- vädret längs vägen ------------------------------------------------------------

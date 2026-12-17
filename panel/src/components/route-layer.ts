@@ -10,6 +10,19 @@ export interface TripView {
   from?: P | null;
 }
 
+function farthest(c: P[], from: P[]): P {
+  const step = Math.max(1, Math.floor(c.length / 60));
+  const ref = from.filter((_, i) => i % Math.max(1, Math.floor(from.length / 200)) === 0);
+  let best = c[Math.floor(c.length / 2)];
+  let bestD = -1;
+  for (let i = 0; i < c.length; i += step) {
+    let d = Infinity;
+    for (const r of ref) d = Math.min(d, (r[0] - c[i][0]) ** 2 + ((r[1] - c[i][1]) * 0.53) ** 2);
+    if (d > bestD) (bestD = d), (best = c[i]);
+  }
+  return best;
+}
+
 /** CSS för vägetiketterna (läggs i komponentens shadow root). */
 export const routeCss = `
   .rlabel { background: #2a2825; color: #e8e4dc; border: 1px solid #4a4641; border-radius: 10px; padding: 3px 9px; font: 500 14px Inter, system-ui, sans-serif; box-shadow: 0 2px 6px rgba(0,0,0,.4); white-space: nowrap; }
@@ -36,8 +49,8 @@ export function drawTrip(layer: L.LayerGroup, t: TripView, pick: (i: number) => 
     for (const l of [line, hit]) l.on('click', () => pick(i));
     const label = t.labels[i];
     if (label) {
-      // Etiketten där vägarna skiljer sig mest: en bit in på varje alternativ.
-      const at = c[Math.floor(c.length * (on ? 0.5 : 0.35 + 0.15 * (i % 2)))];
+      // Etiketten där vägen skiljer sig mest från de andra (mitt på för den valda).
+      const at = on ? c[Math.floor(c.length / 2)] : farthest(c, t.routes[t.sel]);
       L.tooltip({ permanent: true, direction: 'center', className: `rlabel${on ? ' sel' : ''}`, interactive: true })
         .setLatLng(at)
         .setContent(label)

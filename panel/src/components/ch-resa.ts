@@ -4,7 +4,7 @@ import leafletCss from 'leaflet/dist/leaflet.css?inline';
 import { drawTrip, routeCss, type TripView } from './route-layer';
 import {
   ResaClient, assess, clock, kmText, minText, navUrl, routes, searchPlaces, tripFacts, weatherAlong,
-  type Assessment, type CarInfo, type Dest, type P, type Place, type Route, type TvReport,
+  viaText, type Assessment, type CarInfo, type Dest, type P, type Place, type Route, type TvReport,
 } from '../data/resa';
 import { shared, tokens } from '../styles';
 
@@ -344,7 +344,7 @@ export class ChResa extends LitElement {
             ${DEPART.map((m) => html`<button class="chip" aria-pressed=${this.depart === m ? 'true' : 'false'} @click=${() => { this.depart = m; void this.evaluate(); }}>${m === 0 ? 'Åk nu' : m < 60 ? `+${m} min` : `+${m / 60} h`}</button>`)}
           </div>
           ${this.list.length > 1
-            ? html`<div class="seg" role="group" aria-label="Vägval">${this.list.map((x, i) => html`<button class="chip" aria-pressed=${this.sel === i ? 'true' : 'false'} @click=${() => this.selectRoute(i)}>${i === 0 ? 'Snabbast' : `+${Math.max(1, Math.round((x.durationS - this.list[0].durationS) / 60))} min`} · ${x.summary || `väg ${i + 1}`}</button>`)}</div>`
+            ? html`<div class="seg" role="group" aria-label="Vägval">${this.list.map((x, i) => html`<button class="chip" aria-pressed=${this.sel === i ? 'true' : 'false'} @click=${() => this.selectRoute(i)}>${i === 0 ? 'Snabbast' : `+${Math.max(1, Math.round((x.durationS - this.list[0].durationS) / 60))} min`} · ${i === 0 ? x.summary || 'väg 1' : viaText(x, this.list[0])}</button>`)}</div>`
             : nothing}
           ${a
             ? html`<div class="verdict"><span class="pill">${toneLabel[a.tone]}</span>${a.headline}</div>
