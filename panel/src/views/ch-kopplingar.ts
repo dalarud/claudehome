@@ -405,7 +405,8 @@ export class ChKopplingar extends View {
   private genvagar() {
     const g = this.state.genvagar;
     const done = !!g?.synka && !!g?.handla;
-    const cmd = 'cd ~/Downloads && shortcuts sign --mode anyone --input "Synka hemmet (osignerad).shortcut" --output "Synka hemmet.shortcut" && shortcuts sign --mode anyone --input "Handla (osignerad).shortcut" --output "Handla.shortcut"';
+    // Tål Safaris "-1"-tillägg vid omhämtning; ERROR-bruset från verktyget döljs, fel visas som en rad.
+    const cmd = 'cd ~/Downloads && for n in synka handla; do f=$(find . -maxdepth 1 -name "$n-osignerad*.shortcut" | tail -1); if [ -n "$f" ] && shortcuts sign --mode anyone --input "$f" --output "$n.shortcut" 2>/dev/null; then echo "Klar: $n.shortcut"; else echo "Hittar inte $n-osignerad.shortcut i Hämtade filer"; fi; done';
     return html`<span class="label" style="margin-top:6px">Genvägarna, en gång från en Mac</span>
       <span class="txt">${done
         ? 'Klart. Telefonerna hämtar Synka hemmet och Handla direkt från QR-sidan.'
@@ -418,11 +419,11 @@ export class ChKopplingar extends View {
         : html`<ol>
             <li>Öppna panelen i Safari på Macen och gå hit (Kopplingar › Telefonerna).</li>
             <li>Hämta <a href="/hem/fil/synka-osignerad.shortcut" download>Synka hemmet</a> och <a href="/hem/fil/handla-osignerad.shortcut" download>Handla</a>. De hamnar i Hämtade filer.</li>
-            <li>Öppna Terminal och kör:</li>
+            <li>Öppna Terminal och kör kommandot nedan. Det ska skriva två rader som börjar med "Klar".</li>
           </ol>
           <div class="url">${cmd}</div>
           <div class="ctl"><button class="btn2 small" @click=${() => void navigator.clipboard?.writeText(cmd)}>Kopiera kommandot</button></div>
-          <ol start="4"><li>Ladda upp de två signerade filerna här:</li></ol>`}
+          <ol start="4"><li>Ladda upp synka.shortcut och handla.shortcut från Hämtade filer här:</li></ol>`}
       <div class="ctl">
         <label class="btn2 small" style="cursor:pointer">${g?.synka ? 'Byt' : 'Ladda upp'} Synka hemmet<input type="file" accept=".shortcut" style="display:none" @change=${(e: Event) => this.upload('synka', e)} /></label>
         <label class="btn2 small" style="cursor:pointer">${g?.handla ? 'Byt' : 'Ladda upp'} Handla<input type="file" accept=".shortcut" style="display:none" @change=${(e: Event) => this.upload('handla', e)} /></label>

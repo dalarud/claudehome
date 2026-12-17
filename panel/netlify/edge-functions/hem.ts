@@ -317,19 +317,20 @@ export default async (req: Request) => {
     const m = parts[1].match(/^(synka|handla)(-osignerad)?(\.shortcut)?$/);
     if (!m) return json({ error: 'Okänd fil.' }, 404);
     const namn = m[1] as GenvagNamn;
-    const file = (data: BodyInit, suffix = '') =>
+    // Den osignerade får ett enkelt namn utan mellanslag, så att kommandot på Macen hittar den.
+    const file = (data: BodyInit, fname: string) =>
       new Response(data, {
         headers: {
           'content-type': 'application/octet-stream',
-          'content-disposition': `attachment; filename="${encodeURIComponent(GENVAG_TITEL[namn] + suffix)}.shortcut"; filename*=UTF-8''${encodeURIComponent(GENVAG_TITEL[namn] + suffix)}.shortcut`,
+          'content-disposition': `attachment; filename="${fname.replace(/[^\x20-\x7e]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(fname)}`,
           'cache-control': 'no-store',
         },
       });
-    if (req.method === 'GET' && m[2]) return file(genvag(namn), ' (osignerad)');
+    if (req.method === 'GET' && m[2]) return file(genvag(namn), `${namn}-osignerad.shortcut`);
     if (req.method === 'GET') {
       const b64 = (await store().get(`fil:${namn}`, { type: 'text' })) as string | null;
       if (!b64) return json({ error: 'Genvägen är inte signerad och uppladdad än. Görs en gång från en Mac under Kopplingar › Telefonerna.' }, 404);
-      return file(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
+      return file(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), `${GENVAG_TITEL[namn]}.shortcut`);
     }
     if (req.method === 'PUT') {
       const buf = new Uint8Array(await req.arrayBuffer());
