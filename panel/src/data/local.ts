@@ -30,6 +30,7 @@ import {
 } from './devices';
 import { DefaClient, DefaError } from './defa';
 import { KiaClient, KiaError } from './kia';
+import { ResaClient } from './resa';
 import { HemClient, HemError, whenText, type HemServer } from './hem';
 import { ageText, distanceM, PlatsClient, PlatsError, whereIs, type PlatsPerson, type Where } from './plats';
 import { deg } from './format';
@@ -265,6 +266,9 @@ export class LocalBackend extends Backend {
   private devicesAt = 0;
   private musicBusy = false;
   private kia: KiaClient;
+  private resa: ResaClient;
+  /** Trafikverket (väglag och händelser för resor), nyckeln på servern. */
+  private tvInfo = { configured: false, error: '', available: true };
   private kiaInfo: KiaInfo = { configured: false, email: null, error: '', available: true, vehicles: 0 };
   private kiaStatus: Record<string, KiaVehicle> = {};
   private kiaPolledAt = 0;
@@ -306,6 +310,7 @@ export class LocalBackend extends Backend {
     super();
     this.st = new SmartThingsClient(fetcher);
     this.kia = new KiaClient(fetcher);
+    this.resa = new ResaClient(fetcher);
     this.plats = new PlatsClient(fetcher);
     this.larm = new LarmClient(fetcher);
     this.hem = new HemClient(fetcher);
@@ -384,6 +389,7 @@ export class LocalBackend extends Backend {
     void this.pollSmartThings(true);
     void this.pollDefa(true);
     void this.pollKia(true);
+    void this.pollResa();
     void this.pollPlats();
     void this.pollLarm();
     void this.pollHem();
@@ -766,6 +772,7 @@ export class LocalBackend extends Backend {
       { name: 'DEFA-laddaren', ok: this.defaInfo.configured && !this.defaInfo.error, state: this.defaState() },
       { name: 'Musik (Spotify)', ok: this.music.connected && !this.music.error, state: !this.music.available ? 'Bara på den publicerade panelen' : !this.music.configured ? 'Inte kopplat' : !this.music.connected ? 'Inte inloggat' : this.music.error || `Inloggat${this.music.user ? ' som ' + this.music.user : ''}` },
       { name: 'Bilen (Kia)', ok: this.kiaInfo.configured && !this.kiaInfo.error, state: !this.kiaInfo.available ? 'Bara på den publicerade panelen' : !this.kiaInfo.configured ? 'Inte inloggat' : this.kiaInfo.error || `${this.kiaInfo.vehicles === 1 ? 'En bil' : this.kiaInfo.vehicles + ' bilar'} · ${this.kiaInfo.email ?? ''}` },
+      { name: 'Trafikverket', ok: this.tvInfo.configured && !this.tvInfo.error, state: !this.tvInfo.available ? 'Bara på den publicerade panelen' : !this.tvInfo.configured ? 'Väglag och händelser för resor' : this.tvInfo.error || 'Väglag, olyckor och vägarbeten för resor' },
       { name: 'Telefonerna', ok: !this.platsInfo.error, state: !this.platsInfo.available ? 'Bara på den publicerade panelen' : this.platsInfo.error || (this.people.length ? `${this.people.length} ${this.people.length === 1 ? 'person' : 'personer'} · ${(this.hemData?.synk ?? []).length} synkar kalender och inköp` : 'Kalender, inköp, plats, hitta') },
       { name: 'Dreame och Nest', ok: (this.p.devices ?? []).some((d) => d.via === 'genvag'), state: 'Kortkommandon på iPaden' },
       { name: 'Larm och telefoner', ok: !!this.cfg.alarmCodeHash && this.larmInfo.phones.length > 0, state: !this.cfg.alarmCodeHash ? 'Ingen kod vald' : `${this.cfg.camera ? 'Kameran vakar när det är larmat' : 'Utan kamera'} · ${this.larmInfo.phones.length ? (this.larmInfo.phones.length === 1 ? 'en telefon får notiser' : this.larmInfo.phones.length + ' telefoner får notiser') : 'ingen telefon får notiser än'}` },
@@ -1184,7 +1191,8 @@ export class LocalBackend extends Backend {
     const d = (this.p.devices ?? []).find((x) => x.id === deviceId);
     if (!d) return 'Enheten finns inte.';
     const view = this.deviceViews(new Date()).find((x) => x.id === deviceId)!;
-    const ctl = view.controls.find((c) => c.key === key);
+    // Bilens förvärmning kan ha val i nyckeln (kia:climate:on:21:15:d1:w0).
+    const ctl = view.controls.find((c) => c.key === key || (d.via === 'kia' && key.startsWith(c.key + ':')));
     if (!ctl) return `${d.name} har ingen sådan knapp just nu.`;
     // Husets regel: lås kräver kod i panelen. Claude och rutiner har ingen kod.
     if (ctl.code && !codeOk) return `”${ctl.label}” kräver panelens kod och kan bara tryckas i panelen.`;
@@ -1192,8 +1200,8 @@ export class LocalBackend extends Backend {
       const kc = kiaCommand(key);
       if (!kc || !d.kiaId) return 'Knappen fungerar inte.';
       try {
-        const r = await this.kia.command(d.kiaId, kc.action, kc.value);
-        this.mut(() => this.log(kc.action === 'refresh' ? `${d.name}: panelen frågade bilen om läget.` : `${d.name}: ${ctl.label.toLowerCase()}.`, who));
+        const r = await this.kia.command(d.kiaId, kc.action, kc.value, kc.opts);
+        this.mut(() => this.log(kc.action === 'refresh' ? `${d.name}: panelen frågade bilen om läget.` : kc.opts ? `${d.name}: förvärmning till ${String(kc.opts.temp).replace('.', ',')}° i ${kc.opts.minutes} min${kc.opts.defrost ? ', avfrostning' : ''}${kc.opts.wheel ? ', rattvärme' : ''}.` : `${d.name}: ${ctl.label.toLowerCase()}.`, who));
         // Bilen svarar långsamt; hämta läget igen när den hunnit.
         window.setTimeout(() => void this.pollKia(false, true), (r.wait ?? 25) * 1000);
         return null;
@@ -1620,6 +1628,17 @@ export class LocalBackend extends Backend {
     }
 
 
+
+  // ---- resor (Trafikverket) --------------------------------------------------------
+  private async pollResa(): Promise<void> {
+    try {
+      const s = await this.resa.status();
+      this.tvInfo = { configured: s.configured, error: s.error, available: true };
+    } catch {
+      this.tvInfo = { configured: false, error: '', available: false };
+    }
+    this.refreshState();
+  }
 
   // ---- bilen (Kia Connect) -------------------------------------------------------
   private async pollKia(checkServer = false, fresh = false): Promise<void> {
@@ -2434,6 +2453,7 @@ export class LocalBackend extends Backend {
       else if (what === 'smartthings') void this.pollSmartThings(true);
       else if (what === 'defa') void this.pollDefa(true);
       else if (what === 'kia') void this.pollKia(true);
+      else if (what === 'trafikverket') void this.pollResa();
       else {
         void this.pollPlats();
         void this.pollHem();
@@ -2496,6 +2516,14 @@ export class LocalBackend extends Backend {
         this.log(`${d.name} togs bort från Hemmet.`, 'I panelen');
       }),
     deviceControl: (did, key) => this.control(did, key, 'I panelen'),
+    tripAdvice: async (facts) => {
+      if (!this.cfg.apiKey) return null;
+      try {
+        return await new ClaudeClient(this.cfg.apiKey, this.cfg.model).trip(facts);
+      } catch {
+        return null;
+      }
+    },
     deviceControlWithCode: async (did, key, code) => {
       if (!this.cfg.alarmCodeHash) return 'Välj en kod under Inställningar först.';
       if (!(await checkCode(code, this.cfg.alarmCodeHash))) {

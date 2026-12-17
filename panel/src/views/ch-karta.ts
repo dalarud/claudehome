@@ -2,9 +2,12 @@ import { css, html, nothing, unsafeCSS } from 'lit';
 import L from 'leaflet';
 import leafletCss from 'leaflet/dist/leaflet.css?inline';
 import type { DeviceView, PersonView } from '../data/model';
+import { climateKey, type KiaClimateOpts } from '../data/devices';
 import { kindIcon, kindIconString } from '../icons';
 import { shared, tokens } from '../styles';
 import { View } from './base';
+import '../components/ch-resa';
+import type { P, Place } from '../data/resa';
 
 const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c);
 
@@ -17,6 +20,7 @@ export class ChKarta extends View {
     codeFor: { state: true },
     code: { state: true },
     placing: { state: true },
+    heat: { state: true },
   };
   busy = '';
   error = '';
@@ -24,11 +28,59 @@ export class ChKarta extends View {
   code = '';
   /** Väntar på ett tryck i kartan för att flytta hemmet. */
   placing = false;
+  /** Förvärmningens val, öppna medan man väljer. Senaste valet sparas på plattan. */
+  heat: KiaClimateOpts | null = null;
+
+  private lastHeat(): KiaClimateOpts {
+    try {
+      const o = JSON.parse(localStorage.getItem('claude-home-forvarm') ?? '');
+      if (o && typeof o.temp === 'number') return o;
+    } catch {
+      /* inget sparat */
+    }
+    return { temp: 21, minutes: 15, defrost: true, wheel: false };
+  }
+
+  private async startHeat(d: DeviceView) {
+    const o = this.heat!;
+    try {
+      localStorage.setItem('claude-home-forvarm', JSON.stringify(o));
+    } catch {
+      /* fullt */
+    }
+    await this.press(d, climateKey(o));
+    if (!this.error) this.heat = null;
+  }
+
+  private heatForm(d: DeviceView) {
+    const o = this.heat!;
+    const set = (p: Partial<KiaClimateOpts>) => (this.heat = { ...o, ...p });
+    const busy = this.busy.startsWith('kia:climate');
+    return html`<div class="heat" role="group" aria-label="Förvärm bilen">
+      <div class="hrow"><span class="hl">Temperatur</span>
+        <button class="ib" aria-label="Kallare" ?disabled=${o.temp <= 16} @click=${() => set({ temp: o.temp - 0.5 })}>−</button>
+        <span class="hv">${String(o.temp).replace('.', ',')}°</span>
+        <button class="ib" aria-label="Varmare" ?disabled=${o.temp >= 27} @click=${() => set({ temp: o.temp + 0.5 })}>+</button></div>
+      <div class="hrow"><span class="hl">Hur länge</span>
+        ${[10, 15, 20, 30].map((m) => html`<button class="choice" aria-pressed=${o.minutes === m ? 'true' : 'false'} @click=${() => set({ minutes: m })}>${m} min</button>`)}</div>
+      <div class="hrow">
+        <button class="choice" aria-pressed=${o.defrost ? 'true' : 'false'} @click=${() => set({ defrost: !o.defrost })}>Avfrosta rutor</button>
+        <button class="choice" aria-pressed=${o.wheel ? 'true' : 'false'} @click=${() => set({ wheel: !o.wheel })}>Rattvärme</button></div>
+      <div class="ctl">
+        <button class="btn1 small" ?disabled=${busy} @click=${() => this.startHeat(d)}>${busy ? 'Skickar …' : 'Starta förvärmning'}</button>
+        <button class="btn2 small" @click=${() => (this.heat = null)}>Avbryt</button>
+      </div>
+      <span class="muted">Bilen får kommandot via Kia och svarar oftast inom en minut. Rattvärme finns inte i alla bilar.</span>
+    </div>`;
+  }
 
   private map?: L.Map;
   private layer?: L.LayerGroup;
   private fitted = false;
   private sig = '';
+  /** Resan som visas: vägalternativen, den valda och målet. */
+  private trip: { routes: P[][]; sel: number; dest: Place } | null = null;
+  private tripLayer?: L.LayerGroup;
 
   static styles = [
     tokens,
@@ -58,6 +110,12 @@ export class ChKarta extends View {
       .txt { font-size: 15px; line-height: 1.45; color: var(--text2); }
       .meter { height: 8px; border-radius: 4px; background: var(--surface2); overflow: hidden; }
       .meter i { display: block; height: 100%; background: var(--ok); }
+      .heat { display: flex; flex-direction: column; gap: 10px; padding-top: 4px; border-top: 1px solid var(--divider); }
+      .hrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+      .hl { font-size: 15px; color: var(--text2); width: 100%; }
+      .hv { font-size: 26px; min-width: 76px; text-align: center; font-variant-numeric: tabular-nums; }
+      .heat .choice { min-height: 48px; padding: 0 16px; font-size: 16px; cursor: pointer; }
+      .heat .ib { width: 48px; height: 48px; border-radius: 14px; border: 1px solid var(--line); background: transparent; color: var(--text); font-size: 22px; cursor: pointer; }
       .codeform { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
       .codeform input {
         width: 130px; min-height: 48px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--text);
@@ -85,6 +143,8 @@ export class ChKarta extends View {
     super.disconnectedCallback();
     this.map?.remove();
     this.map = undefined;
+    this.tripLayer = undefined;
+    this.trip = null;
     this.fitted = false;
     this.sig = '';
   }
@@ -172,7 +232,31 @@ export class ChKarta extends View {
     }
   }
 
+  private showTrip(t: { routes: P[][]; sel: number; dest: Place } | null) {
+    const first = !this.trip || !t || this.trip.dest !== t.dest || this.trip.routes.length !== t.routes.length;
+    this.trip = t;
+    if (!this.map) return;
+    if (!this.tripLayer) this.tripLayer = L.layerGroup().addTo(this.map);
+    this.tripLayer.clearLayers();
+    if (!t || !t.routes.length) return;
+    t.routes.forEach((c, i) => {
+      if (i !== t.sel) L.polyline(c, { color: '#8a857c', weight: 5, opacity: 0.55 }).addTo(this.tripLayer!);
+    });
+    const sel = t.routes[t.sel];
+    L.polyline(sel, { color: '#1c1b19', weight: 10, opacity: 0.8 }).addTo(this.tripLayer);
+    L.polyline(sel, { color: '#d97757', weight: 6, opacity: 1 }).addTo(this.tripLayer);
+    L.marker([t.dest.lat, t.dest.lon], {
+      icon: L.divIcon({ className: '', iconSize: [24, 24], iconAnchor: [12, 12], html: '<div class="mk" style="width:24px;height:24px;background:#d97757"></div>' }),
+      title: t.dest.name,
+    }).addTo(this.tripLayer);
+    if (first) this.map.fitBounds(L.latLngBounds(sel), { padding: [50, 50] });
+  }
+
   private fit() {
+    if (this.trip?.routes.length) {
+      this.map?.fitBounds(L.latLngBounds(this.trip.routes[this.trip.sel]), { padding: [50, 50] });
+      return;
+    }
     const pts = this.points();
     if (!this.map || !pts.length) return;
     if (pts.length === 1) this.map.setView(pts[0], 14);
@@ -216,9 +300,12 @@ export class ChKarta extends View {
         ${d.controls.map((c) =>
           c.code
             ? html`<button class="btn2 small" @click=${() => { this.code = ''; this.codeFor = { id: d.id, key: c.key, label: c.label }; }}>${c.label}</button>`
-            : html`<button class=${c.primary ? 'btn1 small' : 'btn2 small'} ?disabled=${this.busy === c.key} @click=${() => this.press(d, c.key)}>${this.busy === c.key ? '…' : c.label}</button>`,
+            : c.key === 'kia:climate:on'
+              ? html`<button class=${c.primary ? 'btn1 small' : 'btn2 small'} aria-expanded=${this.heat ? 'true' : 'false'} @click=${() => (this.heat = this.heat ? null : this.lastHeat())}>${c.label} …</button>`
+              : html`<button class=${c.primary ? 'btn1 small' : 'btn2 small'} ?disabled=${this.busy === c.key} @click=${() => this.press(d, c.key)}>${this.busy === c.key ? '…' : c.label}</button>`,
         )}
       </div>
+      ${this.heat && d.controls.some((c) => c.key === 'kia:climate:on') ? this.heatForm(d) : nothing}
       ${this.codeFor?.id === d.id
         ? html`<form class="codeform" @submit=${(e: Event) => this.sendCode(e)}>
             <span class="txt" style="width:100%">${this.codeFor.label} kräver panelens kod.</span>
@@ -257,6 +344,8 @@ export class ChKarta extends View {
             : html`<div class="empty">Kartan hämtar platser från panelens server och fungerar på den publicerade panelen.</div>`}
         </div>
         <aside>
+          <ch-resa .advise=${(f: string) => this.actions.tripAdvice?.(f) ?? Promise.resolve(null)}
+            @route=${(e: CustomEvent<{ routes: P[][]; sel: number; dest: Place } | null>) => this.showTrip(e.detail)}></ch-resa>
           <section class="tile">
             <span class="label">Familjen</span>
             ${people.length ? people.map((p) => this.personCard(p)) : html`<span class="txt">Ingen har lagts till än. Under Kopplingar › Telefonerna lägger ni till er själva; var och en slår sedan på delningen i sin egen telefon.</span>`}

@@ -276,6 +276,17 @@ export class ClaudeClient {
     return parseBrief(textOf(res.content));
   }
 
+  /** Ett kort råd inför en bilresa, byggt bara på fakta som panelen räknat fram. */
+  async trip(facts: string): Promise<string> {
+    const res = await this.create(
+      'Resan som familjen tittar på (från vägvalet, vädret och Trafikverket):\n' + facts,
+      [{ role: 'user', content: 'Ge ett kort råd inför resan: högst två meningar, det viktigaste först, till exempel när de bör åka och vad de ska tänka på. Hitta inte på något som inte står i fakta.' }],
+      undefined,
+      400,
+    );
+    return textOf(res.content);
+  }
+
   /**
    * Ett samtalssteg. Returnerar Claudes text och eventuella verktygsanrop som
    * familjen ska godkänna. `history` uppdateras på plats.

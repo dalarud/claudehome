@@ -5,6 +5,7 @@ import type { SourceStatus } from '../data/model';
 import { check, spark } from '../icons';
 import { ageText, PERSON_COLORS } from '../data/plats';
 import { HemClient } from '../data/hem';
+import { ResaClient } from '../data/resa';
 import { shared, tokens } from '../styles';
 import { View } from './base';
 
@@ -16,7 +17,7 @@ const ST_MSG: Record<string, string> = {
 
 const PRIVACY = ['Inloggningar sparas på panelens server, aldrig i webbläsaren', 'Ljud sparas aldrig', 'Kameran tittar bara när larmet är på; bilder raderas efter två dygn', 'Ingen reklam, ingen dataförsäljning'];
 
-type Pick = 'Musik (Spotify)' | 'SmartThings' | 'DEFA-laddaren' | 'Bilen (Kia)' | 'Telefonerna' | 'Dreame och Nest' | 'Claude' | 'Panelen';
+type Pick = 'Trafikverket' | 'Musik (Spotify)' | 'SmartThings' | 'DEFA-laddaren' | 'Bilen (Kia)' | 'Telefonerna' | 'Dreame och Nest' | 'Claude' | 'Panelen';
 
 /** Kopplingar: allt panelen hämtar från eller styr, och husets hälsa. */
 export class ChKopplingar extends View {
@@ -33,6 +34,8 @@ export class ChKopplingar extends View {
     phone: { state: true },
     code: { state: true },
     kiaEmail: { state: true },
+    tvKey: { state: true },
+    tvMsg: { state: true },
     kiaPass: { state: true },
     kiaPin: { state: true },
     kiaMsg: { state: true },
@@ -47,6 +50,8 @@ export class ChKopplingar extends View {
   spId = '';
   spMsg = '';
   kiaEmail = '';
+  tvKey = '';
+  tvMsg = '';
   kiaPass = '';
   kiaPin = '';
   kiaMsg = '';
@@ -131,7 +136,7 @@ export class ChKopplingar extends View {
     }
     const v = location.hash.match(/[?&]valj=([^&]+)/);
     if (v) {
-      const map: Record<string, Pick> = { spotify: 'Musik (Spotify)', smartthings: 'SmartThings', defa: 'DEFA-laddaren', kia: 'Bilen (Kia)', platser: 'Telefonerna', dreame: 'Dreame och Nest', claude: 'Claude', panelen: 'Panelen' };
+      const map: Record<string, Pick> = { spotify: 'Musik (Spotify)', smartthings: 'SmartThings', defa: 'DEFA-laddaren', kia: 'Bilen (Kia)', trafikverket: 'Trafikverket', platser: 'Telefonerna', dreame: 'Dreame och Nest', claude: 'Claude', panelen: 'Panelen' };
       const k = map[decodeURIComponent(v[1])];
       if (k) this.pick = k;
       history.replaceState(null, '', '#/kopplingar');
@@ -203,7 +208,7 @@ export class ChKopplingar extends View {
   }
 
   private card(c: SourceStatus) {
-    const map: Record<string, Pick> = { 'Musik (Spotify)': 'Musik (Spotify)', SmartThings: 'SmartThings', 'DEFA-laddaren': 'DEFA-laddaren', 'Bilen (Kia)': 'Bilen (Kia)', Telefonerna: 'Telefonerna', 'Dreame och Nest': 'Dreame och Nest', Claude: 'Claude' };
+    const map: Record<string, Pick> = { 'Musik (Spotify)': 'Musik (Spotify)', SmartThings: 'SmartThings', 'DEFA-laddaren': 'DEFA-laddaren', 'Bilen (Kia)': 'Bilen (Kia)', Trafikverket: 'Trafikverket', Telefonerna: 'Telefonerna', 'Dreame och Nest': 'Dreame och Nest', Claude: 'Claude' };
     const p = map[c.name];
     const inner = html`<span style="font-size:16px;display:flex;align-items:center;gap:8px;min-width:0"><i class="dot ${c.ok ? 'ok' : ''}" style="flex-shrink:0"></i><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0">${c.name}</span></span><span class="muted">${c.state}</span>`;
     return p
@@ -355,6 +360,43 @@ export class ChKopplingar extends View {
             <button class="btn1" ?disabled=${!this.kiaEmail.includes('@') || !this.kiaPass || this.busy === 'kia'} @click=${this.kiaLogin}>${this.busy === 'kia' ? 'Loggar in …' : 'Logga in'}</button>`}
       ${this.msgLine(this.kiaMsg)}
       <span class="txt" style="color:var(--text3)">Panelen kan förvärma, starta och stoppa laddning och låsa bilen (låset kräver panelens kod). Den kan aldrig låsa upp, och varken Claude eller rutiner kan låsa. Kia har inget officiellt gränssnitt: panelen använder samma väg som Kia-appen och sparar lösenord och pinkod på panelens server. Kia begränsar antalet frågor per dygn, så läget hämtas högst var femte minut.</span>
+    </section>`;
+  }
+
+  // ---- Trafikverket ---------------------------------------------------------------
+  private async tvSave() {
+    this.busy = 'tv';
+    try {
+      await new ResaClient().setKey(this.tvKey.trim());
+      this.tvKey = '';
+      this.tvMsg = 'Kopplat. Resor på kartan och i telefonen får nu väglag, olyckor och vägarbeten.';
+    } catch (err) {
+      this.tvMsg = '!' + (err as Error).message;
+    }
+    this.busy = '';
+    this.actions.recheck?.('trafikverket');
+  }
+
+  private async tvRemove() {
+    await new ResaClient().removeKey().catch(() => undefined);
+    this.tvMsg = 'Nyckeln är borttagen.';
+    this.actions.recheck?.('trafikverket');
+  }
+
+  private tvPanel() {
+    const src = this.state.sources?.find((x) => x.name === 'Trafikverket');
+    const on = !!src && !['Väglag och händelser för resor', 'Bara på den publicerade panelen'].includes(src.state);
+    return html`<section class="tile">
+      <h2>Trafikverket</h2>
+      <span class="txt">När ni planerar en resa på kartan eller i telefonen tittar panelen längs hela vägen: väglag, vägytans temperatur från Trafikverkets väderstationer, olyckor, vägarbeten och köer. Det tillsammans med vädret och bilens batteri blir ett besked innan ni åker.</span>
+      ${on
+        ? html`<span class="txt">Kopplat.</span><div class="ctl"><a class="btn1" href="#/karta">Planera en resa</a><button class="btn2 small danger" @click=${() => this.tvRemove()}>Ta bort nyckeln</button></div>`
+        : html`<span class="txt">Trafikverkets data är öppen men kräver en gratis nyckel. Skapa ett konto på data.trafikverket.se, välj ”Mina sidor › Nycklar”, skapa en nyckel och klistra in den här. Den sparas på panelens server.</span>
+            <label>Nyckel<input autocomplete="off" spellcheck="false" .value=${this.tvKey} @input=${(e: Event) => (this.tvKey = (e.target as HTMLInputElement).value)} /></label>
+            <button class="btn1" ?disabled=${this.tvKey.trim().length < 16 || this.busy === 'tv'} @click=${() => this.tvSave()}>${this.busy === 'tv' ? 'Provar nyckeln …' : 'Koppla'}</button>`}
+      ${src?.ok === false && on && src.state ? html`<span class="err">${src.state}</span>` : nothing}
+      ${this.msgLine(this.tvMsg)}
+      <span class="txt" style="color:var(--text3)">Utan nyckel fungerar resor ändå, med väder längs vägen och bilens räckvidd. Själva körningen öppnas i Apple Kartor, Google Maps eller Waze.</span>
     </section>`;
   }
 
@@ -556,7 +598,7 @@ export class ChKopplingar extends View {
           </div>
         </main>
         <aside>
-          ${cur === 'Musik (Spotify)' ? this.spotifyPanel() : cur === 'SmartThings' ? this.stPanel() : cur === 'DEFA-laddaren' ? this.defaPanel() : cur === 'Bilen (Kia)' ? this.kiaPanel() : cur === 'Telefonerna' ? this.platsPanel() : cur === 'Dreame och Nest' ? this.shortcutsPanel() : cur === 'Claude' ? this.claudePanel() : this.panelPanel()}
+          ${cur === 'Musik (Spotify)' ? this.spotifyPanel() : cur === 'SmartThings' ? this.stPanel() : cur === 'DEFA-laddaren' ? this.defaPanel() : cur === 'Bilen (Kia)' ? this.kiaPanel() : cur === 'Trafikverket' ? this.tvPanel() : cur === 'Telefonerna' ? this.platsPanel() : cur === 'Dreame och Nest' ? this.shortcutsPanel() : cur === 'Claude' ? this.claudePanel() : this.panelPanel()}
         </aside>
       </div>
     </div>`;

@@ -58,6 +58,10 @@ hemma/borta (150 m eller SmartThings-närvaro). Det matar Dagboken, rutinernas
 hemma/borta om familjen inte väljer annat. Med Home Assistant motsvaras detta av
 `person.*`, `device_tracker.*` och Kia-integrationen i HA.
 
+## Resor (panel/src/data/resa.ts, panel/src/components/ch-resa.ts)
+
+Resor planeras på kartan och i telefonen: fri sökning (Photon, annars Nominatim) eller sparade resmål (`/plats/mal`, samma lista överallt). Vägen kommer från OSRM med alternativ, vädret längs vägen från Open-Meteo vid avresetiden och, med Trafikverkets gratisnyckel på servern (`/resa`), väglag, vägytans temperatur, olyckor och vägarbeten nära rutten. En regelbaserad bedömning (`assess`) väger ihop det med elbilens räckvidd i kyla och lägger på restid vid snö och halka. Claude formulerar ett kort råd när enheten har en nyckel, men bestämmer inget. Själva körningen öppnas i Apple Kartor, Google Maps eller Waze.
+
 ## Beslut
 
 **Värmen bestäms utan AI.** `heatplan/` är vanlig Python utan beroenden. Samma indata ger alltid samma plan. Claude formulerar morgonbeskedet och svarar på frågor men fattar inga beslut om värmen.

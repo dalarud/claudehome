@@ -141,6 +141,32 @@ export default async (req: Request) => {
     return json({ ok: true, name: p.name });
   }
 
+  if (parts[0] === 'hem' && req.method === 'GET') {
+    return json({ home: (await store().get('home', { type: 'json' })) ?? null });
+  }
+
+  // Familjens resmål, samma lista på panelen och i telefonen.
+  if (parts[0] === 'mal') {
+    if (req.method === 'GET') return json({ mal: (await store().get('mal', { type: 'json' })) ?? [] });
+    if (req.method === 'PUT') {
+      const b = await body(req);
+      const list = (Array.isArray(b.mal) ? b.mal : [])
+        .map((m: Record<string, unknown>) => ({
+          id: String(m.id ?? rid(6)).slice(0, 20),
+          name: String(m.name ?? '').trim().slice(0, 40),
+          addr: String(m.addr ?? '').slice(0, 120),
+          lat: num(m.lat),
+          lon: num(m.lon),
+          icon: String(m.icon ?? '').slice(0, 12),
+        }))
+        .filter((m: { name: string; lat: number | null; lon: number | null }) => m.name && m.lat !== null && m.lon !== null)
+        .slice(0, 24);
+      await store().setJSON('mal', list);
+      return json({ ok: true, mal: list });
+    }
+    return json({ error: 'Fel metod.' }, 405);
+  }
+
   if (parts[0] === 'hem' && req.method === 'PUT') {
     const b = await body(req);
     const lat = num(b.lat);

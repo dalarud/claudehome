@@ -461,6 +461,10 @@ export interface KiaVehicle {
   fuel: number | null;
   locked: boolean | null;
   climate: boolean | null;
+  /** Inställd kupétemperatur (grader), om bilen skickar den. */
+  climateTemp?: number | null;
+  defrost?: boolean | null;
+  wheelHeat?: boolean | null;
   doorsOpen: boolean | null;
   battery12v: number | null;
   odometer: number | null;
@@ -484,7 +488,7 @@ export function readKia(v: KiaVehicle | null, away: number | null, now: Date): D
   if (v.soc !== null) parts.push(`${Math.round(v.soc)} %`);
   if (v.range !== null) parts.push(kmText(v.range));
   let state = charging ? `Laddar · ${parts.join(' · ')}` : parts.join(' · ') || (v.fuel !== null ? `Tank ${Math.round(v.fuel)} %` : 'Okänt läge');
-  if (v.climate) state = `Värmer · ${parts.join(' · ')}`;
+  if (v.climate) state = `${v.climateTemp != null ? `Klimat ${String(v.climateTemp).replace('.', ',')}°` : 'Klimatet går'} · ${parts.join(' · ')}`;
   const notes: string[] = [];
   notes.push(away === null ? 'Okänd plats' : home ? 'Hemma' : `${away < 1000 ? Math.round(away / 10) * 10 + ' m' : (Math.round(away / 100) / 10).toString().replace('.', ',') + ' km'} hemifrån`);
   if (v.locked === false) notes.push('olåst');
@@ -516,7 +520,21 @@ export function readKia(v: KiaVehicle | null, away: number | null, now: Date): D
 }
 
 /** "kia:climate:on" → { action: 'climate', value: true } */
-export function kiaCommand(key: string): { action: 'climate' | 'charge' | 'lock' | 'refresh'; value?: boolean } | null {
+export interface KiaClimateOpts {
+  temp: number;
+  minutes: number;
+  defrost: boolean;
+  wheel: boolean;
+}
+
+/** Förvärmning med val: "kia:climate:on:21.5:15:d1:w0". */
+export function climateKey(o: KiaClimateOpts): string {
+  return `kia:climate:on:${o.temp}:${o.minutes}:d${o.defrost ? 1 : 0}:w${o.wheel ? 1 : 0}`;
+}
+
+export function kiaCommand(key: string): { action: 'climate' | 'charge' | 'lock' | 'refresh'; value?: boolean; opts?: KiaClimateOpts } | null {
+  const c = key.match(/^kia:climate:on:(\d+(?:\.\d)?):(\d+):d([01]):w([01])$/);
+  if (c) return { action: 'climate', value: true, opts: { temp: Number(c[1]), minutes: Number(c[2]), defrost: c[3] === '1', wheel: c[4] === '1' } };
   const m = key.match(/^kia:(climate|charge|lock|refresh)(?::(on|off))?$/);
   if (!m) return null;
   const action = m[1] as 'climate' | 'charge' | 'lock' | 'refresh';

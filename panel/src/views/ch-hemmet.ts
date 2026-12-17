@@ -33,6 +33,8 @@ export class ChHemmet extends View {
     describe: { state: true },
     plan: { state: true },
     newRoomFor: { state: true },
+    dlg: { state: true },
+    dlgText: { state: true },
     renaming: { state: true },
   };
   /** "Ändra hemmet": våningar, rum och beskrivning. */
@@ -41,6 +43,9 @@ export class ChHemmet extends View {
   plan: HomePlan | null = null;
   /** Våningen som just får ett nytt rum (inmatning öppen). */
   newRoomFor = '';
+  /** Fönstret för nytt rum, ny våning eller nytt namn. Ligger högt upp så att tangentbordet inte täcker det. */
+  dlg: null | { kind: 'room'; floor: string } | { kind: 'floor' } | { kind: 'renRoom'; name: string } | { kind: 'renFloor'; id: string } = null;
+  dlgText = '';
   /** Rummet eller våningen vars namn ändras just nu. */
   renaming = '';
   /** Knappen som väntar på panelens kod (bilens lås). */
@@ -157,6 +162,14 @@ export class ChHemmet extends View {
       .fchip.act { border-style: dashed; color: var(--text); }
       .empty { grid-column: 1 / -1; }
       .empty { color: var(--text3); font-size: 17px; padding: 20px 0; line-height: 1.5; }
+      :host { position: relative; display: block; }
+      /* Fönstret ligger högt upp: iPadens tangentbord täcker nedre halvan. */
+      .dlgscrim { position: absolute; inset: 0; background: rgba(20, 19, 18, 0.8); display: flex; align-items: flex-start; justify-content: center; padding-top: 96px; z-index: 20; }
+      .dlg { width: 560px; background: var(--surface); border-radius: 26px; padding: 26px 28px; display: flex; flex-direction: column; gap: 14px; }
+      .dlg input { min-height: 56px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface2); color: var(--text); font: inherit; font-size: 20px; padding: 12px 16px; outline: none; }
+      .dlg input:focus { border-color: var(--accent); }
+      .dlg .seg { display: flex; flex-wrap: wrap; gap: 8px; }
+      .dlg .seg .choice { min-height: 48px; padding: 0 18px; font-size: 16px; cursor: pointer; }
     `,
   ];
 
@@ -328,24 +341,70 @@ export class ChHemmet extends View {
     return names;
   }
 
+  private focusedDlg = false;
+
   updated(): void {
     // autofocus fungerar inte på rutor som ritas efter sidladdningen.
-    if (this.newRoomFor) {
-      const i = this.renderRoot.querySelector<HTMLInputElement>('input[aria-label="Nytt rum"]');
-      if (i && this.renderRoot instanceof ShadowRoot && this.renderRoot.activeElement !== i) i.focus();
+    if (this.dlg && !this.focusedDlg) {
+      const i = this.renderRoot.querySelector<HTMLInputElement>('.dlg input');
+      if (i) { i.focus(); this.focusedDlg = true; }
     }
+    if (!this.dlg) this.focusedDlg = false;
+  }
+
+  private openDlg(d: NonNullable<ChHemmet['dlg']>, text = '') {
+    this.dlg = d;
+    this.dlgText = text;
+    this.focusedDlg = false;
+  }
+
+  private closeDlg() {
+    this.dlg = null;
+    this.dlgText = '';
+    // iPadens tangentbord kan ha skjutit upp sidan; lägg tillbaka den.
+    window.scrollTo(0, 0);
+  }
+
+  private saveDlg() {
+    const d = this.dlg;
+    const v = this.dlgText.trim();
+    if (!d || !v) return;
+    if (d.kind === 'room') addRoom(v, d.floor);
+    else if (d.kind === 'floor') addFloor(v);
+    else if (d.kind === 'renRoom') { if (v !== d.name) this.actions.renameRoom?.(d.name, v); }
+    else renameFloor(d.id, v);
+    this.closeDlg();
+  }
+
+  private dialog() {
+    const d = this.dlg;
+    if (!d) return nothing;
+    const list = floorList(this.layout);
+    const title = d.kind === 'room' ? 'Nytt rum' : d.kind === 'floor' ? 'Ny våning' : 'Byt namn';
+    const ph = d.kind === 'room' ? 'Till exempel Gästrummet' : d.kind === 'floor' ? 'Till exempel Vinden' : '';
+    return html`<div class="scrim dlgscrim" @click=${(e: Event) => e.target === e.currentTarget && this.closeDlg()}>
+      <div class="sheet dlg" role="dialog" aria-label=${title}>
+        <h3 style="margin:0">${title}</h3>
+        <input .value=${this.dlgText} placeholder=${ph} aria-label=${title} enterkeyhint="done" autocomplete="off"
+          @input=${(ev: Event) => (this.dlgText = (ev.target as HTMLInputElement).value)}
+          @keydown=${(ev: KeyboardEvent) => { if (ev.key === 'Enter') { ev.preventDefault(); this.saveDlg(); } if (ev.key === 'Escape') this.closeDlg(); }} />
+        ${d.kind === 'room'
+          ? html`<span class="muted">Våning</span><div class="seg" role="group" aria-label="Våning">
+              ${list.map((f) => html`<button class="choice" aria-pressed=${d.floor === f.id ? 'true' : 'false'} @click=${() => { this.dlg = { kind: 'room', floor: f.id }; this.renderRoot.querySelector<HTMLInputElement>('.dlg input')?.focus(); }}>${f.name}</button>`)}
+            </div>`
+          : nothing}
+        <div class="ctl">
+          <button class="btn1" ?disabled=${!this.dlgText.trim()} @click=${() => this.saveDlg()}>${d.kind === 'room' || d.kind === 'floor' ? 'Lägg till' : 'Spara'}</button>
+          <button class="btn2" @click=${() => this.closeDlg()}>Avbryt</button>
+        </div>
+      </div>
+    </div>`;
   }
 
   private shapeEditor() {
     const floors = houseRooms(this.state, this.layout, true);
     const list = floorList(this.layout);
     const val = (ev: Event) => (ev.target as HTMLInputElement).value;
-    const enter = (ev: KeyboardEvent, fn: (v: string) => void) => {
-      if (ev.key !== 'Enter') return;
-      ev.preventDefault();
-      const v = (ev.target as HTMLInputElement).value.trim();
-      if (v) fn(v);
-    };
     return html`<section class="tile" aria-label="Våningar och rum">
       <div class="flh"><h3 style="flex-grow:1">Våningar och rum</h3><button class="btn2 small" @click=${() => (this.shape = false)}>Klar</button></div>
       <label>Beskriv ditt hem
@@ -362,35 +421,20 @@ export class ChHemmet extends View {
         const rooms = floors.find((x) => x.floor === f.id)?.rooms ?? [];
         return html`<div class="fl">
           <div class="flh">
-            ${this.renaming === 'f:' + f.id
-              ? html`<input .value=${f.name} aria-label="Våningens namn" @keydown=${(ev: KeyboardEvent) => enter(ev, (v) => { renameFloor(f.id, v); this.renaming = ''; })}
-                  @blur=${(ev: Event) => { renameFloor(f.id, val(ev)); this.renaming = ''; }} />`
-              : html`<h4 style="flex-grow:1;min-width:0;margin:0"><button class="rn flname" @click=${() => (this.renaming = 'f:' + f.id)}>${f.name}</button></h4>`}
+            <h4 style="flex-grow:1;min-width:0;margin:0"><button class="rn flname" aria-label=${`Byt namn på ${f.name}`} @click=${() => this.openDlg({ kind: 'renFloor', id: f.id }, f.name)}>${f.name}</button></h4>
             <button class="ib" aria-label=${`Flytta ${f.name} upp`} ?disabled=${i === 0} @click=${() => moveFloor(f.id, -1)}>↑</button>
             <button class="ib" aria-label=${`Flytta ${f.name} ner`} ?disabled=${i === list.length - 1} @click=${() => moveFloor(f.id, 1)}>↓</button>
             <button class="ib" aria-label=${`Ta bort ${f.name}`} ?disabled=${list.length <= 1} @click=${() => removeFloor(f.id)}>×</button>
           </div>
           <div class="rooms">
-            ${rooms.map((r) => this.renaming === 'r:' + r.name
-              ? html`<input style="width:180px" .value=${r.name} aria-label="Rummets nya namn"
-                  @keydown=${(ev: KeyboardEvent) => enter(ev, (v) => { this.actions.renameRoom?.(r.name, v); this.renaming = ''; })}
-                  @blur=${(ev: Event) => { this.actions.renameRoom?.(r.name, val(ev)); this.renaming = ''; }} />`
-              : html`<span class="rchip"><button class="rn" @click=${() => (this.renaming = 'r:' + r.name)}>${r.name}</button>
+            ${rooms.map((r) => html`<span class="rchip"><button class="rn" aria-label=${`Byt namn på ${r.name}`} @click=${() => this.openDlg({ kind: 'renRoom', name: r.name }, r.name)}>${r.name}</button>
                   ${r.devices.length ? html`<span class="muted" style="padding-left:6px">${r.devices.length}</span>` : nothing}
                   <button aria-label=${`Ta bort ${r.name}`} title=${r.devices.length ? 'Flytta enheterna först' : ''} ?disabled=${r.devices.length > 0} @click=${() => hideRoom(r.name)}>×</button></span>`)}
-            ${this.newRoomFor === f.id
-              ? html`<input style="width:180px" placeholder="Rummets namn" aria-label="Nytt rum" enterkeyhint="done"
-                  @keydown=${(ev: KeyboardEvent) => enter(ev, (v) => { addRoom(v, f.id); this.newRoomFor = ''; })}
-                  @blur=${(ev: Event) => { const v = val(ev).trim(); if (v) addRoom(v, f.id); this.newRoomFor = ''; }} />`
-              : html`<button class="ib" style="padding:0 14px" @click=${() => (this.newRoomFor = f.id)}>＋ Rum</button>`}
+            <button class="ib" style="padding:0 14px" aria-label=${`Nytt rum på ${f.name}`} @click=${() => this.openDlg({ kind: 'room', floor: f.id })}>＋ Rum</button>
           </div>
         </div>`;
       })}
-      <div class="fl"><div class="inline">
-        <input placeholder="Ny våning, t.ex. Vind" aria-label="Ny våning" enterkeyhint="done" @keydown=${(ev: KeyboardEvent) => enter(ev, (v) => { addFloor(v); (ev.target as HTMLInputElement).value = ''; })}
-          @blur=${(ev: Event) => { const i = ev.target as HTMLInputElement; if (i.value.trim()) { addFloor(i.value.trim()); i.value = ''; } }} />
-        <button class="btn2" @click=${(ev: Event) => { const i = (ev.target as HTMLElement).previousElementSibling as HTMLInputElement; if (i.value.trim()) { addFloor(i.value); i.value = ''; } }}>＋ Våning</button>
-      </div></div>
+      <div class="fl"><button class="btn2" @click=${() => this.openDlg({ kind: 'floor' })}>＋ Våning</button></div>
     </section>`;
   }
 
@@ -577,6 +621,7 @@ export class ChHemmet extends View {
             </aside>`
           : nothing}
       </div>
+      ${this.dialog()}
     </div>`;
   }
 }

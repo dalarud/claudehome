@@ -95,6 +95,8 @@ export class ChApp extends LitElement {
     window.addEventListener('hashchange', this.onHash);
     window.addEventListener('resize', this.fit);
     for (const ev of ['pointerdown', 'keydown', 'input', 'focusin']) window.addEventListener(ev, this.poke, { passive: true });
+    // iPadens tangentbord skjuter upp sidan. När det fälls ned ska scenen tillbaka, annars hamnar nästa tryck fel.
+    window.addEventListener('focusout', () => window.setTimeout(() => { if (!typing() && (window.scrollY || document.documentElement.scrollTop)) window.scrollTo(0, 0); }, 120));
     this.addEventListener('switch-mode', this.switchMode);
     this.addEventListener('demo-alarm', () => {
       const b = this.backend as (Backend & { triggerDemoAlarm?: () => void; triggerDrill?: () => void }) | null;

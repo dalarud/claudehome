@@ -461,6 +461,8 @@ export interface Actions {
   applyHomePlan?(plan: import('./beskriv').HomePlan): string;
   /** Tryck på en knapp. Returnerar ett felmeddelande, eller null om det gick. */
   deviceControl?(id: string, key: string): Promise<string | null>;
+  /** Claudes råd inför en resa (null utan nyckel). */
+  tripAdvice?(facts: string): Promise<string | null>;
   markServiced?(id: string): void;
   smartThingsDevices?(): Promise<StChoice[]>;
   /** Spara en personlig SmartThings-token på panelens server. Returnerar meddelande; "!" först = fel. */
@@ -470,7 +472,7 @@ export interface Actions {
   setupSmartThingsOAuth?(manual?: { id: string; secret: string }): Promise<string>;
   refreshSmartThings?(): void;
   /** Fråga servern igen om en koppling (efter att telefonen loggat in via QR-koden). */
-  recheck?(what: 'spotify' | 'smartthings' | 'defa' | 'kia' | 'platser'): void;
+  recheck?(what: 'spotify' | 'smartthings' | 'defa' | 'kia' | 'platser' | 'trafikverket'): void;
   /** DEFA: be om sms-kod. Returnerar meddelande; "!" först = fel. */
   /** Musik: play, pause, next, prev, volume (arg = procent), speaker (arg = enhetens id), playlist (arg = uri). Returnerar fel eller ''. */
   music?(cmd: 'play' | 'pause' | 'next' | 'prev' | 'volume' | 'speaker' | 'playlist', arg?: string | number, device?: string): Promise<string>;

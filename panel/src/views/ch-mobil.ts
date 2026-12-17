@@ -4,6 +4,7 @@ import type { AlarmMode } from '../data/model';
 import { b64ToBytes } from '../data/push';
 import { PlatsClient, type PlatsPerson } from '../data/plats';
 import { shared, tokens } from '../styles';
+import '../components/ch-resa';
 
 const NAME_KEY = 'claude-home-phone-name';
 /** Vems telefon det här är (personens id i Platser), så att panelen kan nå just den. */
@@ -60,6 +61,7 @@ export class ChMobil extends LitElement {
       :host { display: block; position: absolute; inset: 0; overflow: auto; background: var(--bg); color: var(--text); -webkit-overflow-scrolling: touch; }
       main { max-width: 520px; margin: 0 auto; padding: 22px 18px 60px; display: flex; flex-direction: column; gap: 16px; font-size: 17px; }
       h1 { font-size: 20px; font-weight: 500; display: flex; justify-content: space-between; align-items: center; }
+      h2.sec { font-size: 15px; font-weight: 500; color: var(--text3); letter-spacing: 0.04em; text-transform: uppercase; margin: 8px 0 -4px; }
       .card { background: var(--surface); border-radius: 20px; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
       .state { font-size: 28px; font-weight: 300; }
       .muted { color: var(--text3); font-size: 15px; }
@@ -263,6 +265,9 @@ export class ChMobil extends LitElement {
           </section>`
         : html`<section class="card"><span class="muted">Hämtar larmet …</span></section>`}
       ${this.msg ? html`<span class=${this.msg.startsWith('!') ? 'err' : 'ok'}>${this.msg.replace(/^!/, '')}</span>` : nothing}
+
+      <h2 class="sec">Resa</h2>
+      <ch-resa phone></ch-resa>
 
       ${d?.events.length
         ? html`<section class="card">

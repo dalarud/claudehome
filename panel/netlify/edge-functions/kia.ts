@@ -13,7 +13,7 @@
 //   POST   /kia/login {email, password, pin}
 //   DELETE /kia/login
 //   GET    /kia/vehicles[?fresh=1]    → { vehicles: [...] } senast kända läge (sparas 5 min)
-//   POST   /kia/command {id, action, value}
+//   POST   /kia/command {id, action, value, opts?: {temp, minutes, defrost, wheel}}
 //          action: climate (value true/false) | charge (true/false) | lock | refresh
 //
 // Upplåsning finns inte med flit. Låsning kräver panelens kod (kontrolleras i panelen).
@@ -365,6 +365,8 @@ function summarize(v: Vehicle, s: any): Record<string, unknown> {
   const opens = ['Row1.Driver', 'Row1.Passenger', 'Row2.Left', 'Row2.Right'].map((d) => get(s, `Cabin.Door.${d}.Open`));
   const temp = get(s, 'Cabin.HVAC.Row1.Driver.Temperature.Value');
   const blower = n(get(s, 'Cabin.HVAC.Row1.Driver.Blower.SpeedLevel'));
+  const defog = n(get(s, 'Body.Windshield.Front.Defog.State'));
+  const wheel = n(get(s, 'Cabin.SteeringWheel.Heat.State'));
   return {
     id: v.id,
     name: v.name,
@@ -377,7 +379,11 @@ function summarize(v: Vehicle, s: any): Record<string, unknown> {
     chargeMin: charging ? remain : null,
     fuel: n(get(s, 'Drivetrain.FuelSystem.FuelLevel')),
     locked: locks.some((x) => x === undefined) ? null : locks.every((x) => !Number(x)),
-    climate: temp === undefined && blower === null ? null : (temp !== undefined && String(temp) !== 'OFF') || (blower ?? 0) > 0,
+    // Fläkten avgör om klimatet går. Temperaturen är bara det inställda värdet och finns kvar när bilen står still.
+    climate: blower !== null ? blower > 0 : null,
+    climateTemp: temp !== undefined && String(temp) !== 'OFF' && !isNaN(Number(temp)) ? Number(temp) : null,
+    defrost: defog === 1 ? true : defog === 0 || defog === 2 ? false : null,
+    wheelHeat: wheel === 1 ? true : wheel === 0 || wheel === 2 ? false : null,
     doorsOpen: opens.some((x) => x === undefined) ? null : opens.some((x) => !!Number(x)),
     battery12v: n(get(s, 'Electronics.Battery.Level')),
     odometer: n(get(s, 'Drivetrain.Odometer')),
@@ -468,7 +474,14 @@ export default async (req: Request) => {
       }
     }
     if (path === '/command' && req.method === 'POST') {
-      const b = (await req.json().catch(() => ({}))) as { id?: string; action?: string; value?: unknown };
+      const b = (await req.json().catch(() => ({}))) as { id?: string; action?: string; value?: unknown; opts?: { temp?: number; minutes?: number; defrost?: boolean; wheel?: boolean } };
+      const o = b.opts ?? {};
+      // Kias tillåtna värden: 14–29,5 grader i halva steg, 1–30 minuter.
+      const temp = Math.min(29.5, Math.max(14, Math.round(Number(o.temp ?? 21) * 2) / 2 || 21));
+      const minutes = Math.min(30, Math.max(1, Math.round(Number(o.minutes ?? 15)) || 15));
+      const defrost = o.defrost ?? true;
+      const wheel = !!o.wheel;
+      const tempCode = ((temp - 14) / 0.5).toString(16).toUpperCase() + 'H';
       const action = String(b.action ?? '');
       const result = await withAuth(async (a) => {
         const v = a.vehicles.find((x) => x.id === b.id);
@@ -494,19 +507,19 @@ export default async (req: Request) => {
         } else if (action === 'climate') {
           target = legacy ? `${SPA}vehicles/${v.id}/control/temperature` : `${SPA2}vehicles/${v.id}/ccs2/control/temperature`;
           if (!b.value) body = legacy ? { action: 'stop', hvacType: 0, options: { defrost: true, heating1: 1 }, tempCode: '10H', unit: 'C' } : { command: 'stop' };
-          else if (legacy) body = { action: 'start', hvacType: 0, options: { defrost: true, heating1: 1, igniOnDuration: 10 }, tempCode: '10H', unit: 'C' };
+          else if (legacy) body = { action: 'start', hvacType: 0, options: { defrost, heating1: defrost ? 1 : 0, igniOnDuration: minutes, ...(wheel ? { wheelHeating: 1 } : {}) }, tempCode, unit: 'C' };
           else
             body = {
               command: 'start',
-              ignitionDuration: 10,
-              strgWhlHeating: 0,
+              ignitionDuration: minutes,
+              strgWhlHeating: wheel ? 1 : 0,
               hvacTempType: 1,
-              hvacTemp: 21,
-              sideRearMirrorHeating: 1,
+              hvacTemp: temp,
+              sideRearMirrorHeating: defrost ? 1 : 0,
               drvSeatLoc: 'L',
               seatClimateInfo: { drvSeatClimateState: 0, psgSeatClimateState: 0, rrSeatClimateState: 0, rlSeatClimateState: 0 },
               tempUnit: 'C',
-              windshieldFrontDefogState: true,
+              windshieldFrontDefogState: defrost,
             };
         } else throw new KiaError('Okänt kommando.', 400);
         const d = await kiaJson(
@@ -515,7 +528,7 @@ export default async (req: Request) => {
         );
         await store().setJSON('auth', a);
         await store().delete('cache');
-        return { ok: true, msgId: d.msgId ?? null };
+        return { ok: true, msgId: d.msgId ?? null, wait: action === 'climate' ? 40 : 25 };
       });
       return json(result);
     }

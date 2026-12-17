@@ -49,7 +49,7 @@ export class KiaClient {
   vehicles(fresh = false): Promise<{ vehicles: KiaVehicle[]; at: number; error?: string }> {
     return this.call(fresh ? '/vehicles?fresh=1' : '/vehicles');
   }
-  command(id: string, action: string, value?: boolean): Promise<{ ok: boolean; wait?: number }> {
-    return this.call('/command', { method: 'POST', body: JSON.stringify({ id, action, value }) });
+  command(id: string, action: string, value?: boolean, opts?: object): Promise<{ ok: boolean; wait?: number }> {
+    return this.call('/command', { method: 'POST', body: JSON.stringify({ id, action, value, opts }) });
   }
 }
