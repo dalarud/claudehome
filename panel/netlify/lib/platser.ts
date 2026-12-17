@@ -45,6 +45,14 @@ export function sample(coords: P[], stepM: number): { p: P; at: number }[] {
   return out;
 }
 
+/** Overpass-servrar i tur och ordning; de fria servrarna ligger ibland nere. */
+const OVERPASS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+];
+
 const BURGER = /mcdonald|max|sibylla|burger king|frasses|bastard burgers|o'learys|prime burger|tugg/i;
 
 const QUERIES: Record<Kind, (around: string) => string> = {
@@ -87,14 +95,19 @@ export async function placesAlong(coords: P[], kind: Kind, fromAt = 0, toAt = 1,
   const q = `[out:json][timeout:25];(${QUERIES[kind](around)});out center tags 250;`;
   let data: { elements?: { lat?: number; lon?: number; center?: { lat: number; lon: number }; tags?: Record<string, string> }[] } | null = null;
   const fails: string[] = [];
-  for (const host of ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter']) {
+  for (const host of OVERPASS) {
     try {
       const res = await f(host, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'claude-home-panel (familjens hemmapanel)' }, body: 'data=' + encodeURIComponent(q) });
       if (!res.ok) {
         fails.push(`${new URL(host).host} ${res.status}`);
         continue;
       }
-      data = await res.json();
+      const text = await res.text();
+      if (!text.trimStart().startsWith('{')) {
+        fails.push(`${new URL(host).host}: ${overpassRemark(text)}`);
+        continue;
+      }
+      data = JSON.parse(text);
       break;
     } catch (err) {
       fails.push(`${new URL(host).host} ${(err as Error).message}`.slice(0, 120));
@@ -137,12 +150,21 @@ function bearingOf(a: P, b: P): number {
  * där vägens riktning stämmer med färdriktningen (så att en korsande väg inte vinner).
  */
 export async function speedLimit(p: P, heading: number | null, f: typeof fetch = (u, i) => fetch(u, i)): Promise<{ maxspeed: number | null; road: string }> {
+  const fails: string[] = [];
   const q = `[out:json][timeout:10];way(around:35,${p[0].toFixed(5)},${p[1].toFixed(5)})["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|motorway_link|trunk_link|primary_link|secondary_link|living_street|service)$"];out tags geom;`;
-  for (const host of ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter']) {
+  for (const host of OVERPASS) {
     try {
       const res = await f(host, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'claude-home-panel (familjens hemmapanel)' }, body: 'data=' + encodeURIComponent(q) });
-      if (!res.ok) continue;
-      const d = (await res.json()) as { elements?: { tags?: Record<string, string>; geometry?: { lat: number; lon: number }[] }[] };
+      if (!res.ok) {
+        fails.push(`${new URL(host).host} ${res.status}`);
+        continue;
+      }
+      const text = await res.text();
+      if (!text.trimStart().startsWith('{')) {
+        fails.push(`${new URL(host).host}: ${overpassRemark(text)}`);
+        continue;
+      }
+      const d = JSON.parse(text) as { elements?: { tags?: Record<string, string>; geometry?: { lat: number; lon: number }[] }[] };
       let best: { score: number; max: number | null; road: string } | null = null;
       for (const w of d.elements ?? []) {
         const g = (w.geometry ?? []).map((x) => [x.lat, x.lon] as P);
@@ -163,9 +185,15 @@ export async function speedLimit(p: P, heading: number | null, f: typeof fetch =
         }
       }
       return { maxspeed: best?.max ?? null, road: best?.road ?? '' };
-    } catch {
-      /* nästa server */
+    } catch (err) {
+      fails.push(`${new URL(host).host} ${(err as Error).message}`.slice(0, 120));
     }
   }
-  throw new Error('Hastighetsgränsen gick inte att hämta.');
+  throw new Error(`Hastighetsgränsen gick inte att hämta (${fails.join('; ')}).`);
+}
+
+/** Felet ur ett Overpass-svar som inte är JSON (de skickas som HTML/XML). */
+function overpassRemark(text: string): string {
+  const m = text.match(/<remark>([\s\S]*?)<\/remark>/) ?? text.match(/<strong[^>]*>Error<\/strong>:([\s\S]*?)<\/p>/);
+  return (m ? m[1] : text.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim().slice(0, 160);
 }

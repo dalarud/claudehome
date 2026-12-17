@@ -241,6 +241,7 @@ export default async (req: Request) => {
     }
     return json({ error: 'Okänd adress.' }, 404);
   } catch (err) {
+    if (!(err instanceof TvError) && path === '/platser') return json({ error: (err as Error).message }, 502);
     const e = err instanceof TvError ? err : new TvError('Ingen kontakt med Trafikverket.');
     if (e.status !== 401) await store().set('error', e.message).catch(() => undefined);
     return json({ error: e.message }, e.status);
