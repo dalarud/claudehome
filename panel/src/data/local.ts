@@ -111,6 +111,8 @@ interface StoredEvent {
 }
 
 /** Spotify ser bara högtalare som nyligen använts. Så väcker man en. */
+const SPOTIFY_TIZEN = '3201606009684';
+
 export const WAKE_HINT = 'Högtalaren sover för Spotify. Väck den en gång: säg ”Hey Google, spela Spotify” till den, eller välj den i Spotify-appen under Enheter. Sedan går den att styra härifrån.';
 
 interface Persisted {
@@ -309,6 +311,8 @@ export class LocalBackend extends Backend {
   private platsBusy = false;
   /** Närvarogivare i SmartThings (telefoner): id → namn, och om de är hemma. */
   private stPresence: { id: string; label: string }[] = [];
+  /** Samsung-tv som SmartThings kan starta appar på (Spotify-appen på tv:n gör den till en Spotify-högtalare). */
+  private stTvs: { id: string; label: string }[] = [];
   private presence: Record<string, boolean> = {};
   // Larmet: servern som iPad och telefoner delar, kameravakten och fördröjningarna.
   private larm: LarmClient;
@@ -754,7 +758,7 @@ export class LocalBackend extends Backend {
       devices,
       smartthings: { ...this.stInfo },
       defa: { ...this.defaInfo, connectors: Object.keys(this.defaStatus).length },
-      music: { ...this.music, sleeping: this.sleepingSpeakers() },
+      music: { ...this.music, sleeping: this.sleepingSpeakers(), tvs: this.wakeableTvs() },
       radio: this.radio.state,
       security: {
         checks: codeSet
@@ -986,6 +990,9 @@ export class LocalBackend extends Backend {
     } catch {
       return;
     }
+    this.stTvs = list
+      .filter((x) => stCapabilities(x).includes('custom.launchapp'))
+      .map((x) => ({ id: x.deviceId, label: x.label || x.name || 'Tv' }));
     this.stPresence = list
       .filter((x) => stCapabilities(x).some((c) => /presenceSensor/i.test(c)))
       .map((x) => ({ id: x.deviceId, label: x.label || x.name || 'Telefon' }));
@@ -1083,9 +1090,71 @@ export class LocalBackend extends Backend {
     this.save();
   }
 
+  /** Tv-apparater som kan väckas med Spotify, när ingen tv syns i Spotify just nu. */
+  private wakeableTvs() {
+    if (!this.music.connected || this.music.devices.some((d) => d.type === 'TV' || d.type === 'CastVideo')) return [];
+    return this.stTvs.map((t) => ({ stId: t.id, name: t.label }));
+  }
+
+  /** Starta tv:n och Spotify-appen på den via SmartThings, vänta tills Spotify ser den. */
+  private async wakeTv(stId: string): Promise<{ id: string; name: string; type: string } | string> {
+    const tv = this.stTvs.find((t) => t.id === stId);
+    if (!tv) return 'Hittar inte tv:n i SmartThings.';
+    const before = new Set(this.music.devices.map((d) => d.id));
+    try {
+      await this.st.command(stId, { component: 'main', capability: 'switch', command: 'on' }).catch(() => undefined);
+      await new Promise((r) => setTimeout(r, 2500));
+      await this.st.command(stId, { component: 'main', capability: 'custom.launchapp', command: 'launchApp', arguments: [SPOTIFY_TIZEN, 'Spotify'] });
+    } catch (err) {
+      return `Tv:n gick inte att starta: ${stFriendly(err)}`;
+    }
+    this.log(`${tv.label}: Spotify startades på tv:n.`, 'Musik, i panelen');
+    for (let i = 0; i < 12; i++) {
+      await new Promise((r) => setTimeout(r, 2500));
+      try {
+        const list = await this.spotify.devices();
+        const found = list.find((d) => !before.has(d.id) && (d.type === 'TV' || d.type === 'CastVideo')) ?? list.find((d) => d.type === 'TV');
+        if (found) {
+          this.music.devices = list;
+          this.devicesAt = Date.now();
+          this.rememberSpeakers();
+          this.refreshState();
+          return found;
+        }
+      } catch {
+        /* försök igen */
+      }
+    }
+    return 'Tv:n startade men Spotify på tv:n syns inte än. Kontrollera att Spotify-appen på tv:n är inloggad på samma konto.';
+  }
+
   private sleepingSpeakers() {
     const awake = new Set(this.music.devices.map((d) => d.name));
     return (this.p.musicSeen ?? []).filter((d) => !awake.has(d.name)).map((d) => ({ id: d.id, name: d.name, type: d.type, active: false, volume: null }));
+  }
+
+  /** Spela något bestämt: en lista, ett album, en artist eller några låtar, från en viss låt. */
+  private async musicPlay(opts: { context?: string; uris?: string[]; offset?: string }, device?: string): Promise<string> {
+    const target = device || this.music.now?.device?.id || this.music.devices.find((d) => d.active)?.id || this.music.devices[0]?.id;
+    if (!target) {
+      this.devicesAt = 0;
+      void this.pollMusic();
+      return WAKE_HINT;
+    }
+    try {
+      await this.spotify.play({ ...opts, deviceId: target });
+      this.radio.stop();
+      window.setTimeout(() => void this.pollMusic(), 700);
+      return '';
+    } catch (err) {
+      const e = err as SpotifyError;
+      if (e.status === 404) {
+        this.devicesAt = 0;
+        void this.pollMusic();
+        return WAKE_HINT;
+      }
+      return e.message;
+    }
   }
 
   /** Styr musiken. Returnerar ett felmeddelande, eller '' om det gick. */
@@ -2968,6 +3037,17 @@ export class LocalBackend extends Backend {
     claudeContext: () => this.context(new Date()),
     music: (cmd, arg, device) => this.musicCmd(cmd, arg, device),
     musicPlaylists: (): Promise<SpotifyPlaylist[]> => this.spotify.playlists(),
+    musicPlay: (opts, device) => this.musicPlay(opts, device),
+    musicQueue: async (uri, device) => {
+      try {
+        await this.spotify.queue(uri, device);
+        return '';
+      } catch (err) {
+        return (err as Error).message;
+      }
+    },
+    musicWakeTv: (stId) => this.wakeTv(stId),
+    spotifyApi: () => this.spotify,
     radioPlay: (id) => {
       const st = STATIONS.find((s) => s.id === id);
       if (!st) return;

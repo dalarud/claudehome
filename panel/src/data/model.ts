@@ -100,6 +100,10 @@ export interface MusicInfo {
   sleeping?: import('./spotify').SpotifyDevice[];
   /** När now hämtades, för att räkna förloppet mellan hämtningarna. */
   fetchedAt?: number;
+  /** Samsung-tv som kan väckas med Spotify via SmartThings. */
+  tvs?: { stId: string; name: string }[];
+  /** Inloggningen saknar behörigheter (spara, spellistor). */
+  relogin?: boolean;
 }
 
 export interface SmartThingsInfo {
@@ -528,6 +532,12 @@ export interface Actions {
   /** Musik: play, pause, next, prev, volume (arg = procent), speaker (arg = enhetens id), playlist (arg = uri). Returnerar fel eller ''. */
   music?(cmd: 'play' | 'pause' | 'next' | 'prev' | 'volume' | 'speaker' | 'playlist', arg?: string | number, device?: string): Promise<string>;
   musicPlaylists?(): Promise<import('./spotify').SpotifyPlaylist[]>;
+  musicPlay?(opts: { context?: string; uris?: string[]; offset?: string }, device?: string): Promise<string>;
+  musicQueue?(uri: string, device?: string): Promise<string>;
+  /** Väck tv:n med Spotify. Ger högtalaren när Spotify ser den, annars ett felmeddelande. */
+  musicWakeTv?(stId: string): Promise<{ id: string; name: string; type: string } | string>;
+  /** Spotify-klienten för att bläddra, söka, spara och göra spellistor. */
+  spotifyApi?(): import('./spotify').SpotifyClient;
   /** Radio i panelen. Anropas direkt i trycket (iPad kräver det för ljud). */
   radioPlay?(id: number): void;
   radioStop?(): void;

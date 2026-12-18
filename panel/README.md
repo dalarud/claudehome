@@ -156,11 +156,31 @@ det först efter **Använd**. Med en API-nyckel kan man också be Claude i samta
 
 ### Musik (`#/musik`, noten i headern)
 
-Spotify Connect via `netlify/edge-functions/spotify.ts`: det som spelas, play/paus/nästa, volym,
-byt högtalare (Nest-högtalaren, tv:n, telefonerna) och familjens spellistor. Kräver Spotify Premium
-och en egen gratis app på developer.spotify.com (Kopplingar → Musik visar stegen och vilken
-Redirect URI som ska anges). Inloggningen är PKCE, nycklarna ligger på servern. Chromecast går inte
-att styra direkt från en webbsida; Cast-högtalare syns för Spotify en stund efter att de använts.
+Vyn har en gemensam spelare till höger (omslag, play/paus, nästa, hjärta, +, **en volym** för det
+som låter) och tre flikar till vänster:
+
+- **Radio** – Sveriges Radio spelar i panelen själv. Volymen går genom Web Audio (`src/data/radio.ts`),
+  eftersom iPad inte låter webbsidor ändra `audio.volume`. Hörs inget efter 5 s faller radion tillbaka
+  på vanlig uppspelning, då styr paddans knappar volymen.
+- **Bibliotek** – Gillade låtar, Ny spellista, Spelat nyligen och familjens spellistor.
+- **Utforska** – sök (låt, artist, album, lista), stämningar (Middag, Barnmusik, Julmusik …), nytt från
+  era artister och era mest spelade artister. Artist-, album- och listsidor med Spela och låtlista.
+
+Hjärtat sparar i Gillade låtar, + lägger till i en egen lista (eller skapar en ny) eller köar låten.
+Spotify Connect via `netlify/edge-functions/spotify.ts` (samma kod på Cloudflare). Kräver Spotify
+Premium och en egen gratis app på developer.spotify.com (Kopplingar → Musik visar stegen och vilken
+Redirect URI som ska anges). Inloggningen är PKCE, nycklarna ligger på servern. När panelen behöver
+nya behörigheter (spara låtar, skapa listor) visar vyn **Logga in igen**.
+
+**Högtalare (Byt):** Spotify ser bara högtalare som nyss använts. Nest-högtalare går inte att väcka
+från en webbsida (Google släpper inte in det); väck med rösten (”Hey Google, spela Spotify”) eller
+från Spotify i telefonen, sedan går de att styra här. Tv:n (The Frame) väcks via SmartThings: panelen
+slår på den, startar Spotify-appen (`custom.launchapp`, Tizen-id `3201606009684`) och flyttar musiken
+dit när tv:n dyker upp. När Home Assistant är på plats kan den väcka Nest-högtalarna.
+
+**Spotifys gränser (2026):** sök ger högst 10 träffar per typ, Spotifys egna redaktionella listor kan
+spelas men inte visas, och kategorier/topplistor finns inte längre i API:t. Klienten använder de nya
+ändpunkterna (`/me/library`, `/me/playlists`, `/playlists/{id}/items`) med de gamla som reserv.
 
 ### Koppla med telefonen (QR-kod)
 

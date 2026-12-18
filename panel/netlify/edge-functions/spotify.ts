@@ -10,7 +10,10 @@
 //   GET    /spotify/login             → skickar vidare till Spotifys inloggning
 //   GET    /spotify/callback          → Spotify skickar tillbaka hit, nycklar sparas
 //   DELETE /spotify/login             → logga ut
-//   *      /spotify/api/<sökväg>      → api.spotify.com/v1/<sökväg> (bara me/… och search)
+//   *      /spotify/api/<sökväg>      → api.spotify.com/v1/<sökväg> (me/…, search, artists, albums, playlists, tracks)
+//
+// Behörigheterna utökades i december 2026 (spara låtar, spellistor, favoritartister).
+// Status säger relogin: true när inloggningen saknar någon av dem.
 
 import { getStore } from '@netlify/blobs';
 
@@ -22,10 +25,25 @@ const SCOPES = [
   'user-read-currently-playing',
   'playlist-read-private',
   'user-read-recently-played',
+  'playlist-read-collaborative',
+  'playlist-modify-private',
+  'playlist-modify-public',
+  'user-library-read',
+  'user-library-modify',
+  'user-top-read',
 ].join(' ');
 
-type Tokens = { access: string; refresh: string; expires: number; user?: string };
+type Tokens = { access: string; refresh: string; expires: number; user?: string; scope?: string };
 type Pending = { verifier: string; state: string; at: number };
+
+/** Det panelen får nå i Spotifys API. */
+export const ALLOWED = /^(me(\/|$)|search$|artists\/[A-Za-z0-9]+(\/albums)?$|albums\/[A-Za-z0-9]+(\/tracks)?$|playlists\/[A-Za-z0-9]+(\/(items|tracks))?$|tracks$)/;
+
+/** Behörigheter som panelen vill ha men inloggningen saknar. Okänt (gammal inloggning) räknas som saknat. */
+export function missingScopes(granted?: string): string[] {
+  const have = new Set((granted ?? '').split(/\s+/).filter(Boolean));
+  return SCOPES.split(' ').filter((x) => !have.has(x));
+}
 
 const store = () => getStore({ name: 'spotify', consistency: 'strong' });
 
@@ -50,9 +68,14 @@ async function tokenCall(form: Record<string, string>): Promise<Tokens | string>
   } catch {
     return 'Ingen kontakt med Spotify.';
   }
-  const data = (await res.json().catch(() => ({}))) as { access_token?: string; refresh_token?: string; expires_in?: number; error?: string; error_description?: string };
+  const data = (await res.json().catch(() => ({}))) as { access_token?: string; refresh_token?: string; expires_in?: number; scope?: string; error?: string; error_description?: string };
   if (!res.ok || !data.access_token) return data.error_description || data.error || `Spotify svarade ${res.status}.`;
-  return { access: data.access_token, refresh: data.refresh_token ?? form.refresh_token ?? '', expires: Date.now() + ((data.expires_in ?? 3600) - 60) * 1000 };
+  return {
+    access: data.access_token,
+    refresh: data.refresh_token ?? form.refresh_token ?? '',
+    expires: Date.now() + ((data.expires_in ?? 3600) - 60) * 1000,
+    ...(data.scope !== undefined ? { scope: data.scope } : {}),
+  };
 }
 
 /** Giltig åtkomstnyckel, förnyad vid behov. */
@@ -67,7 +90,7 @@ async function access(): Promise<Tokens | null> {
     if (/invalid_grant|revoked/i.test(r)) await s.delete('tokens');
     return null;
   }
-  const next = { ...r, user: t.user };
+  const next = { ...r, user: t.user, scope: r.scope ?? t.scope };
   await s.setJSON('tokens', next);
   return next;
 }
@@ -95,7 +118,7 @@ export default async (req: Request) => {
   if (path === 'status' && req.method === 'GET') {
     const id = await clientId();
     const t = id ? await access() : null;
-    return json({ configured: !!id, connected: !!t, redirect, user: t?.user ?? '' });
+    return json({ configured: !!id, connected: !!t, redirect, user: t?.user ?? '', relogin: !!t && missingScopes(t.scope).length > 0 });
   }
 
   if (path === 'config' && req.method === 'POST') {
@@ -156,7 +179,7 @@ export default async (req: Request) => {
 
   if (path.startsWith('api/')) {
     const sub = path.slice(4);
-    if (!/^(me(\/|$)|search$)/.test(sub)) return json({ error: 'Den delen av Spotify används inte av panelen.' }, 404);
+    if (!ALLOWED.test(sub)) return json({ error: 'Den delen av Spotify används inte av panelen.' }, 404);
     const t = await access();
     if (!t) return json({ error: 'Spotify är inte inloggat.' }, 401);
     const init: RequestInit = { method: req.method, headers: { authorization: `Bearer ${t.access}` } };

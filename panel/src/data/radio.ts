@@ -35,7 +35,7 @@ export interface RadioState {
   playing: boolean;
   loading: boolean;
   error: string;
-  /** iPad låter inte webbsidor ändra volymen; då ställs den med knapparna. */
+  /** Volymen går inte att ställa från sidan (varken Web Audio eller elementets volym fungerar). */
   volumeFixed: boolean;
   volume: number;
   airplay: boolean;
@@ -66,33 +66,129 @@ export async function fetchOnAir(id: number, fetcher: typeof fetch = (...a) => f
   };
 }
 
+type AudioCtx = AudioContext;
+
+/** iPad låter inte webbsidor ändra <audio>.volume (den läses alltid som 1). Därför går
+ *  ljudet genom Web Audio med en egen förstärkning. Det kräver att strömmen tillåter
+ *  CORS, vilket Sveriges Radio gör. Går det inte faller spelaren tillbaka på elementet. */
 export class RadioPlayer {
   private audio: HTMLAudioElement | null = null;
+  private ctx: AudioCtx | null = null;
+  private gain: GainNode | null = null;
+  private analyser: AnalyserNode | null = null;
+  private webAudio = true;
+  private everPlayed = false;
+  private watch = 0;
   state: RadioState = { station: null, playing: false, loading: false, error: '', volumeFixed: false, volume: 70, airplay: false, onAir: {} };
 
-  constructor(private onChange: () => void) {}
+  constructor(private onChange: () => void) {
+    try {
+      const v = Number(localStorage.getItem('ch-radio-vol'));
+      if (v > 0 && v <= 100) this.state.volume = v;
+    } catch {
+      /* ingen lagring */
+    }
+  }
 
   private el(): HTMLAudioElement {
     if (this.audio) return this.audio;
     const a = new Audio();
     a.preload = 'none';
     a.setAttribute('x-webkit-airplay', 'allow');
-    // iPad: volym går inte att sätta från en webbsida och läses tillbaka som 1.
-    a.volume = 0.5;
-    this.state.volumeFixed = a.volume !== 0.5;
-    a.volume = this.state.volumeFixed ? 1 : this.state.volume / 100;
-    a.addEventListener('playing', () => this.set({ playing: true, loading: false, error: '' }));
+    if (this.webAudio) a.crossOrigin = 'anonymous';
+    a.addEventListener('playing', () => {
+      this.set({ playing: true, loading: false, error: '' });
+      this.watchSilence();
+    });
     a.addEventListener('waiting', () => this.set({ loading: true }));
     a.addEventListener('pause', () => this.set({ playing: false, loading: false }));
     a.addEventListener('error', () => {
       if (!this.state.station) return;
+      if (this.webAudio && a.crossOrigin && !this.everPlayed) {
+        // Strömmen nekade CORS: spela utan Web Audio i stället (då styr knapparna på paddan volymen).
+        this.fallback();
+        return;
+      }
       this.set({ playing: false, loading: false, error: 'Radion svarar inte just nu. Prova igen om en stund.' });
     });
     const w = window as unknown as { WebKitPlaybackTargetAvailabilityEvent?: unknown };
     if (w.WebKitPlaybackTargetAvailabilityEvent)
       a.addEventListener('webkitplaybacktargetavailabilitychanged', (e) => this.set({ airplay: (e as Event & { availability: string }).availability === 'available' }));
     this.audio = a;
+    this.connect(a);
     return a;
+  }
+
+  /** Koppla elementet genom en GainNode. Måste ske i ett tryck första gången (iPad). */
+  private connect(a: HTMLAudioElement) {
+    if (!this.webAudio) {
+      a.volume = 0.5;
+      const fixed = a.volume !== 0.5;
+      a.volume = fixed ? 1 : this.state.volume / 100;
+      this.state = { ...this.state, volumeFixed: fixed };
+      return;
+    }
+    try {
+      const W = window as unknown as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext };
+      const C = W.AudioContext ?? W.webkitAudioContext;
+      if (!C) throw new Error('ingen Web Audio');
+      this.ctx ??= new C();
+      const src = this.ctx.createMediaElementSource(a);
+      this.gain = this.ctx.createGain();
+      this.gain.gain.value = this.curve(this.state.volume);
+      this.analyser = this.ctx.createAnalyser();
+      this.analyser.fftSize = 256;
+      src.connect(this.analyser);
+      src.connect(this.gain).connect(this.ctx.destination);
+      a.volume = 1;
+      this.state = { ...this.state, volumeFixed: false };
+    } catch {
+      this.webAudio = false;
+      a.removeAttribute('crossorigin');
+      this.connect(a);
+    }
+  }
+
+  /** Örat hör volym ungefär logaritmiskt; en kvadratisk kurva känns jämnare på reglaget. */
+  private curve(pct: number) {
+    const v = Math.max(0, Math.min(100, pct)) / 100;
+    return v * v;
+  }
+
+  /** Vakt: vissa webbläsare spelar strömmen men Web Audio ger tystnad. Hörs inget på 5 s,
+   *  spela utan Web Audio i stället (då styr paddans knappar volymen). */
+  private watchSilence() {
+    if (!this.analyser || this.everPlayed) return;
+    window.clearTimeout(this.watch);
+    const buf = new Uint8Array(this.analyser.fftSize);
+    let heard = false;
+    const start = Date.now();
+    const check = () => {
+      if (!this.analyser || !this.state.playing) return;
+      this.analyser.getByteTimeDomainData(buf);
+      if (buf.some((v) => Math.abs(v - 128) > 2)) heard = true;
+      if (heard) {
+        this.everPlayed = true;
+        return;
+      }
+      if (Date.now() - start > 5000) {
+        this.fallback();
+        return;
+      }
+      this.watch = window.setTimeout(check, 250);
+    };
+    this.watch = window.setTimeout(check, 250);
+  }
+
+  private fallback() {
+    window.clearTimeout(this.watch);
+    this.analyser = null;
+    const st = this.state.station;
+    this.webAudio = false;
+    this.audio?.pause();
+    this.audio = null;
+    this.gain = null;
+    if (st) this.play(st);
   }
 
   private set(p: Partial<RadioState>) {
@@ -103,7 +199,8 @@ export class RadioPlayer {
   /** Måste anropas direkt i ett tryck (iPad kräver det för ljud). */
   play(st: Station) {
     const a = this.el();
-    if (this.state.station?.id !== st.id || a.error) a.src = st.url;
+    void this.ctx?.resume().catch(() => undefined);
+    if (this.state.station?.id !== st.id || a.error || !a.getAttribute('src')) a.src = st.url;
     this.set({ station: st, loading: true, error: '' });
     a.play().catch(() => this.set({ loading: false, playing: false, error: 'Tryck en gång till för att starta ljudet.' }));
     this.session(st);
@@ -126,7 +223,14 @@ export class RadioPlayer {
 
   setVolume(pct: number) {
     const v = Math.max(0, Math.min(100, Math.round(pct)));
-    this.el().volume = v / 100;
+    const a = this.el();
+    if (this.gain && this.ctx) this.gain.gain.setTargetAtTime(this.curve(v), this.ctx.currentTime, 0.05);
+    else if (!this.state.volumeFixed) a.volume = v / 100;
+    try {
+      localStorage.setItem('ch-radio-vol', String(v));
+    } catch {
+      /* privat läge */
+    }
     this.set({ volume: v });
   }
 
