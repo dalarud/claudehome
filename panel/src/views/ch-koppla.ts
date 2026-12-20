@@ -41,7 +41,7 @@ export class ChKoppla extends LitElement {
     filer: { state: true },
     open: { state: true },
   };
-  urls: { synk: string; handla: string; plats: string; skicka?: string; dela?: string } | null = null;
+  urls: { synk: string; handla: string; plats: string; skicka?: string; dela?: string; kalender?: string } | null = null;
   /** Finns signerade genvägar att hämta? */
   filer: { synka: boolean; handla: boolean; plats?: boolean; skicka?: boolean; dela?: boolean } | null = null;
   /** Vilket steg som är utfällt. */
@@ -358,6 +358,12 @@ export class ChKoppla extends LitElement {
         </ol>
         ${u?.skicka ? copy(bokmarke(u.skicka)) : html`<span class="muted">Hämtar adressen …</span>`}
         <span class="muted">Använd: på receptsidan, öppna Bokmärken › <b>Till hemmet</b>. Du kan också öppna panelen på telefonen och klistra in en länk eller skicka ett foto.</span>`)}
+      ${step('kalender', 'Hemmets kalender', 'Det som läggs in på panelen, i telefonens Kalender', html`
+        <span class="txt">Händelser som läggs in på panelen (från skolbrev, inbjudningar eller för hand) samlas i en kalender som heter <b>Hemmet</b>. Telefonen kan prenumerera på den, så dyker de upp i Kalender-appen inom en kvart. Ingen genväg och ingen Mac behövs.</span>
+        ${u?.kalender
+          ? html`<a class="btn primary" href=${u.kalender}>Prenumerera i Kalender</a>
+              <span class="muted">Telefonen frågar om du vill prenumerera; svara <b>Prenumerera</b> och sedan <b>Lägg till</b>. Kalendern kan bara läsas, så ändringar görs på panelen.</span>`
+          : html`<span class="muted">Hämtar adressen …</span>`}`)}
       ${this.filer?.dela
         ? step('dela', 'Dela till hemmet', 'Foton, Spotify, Kartor och skolbrev', html`
             <span class="txt">En genväg i delningsmenyn för allt annat: ett foto visas stort på panelen, en låt från Spotify kan spelas hemma, en plats från Kartor ger restid och när ni bör åka. Välj <b>Hitta datum</b> för ett skolbrev eller en inbjudan, så föreslår Claude händelser som du godkänner på panelen.</span>

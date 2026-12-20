@@ -465,7 +465,7 @@ export interface HomeState {
     guestCode: { title: string; note: string } | null;
   };
   heat: HeatPlan;
-  calendar: { today: CalEvent[]; tomorrow: CalEvent[]; note: string };
+  calendar: { today: CalEvent[]; tomorrow: CalEvent[]; note: string; /** Panelens egna händelser de närmaste två veckorna efter i morgon. */ later?: (CalEvent & { date: string })[] };
   timers: Timer[];
   shopping: ShopItem[];
   journal: JournalEntry[];
@@ -511,7 +511,7 @@ export interface Actions {
   removeTimer?(id: string): void;
   addShop?(name: string): void;
   clearDoneShop?(): void;
-  addEvent?(date: string, time: string, title: string): void;
+  addEvent?(date: string, time: string, title: string, extra?: { end?: string; plats?: string }): void;
   removeEvent?(id: string): void;
   refresh?(): void;
   /** Sätt larmkod första gången (fristående läge). */

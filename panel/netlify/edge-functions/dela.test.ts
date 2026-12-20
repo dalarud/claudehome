@@ -57,3 +57,17 @@ describe('Dela till hemmet', () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe('Hemmets kalender', () => {
+  it('panelen sparar sina händelser och telefonen hämtar dem med nyckeln', async () => {
+    const { default: hem } = await import('./hem');
+    const res = await hem(new Request('https://x/hem/kalender', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ events: [{ id: 'e1', date: '2026-12-22', time: '08:15', end: '09:00', title: 'Luciafirande', plats: 'Aulan' }, { id: 'e2', date: 'fel', title: 'x' }] }) }));
+    expect(await res.json()).toEqual({ ok: true, antal: 1 });
+    const cal = await hem(new Request(`https://x/hem/g/${TOKEN}/kalender.ics`));
+    expect(cal.headers.get('content-type')).toContain('text/calendar');
+    const t = await cal.text();
+    expect(t).toContain('SUMMARY:Luciafirande');
+    expect(t).toContain('LOCATION:Aulan');
+    expect((await hem(new Request(`https://x/hem/g/${'c'.repeat(40)}/kalender.ics`))).status).toBe(404);
+  });
+});

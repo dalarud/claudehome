@@ -23,6 +23,8 @@
 //   GET    /hem/g/:nyckel/handla        → inköpslistan som text (för Siri)
 //   POST   /hem/g/:nyckel/handla {vara} → lägg till (för Siri)
 //   POST   /hem/g/:nyckel/skicka {url?, text?, ldjson?, data?} → "Skicka till hemmet" (Genväg/bokmärke)
+//   GET    /hem/g/:nyckel/kalender.ics → hemmets kalender (det som lagts in på panelen) att prenumerera på
+//   PUT    /hem/kalender {events}       ← panelen: dess egna händelser (för prenumerationen)
 //   POST   /hem/g/:nyckel/dela[?avsikt=kalender] råa bytes (foto, text, länk) → genvägen Dela till hemmet
 
 import { getStore } from '@netlify/blobs';
@@ -34,6 +36,7 @@ import {
 } from '../lib/hem-logik.ts';
 import { MAX_BILD, sparaSkickat } from './skicka.ts';
 import { bildTyp } from '../lib/dela.ts';
+import { ics, type HemmetsHandelse } from '../lib/ics.ts';
 import { genvag, GENVAG_NAMN, GENVAG_TITEL, type GenvagNamn } from '../lib/genvag.ts';
 
 type Person = { id: string; name: string; color: string; token: string };
@@ -235,6 +238,12 @@ export default async (req: Request) => {
       await new Promise((r) => setTimeout(r, 500));
       return json({ error: 'Okänd nyckel.' }, 404);
     }
+    if (parts[2] === 'kalender.ics' && req.method === 'GET') {
+      // Telefonens Kalender hämtar den själv var 15:e minut (webcal://).
+      const fran = new Date(now - 60 * 86_400_000).toISOString().slice(0, 10);
+      const evs = (await getJson<HemmetsHandelse[]>('panelkal', [])).filter((e) => e.date >= fran);
+      return new Response(ics(evs, new Date(now)), { headers: { 'content-type': 'text/calendar; charset=utf-8', 'cache-control': 'no-store', 'content-disposition': 'inline; filename="hemmet.ics"' } });
+    }
     if (parts[2] === 'dela' && req.method === 'POST') {
       // Genvägen i delningsmenyn skickar det som delats som en fil: ett foto, en länk
       // (Spotify, Kartor, Safari) eller en text. Allt som inte är en bild läses som text.
@@ -355,6 +364,17 @@ export default async (req: Request) => {
     return json(await overview(now));
   }
 
+  if (parts[0] === 'kalender' && req.method === 'PUT') {
+    const b = await body(req);
+    if (!Array.isArray(b.events)) return json({ error: 'Saknar händelserna.' }, 400);
+    const evs: HemmetsHandelse[] = (b.events as Record<string, unknown>[])
+      .filter((e) => e && typeof e.id === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(String(e.date)) && typeof e.title === 'string')
+      .slice(-500)
+      .map((e) => ({ id: String(e.id).slice(0, 40), date: String(e.date), time: /^\d{2}:\d{2}$/.test(String(e.time ?? '')) ? String(e.time) : '', ...(/^\d{2}:\d{2}$/.test(String(e.end ?? '')) ? { end: String(e.end) } : {}), ...(typeof e.plats === 'string' && e.plats ? { plats: e.plats.slice(0, 120) } : {}), title: String(e.title).slice(0, 200) }));
+    await put('panelkal', evs);
+    return json({ ok: true, antal: evs.length });
+  }
+
   if (parts[0] === 'handla' && req.method === 'PUT') {
     const b = await body(req);
     const items = Array.isArray(b.items) ? (b.items as { id: string; name: string; done: boolean }[]) : null;
@@ -403,7 +423,7 @@ export default async (req: Request) => {
   if (parts[0] === 'genvag' && parts[1] && req.method === 'GET') {
     const p = (await people()).find((x) => x.id === parts[1]);
     if (!p) return json({ error: 'Personen finns inte.' }, 404);
-    return json({ name: p.name, synk: `${url.origin}/hem/g/${p.token}/synk`, handla: `${url.origin}/hem/g/${p.token}/handla`, plats: `${url.origin}/plats/rapport/${p.token}`, skicka: `${url.origin}/hem/g/${p.token}/skicka`, dela: `${url.origin}/hem/g/${p.token}/dela` });
+    return json({ name: p.name, synk: `${url.origin}/hem/g/${p.token}/synk`, handla: `${url.origin}/hem/g/${p.token}/handla`, plats: `${url.origin}/plats/rapport/${p.token}`, skicka: `${url.origin}/hem/g/${p.token}/skicka`, dela: `${url.origin}/hem/g/${p.token}/dela`, kalender: `webcal://${url.host}/hem/g/${p.token}/kalender.ics` });
   }
 
   if (parts[0] === 'vack') {

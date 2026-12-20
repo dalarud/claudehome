@@ -44,7 +44,7 @@ const vard = (u?: string) => {
  * taget i stor text med timrar där receptet anger tider.
  */
 export class ChKok extends View {
-  static properties = { ...View.properties, msg: { state: true }, lista: { state: true }, avval: { state: true }, helskarm: { state: true }, hogtalare: { state: true }, rutt: { state: true }, ankomst: { state: true }, upptagen: { state: true } };
+  static properties = { ...View.properties, msg: { state: true }, lista: { state: true }, avval: { state: true }, helskarm: { state: true }, hogtalare: { state: true }, rutt: { state: true }, ankomst: { state: true }, upptagen: { state: true }, andrat: { state: true }, redigerar: { state: true } };
   /** Förslag i kalendern som inte ska läggas in (index), för det som visas. */
   avval: { id: string; index: number[] } = { id: '', index: [] };
   helskarm = false;
@@ -53,6 +53,10 @@ export class ChKok extends View {
   /** Vald ankomsttid för platsen (ändrad på panelen). */
   ankomst: { id: string; at: number | null } | null = null;
   upptagen = '';
+  /** Ändringar av Claudes förslag innan de läggs in, per "id:index". */
+  andrat: Record<string, Partial<{ titel: string; datum: string; tid: string }>> = {};
+  /** Förslaget som redigeras just nu ("id:index"). */
+  redigerar = '';
   msg = '';
   /** Visa listan över det som skickats, även när något är öppet. */
   lista = false;
@@ -171,6 +175,15 @@ export class ChKok extends View {
       .text { font-size: 21px; line-height: 1.5; overflow: auto; white-space: pre-wrap; color: var(--text2); }
       .kallista { display: flex; flex-direction: column; overflow: auto; min-height: 0; }
       .kallista .t { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+      .kalrad { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--divider); }
+      .kalrad .andra { min-height: 48px; padding: 0 16px; font-size: 16px; flex-shrink: 0; }
+      .redigera { display: flex; flex-direction: column; gap: 10px; padding: 4px 0 16px 40px; }
+      .redigera label { display: flex; flex-direction: column; gap: 6px; font-size: 15px; color: var(--text3); }
+      .redigera input {
+        min-height: 52px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface2); color: var(--text);
+        font: inherit; font-size: 19px; padding: 0 14px; outline: none; color-scheme: dark;
+      }
+      .redigera input:focus { border-color: var(--accent); }
       .kal.rad[aria-checked='true'] { color: var(--text); }
       .kal.rad[aria-checked='false'] { opacity: 0.55; }
       .kal.rad:disabled { opacity: 0.7; cursor: default; }
@@ -261,6 +274,19 @@ export class ChKok extends View {
 
   // ---- Kalender ur brev och inbjudningar: förslag som godkänns -----------------
 
+  /** Ett förslag med familjens ändringar (titel, datum, tid). */
+  private handelse(x: Skickat, i: number) {
+    const h = x.kalender!.handelser[i];
+    const a = this.andrat[`${x.id}:${i}`] ?? {};
+    // Namnet som läggs in: Claudes titel, och vem det gäller om det inte redan står där.
+    const titel = h.titel + (h.vem && !h.titel.toLowerCase().includes(h.vem.toLowerCase()) ? ` (${h.vem})` : '');
+    return { ...h, titel, ...a, tid: a.tid !== undefined ? a.tid || undefined : h.tid, slut: a.tid !== undefined && a.tid !== h.tid ? undefined : h.slut };
+  }
+
+  private andra(key: string, f: Partial<{ titel: string; datum: string; tid: string }>) {
+    this.andrat = { ...this.andrat, [key]: { ...this.andrat[key], ...f } };
+  }
+
   private kalenderVy(x: Skickat) {
     const k = x.kalender!;
     const av = this.avval.id === x.id ? this.avval.index : [];
@@ -269,42 +295,60 @@ export class ChKok extends View {
     const vaxla = (i: number) => (this.avval = { id: x.id, index: av.includes(i) ? av.filter((n) => n !== i) : [...av, i] });
     const laggIn = async () => {
       if (!this.actions.addEvent || !valda.length) return;
+      this.redigerar = '';
       for (const i of valda) {
-        const h = k.handelser[i];
-        const titel = [h.titel + (h.vem && !h.titel.toLowerCase().includes(h.vem.toLowerCase()) ? ` (${h.vem})` : ''), h.plats].filter(Boolean).join(' · ');
-        this.actions.addEvent(h.datum, h.tid ?? '', titel);
+        const h = this.handelse(x, i);
+        const titel = h.titel.trim();
+        if (!titel || !/^\d{4}-\d{2}-\d{2}$/.test(h.datum)) continue;
+        this.actions.addEvent(h.datum, h.tid ?? '', titel, { end: h.slut, plats: h.plats });
       }
       await kokTillagda(x.id, valda);
-      this.visa(`${valda.length} ${valda.length === 1 ? 'händelse' : 'händelser'} ligger nu i kalendern. Telefonerna får dem vid nästa synk.`);
+      this.visa(`${valda.length} ${valda.length === 1 ? 'händelse' : 'händelser'} ligger nu i hemmets kalender (Familjen). Telefoner som prenumererar på Hemmet får dem inom en kvart.`);
     };
     return html`<div class="body">
       <section class="tile vanster">
         ${x.bild ? html`<img class="bild" style="height:200px;object-fit:contain;cursor:zoom-in" src="/skicka/bild/${x.bild.id}" alt="Brevet" @click=${() => (this.helskarm = true)} />` : nothing}
         <h1>${x.titel}</h1>
         ${k.sammanfattning ? html`<div class="claude-line"><span class="serif" style="font-size:18px;line-height:1.45;color:var(--text2)">${k.sammanfattning}</span></div>` : nothing}
-        <span class="muted">✳ Claude har läst ${x.bild ? 'bilden' : 'texten'} och hittat ${k.handelser.length} ${k.handelser.length === 1 ? 'datum' : 'datum'}. Inget läggs in förrän du trycker. Kontrollera mot brevet.</span>
+        <span class="muted">✳ Claude har läst ${x.bild ? 'bilden' : 'texten'} och hittat ${k.handelser.length} datum. Inget läggs in förrän du trycker. Kontrollera mot brevet.</span>
         ${this.fot(x)}
       </section>
       <section class="tile hoger" style="gap:12px">
         <div class="ctl" style="justify-content:space-between">
           <span style="display:flex;flex-direction:column;gap:2px"><span style="font-size:24px">Lägga in i kalendern?</span>
-            <span class="muted">Tryck för att välja bort det ni inte behöver.</span></span>
+            <span class="muted">Bocka bort det ni inte behöver. Tryck Ändra för att byta namn eller tid.</span></span>
           <button class="btn1" ?disabled=${!valda.length || !this.actions.addEvent} @click=${laggIn}>${valda.length ? `Lägg in ${valda.length}` : tillagda.length === k.handelser.length ? 'Allt är inlagt' : tillagda.length ? 'Inget mer valt' : 'Inget valt'}</button>
         </div>
         ${this.msg ? html`<span class="msg">${this.msg}</span>` : nothing}
         <div class="kallista">
-          ${k.handelser.map((h, i) => {
+          ${k.handelser.map((_, i) => {
+            const h = this.handelse(x, i);
+            const key = `${x.id}:${i}`;
             const klar = tillagda.includes(i);
             const pa = klar || !av.includes(i);
-            return html`<button class="rad kal" role="checkbox" aria-checked=${pa ? 'true' : 'false'} ?disabled=${klar} style="align-items:flex-start;padding:12px 2px"
-                @click=${() => vaxla(i)}>
-              <span class="box" style="margin-top:2px">${pa ? '✓' : ''}</span>
-              <span class="t">
-                <span style="font-size:19px;color:var(--text)">${h.titel}${klar ? html` <span class="muted" style="color:var(--ok)">· inlagd</span>` : nothing}</span>
-                <span class="mangd" style="font-size:17px">${VECKODAG(h.datum)}${h.tid ? ` kl ${h.tid}${h.slut ? `–${h.slut}` : ''}` : ' · hela dagen'}</span>
-                ${h.vem || h.plats || h.notering ? html`<span class="muted">${[h.vem, h.plats, h.notering].filter(Boolean).join(' · ')}</span>` : nothing}
-              </span>
-            </button>`;
+            const red = this.redigerar === key && !klar;
+            return html`<div class="kalrad">
+              <button class="rad kal" role="checkbox" aria-checked=${pa ? 'true' : 'false'} ?disabled=${klar} style="align-items:flex-start;padding:12px 2px;flex-grow:1;border:none"
+                  @click=${() => vaxla(i)}>
+                <span class="box" style="margin-top:2px">${pa ? '✓' : ''}</span>
+                <span class="t">
+                  <span style="font-size:19px;color:var(--text)">${h.titel}${klar ? html` <span class="muted" style="color:var(--ok)">· inlagd</span>` : nothing}</span>
+                  <span class="mangd" style="font-size:17px">${/^\d{4}-\d{2}-\d{2}$/.test(h.datum) ? VECKODAG(h.datum) : 'Datum saknas'}${h.tid ? ` kl ${h.tid}${h.slut ? `–${h.slut}` : ''}` : ' · hela dagen'}</span>
+                  ${h.plats || h.notering ? html`<span class="muted">${[h.plats, h.notering].filter(Boolean).join(' · ')}</span>` : nothing}
+                </span>
+              </button>
+              ${klar ? nothing : html`<button class="btn2 andra" aria-expanded=${red ? 'true' : 'false'} @click=${() => (this.redigerar = red ? '' : key)}>${red ? 'Klar' : 'Ändra'}</button>`}
+            </div>
+            ${red
+              ? html`<div class="redigera">
+                  <label>Namn i kalendern<input type="text" .value=${h.titel} @input=${(e: Event) => this.andra(key, { titel: (e.target as HTMLInputElement).value })}
+                    @keydown=${(e: KeyboardEvent) => e.key === 'Enter' && (this.redigerar = '')} /></label>
+                  <div style="display:flex;gap:10px">
+                    <label style="flex:1">Datum<input type="date" lang="sv-SE" .value=${h.datum} @input=${(e: Event) => this.andra(key, { datum: (e.target as HTMLInputElement).value })} /></label>
+                    <label style="flex:1">Tid (tom = hela dagen)<input type="time" lang="sv-SE" .value=${h.tid ?? ''} @input=${(e: Event) => this.andra(key, { tid: (e.target as HTMLInputElement).value })} /></label>
+                  </div>
+                </div>`
+              : nothing}`;
           })}
         </div>
       </section>

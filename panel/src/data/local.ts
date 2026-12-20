@@ -140,6 +140,9 @@ interface StoredEvent {
   date: string;
   time: string;
   title: string;
+  /** Sluttid och plats, om de är kända (t.ex. från ett skolbrev). */
+  end?: string;
+  plats?: string;
 }
 
 /** Spotify ser bara högtalare som nyligen använts. Så väcker man en. */
@@ -172,6 +175,8 @@ interface Persisted {
   /** Inköpslistan som den senast stämde med servern, och dess id:n. */
   shopSynced?: string;
   shopKnown?: string[];
+  /** Panelens händelser som de senast skickades till servern (telefonernas prenumeration). */
+  eventsSynced?: string;
   /** Spotify-högtalare som setts, så att de syns även när de sover. */
   musicSeen?: { id: string; name: string; type: string; at: number }[];
   events: StoredEvent[];
@@ -393,6 +398,7 @@ export class LocalBackend extends Backend {
   private hemPolledAt = 0;
   private hemBusy = false;
   private shopTimer = 0;
+  private eventsTimer = 0;
   /** Väckningar panelen redan påmint servern om, och bilar som redan förvärmts. */
   private vackPoked = new Set<string>();
   private preheated = new Set<string>();
@@ -464,6 +470,7 @@ export class LocalBackend extends Backend {
     }
     this.sync?.changed();
     this.queueShop();
+    this.queueEvents();
   }
 
   /** Serverns läge (från en annan skärm eller en återställd kopia) läggs in här. */
@@ -1630,7 +1637,13 @@ export class LocalBackend extends Backend {
     };
     const t = pick(today);
     const next = t.find((e) => e.time !== 'Heldag' && e.time > hhmm(now));
-    return { today: t, tomorrow: pick(tm), note: next ? `Nästa i dag: ${next.title} kl ${next.time}.` : '' };
+    const slut = ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 14));
+    const later = this.p.events
+      .filter((e) => e.date > tm && e.date <= slut)
+      .sort((a, b) => (a.date + (a.time || '00:00')).localeCompare(b.date + (b.time || '00:00')))
+      .slice(0, 5)
+      .map((e) => ({ id: e.id, date: e.date, time: e.time || 'Heldag', title: e.title }));
+    return { today: t, tomorrow: pick(tm), note: next ? `Nästa i dag: ${next.title} kl ${next.time}.` : '', later };
   }
 
   private journal(now: Date): JournalEntry[] {
@@ -2490,6 +2503,7 @@ export class LocalBackend extends Backend {
       // Ändringar i panelen som inte hunnit fram skickas först; annars gäller serverns lista.
       if (JSON.stringify(this.p.shopping) !== this.p.shopSynced) await this.pushShop();
       else this.applyShop(this.hemData.handla);
+      if (JSON.stringify(this.p.events) !== this.p.eventsSynced) await this.pushEvents();
     } catch (err) {
       const missing = err instanceof HemError && err.status === 404;
       this.hemInfo = { available: !missing, error: missing ? '' : (err as Error).message };
@@ -2517,6 +2531,30 @@ export class LocalBackend extends Backend {
       this.shopTimer = 0;
       void this.pushShop().then(() => this.refreshState());
     }, 800);
+  }
+
+  /** Händelser som lagts in på panelen: till servern, där telefonernas Kalender prenumererar på dem. */
+  private queueEvents(): void {
+    if (!this.hemData || !this.hemInfo.available || this.eventsTimer) return;
+    if (JSON.stringify(this.p.events) === this.p.eventsSynced) return;
+    this.eventsTimer = window.setTimeout(() => {
+      this.eventsTimer = 0;
+      void this.pushEvents();
+    }, 800);
+  }
+
+  private async pushEvents(): Promise<void> {
+    // Gamla händelser behövs inte (två månader bakåt räcker för telefonerna).
+    const fran = ymd(new Date(Date.now() - 60 * 86_400_000));
+    if (this.p.events.some((e) => e.date < fran)) this.p.events = this.p.events.filter((e) => e.date >= fran);
+    const json = JSON.stringify(this.p.events);
+    try {
+      await this.hem.putEvents(this.p.events);
+      this.p.eventsSynced = json;
+      this.save();
+    } catch (err) {
+      this.hemInfo.error = (err as Error).message;
+    }
   }
 
   private async pushShop(): Promise<void> {
@@ -3410,9 +3448,9 @@ export class LocalBackend extends Backend {
         if (n && !p.shopping.some((x) => !x.done && x.name.toLowerCase() === n.toLowerCase())) p.shopping.push({ id: id(), name: n[0].toUpperCase() + n.slice(1), done: false });
       }),
     clearDoneShop: () => this.mut((p) => (p.shopping = p.shopping.filter((x) => !x.done))),
-    addEvent: (date, time, title) =>
+    addEvent: (date, time, title, extra) =>
       this.mut((p) => {
-        const e = { id: id(), date, time, title: title.trim() };
+        const e = { id: id(), date, time, title: title.trim(), ...(extra?.end ? { end: extra.end } : {}), ...(extra?.plats ? { plats: extra.plats } : {}) };
         if (!e.title) return;
         p.events.push(e);
         this.log(`”${e.title}” lades in i kalendern.`, 'I panelen', { kind: 'event', id: e.id });

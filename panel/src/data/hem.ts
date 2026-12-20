@@ -80,6 +80,9 @@ export class HemClient {
   get(): Promise<HemServer> {
     return this.call('');
   }
+  putEvents(events: { id: string; date: string; time: string; title: string; end?: string; plats?: string }[]): Promise<{ ok: boolean }> {
+    return this.call('/kalender', { method: 'PUT', body: JSON.stringify({ events }) });
+  }
   putShop(items: { id: string; name: string; done: boolean }[], known: string[]): Promise<{ handla: HemShop[] }> {
     return this.call('/handla', { method: 'PUT', body: JSON.stringify({ items, known }) });
   }
@@ -104,7 +107,7 @@ export class HemClient {
   async uploadShortcut(namn: 'synka' | 'handla' | 'plats' | 'skicka' | 'dela', data: ArrayBuffer): Promise<void> {
     await this.call(`/fil/${namn}`, { method: 'PUT', body: data, headers: {} } as RequestInit);
   }
-  shortcut(person: string): Promise<{ name: string; synk: string; handla: string; plats: string; skicka?: string; dela?: string }> {
+  shortcut(person: string): Promise<{ name: string; synk: string; handla: string; plats: string; skicka?: string; dela?: string; kalender?: string }> {
     return this.call(`/genvag/${person}`);
   }
 }

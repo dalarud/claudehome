@@ -227,7 +227,7 @@ export class ChFamilj extends View {
       .cols { flex-grow: 1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; min-height: 0; }
       h1 { font-size: 26px; margin: 0 0 10px; }
       .ev { justify-content: flex-start; gap: 16px; }
-      .ev > span:first-child { width: 56px; color: var(--text2); flex-shrink: 0; }
+      .ev > span:first-child { min-width: 56px; color: var(--text2); flex-shrink: 0; }
       .timer { min-height: 84px; padding: 0 18px; border-radius: 18px; background: var(--surface2); display: flex; align-items: center; justify-content: space-between; }
       .timer .v { font-size: 34px; font-weight: 300; font-variant-numeric: tabular-nums; }
       .cook { min-height: 84px; padding: 0 18px; border-radius: 18px; border: 1px solid var(--line); display: flex; align-items: center; gap: 14px; }
@@ -289,6 +289,10 @@ export class ChFamilj extends View {
           ${this.events(c.today)}
           <span class="label" style="margin-top:14px">I morgon</span>
           ${this.events(c.tomorrow)}
+          ${c.later?.length
+            ? html`<span class="label" style="margin-top:14px">Längre fram</span>
+                ${this.events(c.later.map((e) => ({ ...e, time: new Date(`${e.date}T12:00`).toLocaleDateString('sv-SE', { weekday: 'short', day: 'numeric' }).replace('.', '') + (e.time !== 'Heldag' ? ` ${e.time}` : '') })))}`
+            : nothing}
           <div class="grow"></div>
           ${a.addEvent
             ? this.evOpen
