@@ -53,6 +53,7 @@ import { PanelSpotify, PANEL_PLAYER_NAME, isIos } from './spotify-player';
 import { LarmClient, LarmError, type LarmEvent } from './larm';
 import { getLapp, lappFor, playLapp, setLapp } from './rostlapp';
 import { wakeTone, chime, notify, siren } from './sound';
+import { svtSok, svtTabla, sokText, tablaText } from './svtplay';
 import { fetchSpotPrices, fetchWeather, pruneCache, staleWeather, weatherWord, ymd, type Weather } from './sources';
 import { Backend, emptyConversation } from './store';
 import { dagensRad, prisFakta, prisRader, prisetStammer, spotAt, cheapestWindow, windowText, totalOre, type Tariff } from './fakta';
@@ -140,6 +141,16 @@ interface StoredEvent {
 
 /** Spotify ser bara högtalare som nyligen använts. Så väcker man en. */
 const SPOTIFY_TIZEN = '3201606009684';
+/** Appar på Samsung-tv:n (Tizen). SVT Plays id kommer från vår egen tv (SmartThings visar det när appen är öppen). */
+const TV_APPAR: Record<string, { id: string; namn: string }> = {
+  svtplay: { id: '5exPmCT0nz.svtplay', namn: 'SVT Play' },
+  spotify: { id: SPOTIFY_TIZEN, namn: 'Spotify' },
+  netflix: { id: '3201907018807', namn: 'Netflix' },
+  youtube: { id: '111299001912', namn: 'YouTube' },
+  disney: { id: '3201901017640', namn: 'Disney+' },
+  prime: { id: '3201910019365', namn: 'Prime Video' },
+  appletv: { id: '3201807016597', namn: 'Apple TV' },
+};
 
 export const WAKE_HINT = 'Högtalaren sover för Spotify. Väck den en gång: säg ”Hey Google, spela Spotify” till den, eller välj den i Spotify-appen under Enheter. Sedan går den att styra härifrån.';
 
@@ -1790,6 +1801,98 @@ export class LocalBackend extends Backend {
     }
   }
 
+  /** Tv:n som Claude menar: namn, rum, eller den enda/första Samsung-tv:n. */
+  private hittaTv(namn: string): Device | null {
+    const tvs = (this.p.devices ?? []).filter((d) => d.kind === 'tv');
+    const n = namn.toLowerCase().replace(/^(tv:n|tv)\s*(i|på)?\s*/, '').replace(/rummet$/, 'rum').trim();
+    if (n) {
+      const hit = tvs.find((d) => d.name.toLowerCase().includes(n) || d.room.toLowerCase().replace(/rummet$/, 'rum').includes(n) || n.includes(d.room.toLowerCase().replace(/rummet$/, 'rum')));
+      if (hit) return hit;
+    }
+    return tvs.find((d) => d.via === 'smartthings' && d.stId) ?? tvs[0] ?? null;
+  }
+
+  /** styr_tv: Samsung via SmartThings (allt), kortkommando-tv bara på och av (stor knapp). */
+  private async styrTv(i: Record<string, unknown>, who: string): Promise<{ ok: boolean; result: string; entry?: string }> {
+    const d = this.hittaTv(String(i.enhet ?? ''));
+    if (!d) return { ok: false, result: 'Det finns ingen tv i Hemmet.' };
+    const gor = String(i.gor ?? '');
+    if (d.via !== 'smartthings' || !d.stId) {
+      const label = gor === 'sla_pa' ? 'Slå på' : gor === 'stang_av' ? 'Stäng av' : '';
+      const view = this.deviceViews(new Date()).find((x) => x.id === d.id);
+      const ctl = view?.controls.find((c) => c.label === label);
+      if (!label || !ctl) return { ok: false, result: `${d.name} kan bara slås på och av härifrån.` };
+      if (ctl.href) {
+        this.visaTryck(d.id, ctl.key, `${d.name}: ${label.toLowerCase()}`, label, ctl.href, who);
+        return { ok: true, result: `${d.name} styrs med kortkommando, så panelen visar en stor knapp ”${label}” som någon behöver trycka på.` };
+      }
+      const err = await this.control(d.id, ctl.key, who);
+      return err ? { ok: false, result: err } : { ok: true, result: `${d.name}: ${label.toLowerCase()}.` };
+    }
+    const stId = d.stId;
+    const cmd = (capability: string, command: string, args?: unknown[]) => this.st.command(stId, { component: 'main', capability, command, ...(args ? { arguments: args } : {}) });
+    const app = TV_APPAR[String(i.app ?? '')];
+    let text = '';
+    try {
+      switch (gor) {
+        case 'sla_pa':
+          await cmd('switch', 'on');
+          text = 'slogs på';
+          break;
+        case 'stang_av':
+          await cmd('switch', 'off');
+          text = 'stängdes av';
+          break;
+        case 'oppna_app': {
+          if (!app) return { ok: false, result: `Okänd app. Finns: ${Object.values(TV_APPAR).map((a) => a.namn).join(', ')}.` };
+          const pa = this.deviceViews(new Date()).find((x) => x.id === d.id)?.active;
+          if (!pa) {
+            await cmd('switch', 'on');
+            await new Promise((r) => setTimeout(r, 3000));
+          }
+          await cmd('custom.launchapp', 'launchApp', [app.id, app.namn]);
+          text = `öppnade ${app.namn}${i.program ? ` (för ${String(i.program)})` : ''}`;
+          break;
+        }
+        case 'volym': {
+          const v = Math.max(0, Math.min(60, Math.round(Number(i.volym) || 0)));
+          await cmd('audioVolume', 'setVolume', [v]);
+          text = `volym ${v}`;
+          break;
+        }
+        case 'volym_upp':
+        case 'volym_ner':
+          for (let k = 0; k < 3; k++) await cmd('audioVolume', gor === 'volym_upp' ? 'volumeUp' : 'volumeDown');
+          text = gor === 'volym_upp' ? 'höjde volymen' : 'sänkte volymen';
+          break;
+        case 'ljud_av':
+        case 'ljud_pa':
+          await cmd('audioMute', gor === 'ljud_av' ? 'mute' : 'unmute');
+          text = gor === 'ljud_av' ? 'ljudet av' : 'ljudet på';
+          break;
+        case 'pausa':
+        case 'spela':
+          await cmd('mediaPlayback', gor === 'pausa' ? 'pause' : 'play');
+          text = gor === 'pausa' ? 'pausad' : 'spelar';
+          break;
+        default:
+          return { ok: false, result: 'Okänd tv-åtgärd.' };
+      }
+    } catch (err) {
+      const msg = stFriendly(err);
+      this.mut(() => this.log(`${d.name}: ${gor.replace('_', ' ')} gick inte – ${msg}`, who));
+      return { ok: false, result: `${d.name}: gick inte (${msg}).` };
+    }
+    let entry = '';
+    this.mut(() => (entry = this.log(`${d.name}: ${text}.`, who)));
+    window.setTimeout(() => void this.pollSmartThings(), 4000);
+    return {
+      ok: true,
+      result: `${d.name}: ${text}.${gor === 'oppna_app' && i.program ? ` Panelen kan inte välja programmet, så säg åt familjen att välja ${String(i.program)} i ${app?.namn}.` : ''}`,
+      entry,
+    };
+  }
+
   // ---- verktyg som Claude (och panelen) kan använda --------------------------
   private async run(call: ToolCall): Promise<{ ok: boolean; result: string; entry?: string; entries?: string[] }> {
     const i = call.input;
@@ -1888,6 +1991,18 @@ export class LocalBackend extends Backend {
         if (err) return { ok: false, result: err };
         return { ok: true, result: `${d.name}: ${ctl.label} skickat.`, entry: this.p.journal[this.p.journal.length - 1]?.id };
       }
+      case 'svtplay': {
+        const delar: string[] = [];
+        try {
+          if (i.sok) delar.push(sokText(await svtSok(String(i.sok))));
+          if (i.tabla) delar.push(tablaText(await svtTabla(String(i.tabla), new Date())));
+        } catch (err) {
+          return { ok: false, result: `SVT Play gick inte att nå: ${(err as Error).message}` };
+        }
+        return delar.length ? { ok: true, result: delar.join(' ') } : { ok: false, result: 'Ange sok eller tabla.' };
+      }
+      case 'styr_tv':
+        return this.styrTv(i, who);
       case 'lagg_till_enhet': {
         const kind = (Object.keys(KINDS).includes(String(i.typ)) ? String(i.typ) : 'annat') as Device['kind'];
         const name = String(i.namn ?? '').trim();

@@ -444,6 +444,25 @@ describe('fristående läge', () => {
     b.stop();
   });
 
+  it('styr_tv: öppnar SVT Play, sätter volymen och stänger av tv:n i vardagsrummet', async () => {
+    st.commands = [];
+    const { b } = await boot();
+    await vi.advanceTimersByTimeAsync(10);
+    const run = (b as unknown as { run(c: unknown): Promise<{ ok: boolean; result: string }> }).run.bind(b);
+    const p = run({ id: '1', name: 'styr_tv', input: { enhet: 'vardagsrummet', gor: 'oppna_app', app: 'svtplay', program: 'Agenda' } });
+    await vi.advanceTimersByTimeAsync(10);
+    const r = await p;
+    expect(r.ok).toBe(true);
+    expect(r.result).toMatch(/öppnade SVT Play \(för Agenda\).*välja Agenda/);
+    expect(st.commands.at(-1)).toEqual({ commands: [{ component: 'main', capability: 'custom.launchapp', command: 'launchApp', arguments: ['5exPmCT0nz.svtplay', 'SVT Play'] }] });
+    expect((await run({ id: '2', name: 'styr_tv', input: { gor: 'volym', volym: 99 } })).ok).toBe(true);
+    expect(st.commands.at(-1)).toEqual({ commands: [{ component: 'main', capability: 'audioVolume', command: 'setVolume', arguments: [60] }] });
+    expect((await run({ id: '3', name: 'styr_tv', input: { gor: 'stang_av' } })).result).toBe('Samsung The Frame 50: stängdes av.');
+    expect(st.commands.at(-1)).toEqual({ commands: [{ component: 'main', capability: 'switch', command: 'off' }] });
+    expect(b.state.journal.at(-1)!.text).toBe('Samsung The Frame 50: stängdes av.');
+    b.stop();
+  });
+
   it('DEFA-laddaren: läge, styrning och klar-signal', async () => {
     defa.state = 'Charging';
     defa.commands = [];

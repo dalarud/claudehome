@@ -27,6 +27,7 @@ Panelen kör i fristående läge: lamporna är simulerade tills Home Assistant �
 Hemmets enheter (tvätt, tork, tv, elbilsladdaren, robotar, högtalare m.m.) står i läget med knapparna som finns just nu. Styr dem med styr_enhet och exakt knapptext. Laddaren laddar billigast på natten; föreslå det när det passar. Bilen (Kia) kan förvärmas och laddas; den kan aldrig låsas upp, och låsning kräver kod i panelen. Enheter som styrs med kortkommandon på iPaden (t.ex. tv:n i spelrummet) kan du ändå välja med styr_enhet: panelen visar då en stor knapp som någon trycker på. Hitta aldrig på läget för något som inte står i läget.
 Använd verktygen när någon ber dig göra något som de täcker. Familjen får se stegen och säga ja innan något görs.
 Ber någon om flera saker i en mening, gör alla som verktyg i samma svar, så att familjen säger ja en gång. Det som ska hända senare ("när speltiden är slut", "om en timme", "när tvätten är klar") blir en rutin; ska det bara hända den här gången, sätt engang: true.
+Tv: styr med styr_tv (slå på, stäng av, öppna en app som SVT Play, volym, pausa). Program och avsnitt på SVT Play hittar du med svtplay, som också ger längden och tablån. Panelen kan öppna SVT Play men inte välja avsnittet, så säg vilket program som ska väljas på tv:n. Ska tv:n stängas av när programmet är slut: lägg också till skapa_rutin med engang: true, klockan = tiden nu plus avsnittets längd plus 5 minuter (avrundat uppåt till hela minuter), och gor knapp ”Stäng av” på den tv:n. Säg klockslaget.
 Speltiden på PlayStation ändras med verktyget speltid. "Barnen" betyder alla barn i PlayStation Family.
 Frågor som kommer med rösten (de börjar med "(Sagt med rösten)") läses upp för familjen: svara med en eller två korta meningar utan siffror i listor, och säg inte "tryck".
 Det som ska hända återkommande blir en rutin (skapa_rutin). Rutinen körs sedan av panelen utan dig, så skriv den enkelt och förklara den med en mening.
@@ -35,7 +36,7 @@ Elpriset: använd talen under ELPRIS NU och "Bästa start" ordagrant. Räkna ald
 Äldre svar i samtalet kan vara inaktuella. Läget just nu gäller alltid före något som sagts tidigare.`;
 
 /** Verktyg som bara läser. De körs direkt, utan att familjen behöver svara ja. */
-export const READ_ONLY = new Set(['elpris', 'basta_tid']);
+export const READ_ONLY = new Set(['elpris', 'basta_tid', 'svtplay']);
 
 export const TOOLS: BetaToolUnion[] = [
   {
@@ -124,6 +125,36 @@ export const TOOLS: BetaToolUnion[] = [
         niva: { type: 'number', description: '0 = släckt, 30, 70 eller 100 procent' },
       },
       required: ['rum', 'niva'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'svtplay',
+    description:
+      'Sök på SVT Play (program, senaste avsnitt med längd i minuter, om det sänds direkt) och/eller läs tablån för SVT:s kanaler (vad som går nu och härnäst). Använd när någon vill se något, frågar vad som går på tv eller hur långt ett program är. Körs direkt.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        sok: { type: 'string', description: 'Programmets namn, t.ex. "Agenda" eller "Bluey" (valfritt)' },
+        tabla: { type: 'string', enum: ['svt1', 'svt2', 'barn', 'kunskap', 'svt24', 'alla'], description: 'Kanal att läsa tablån för (valfritt)' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'styr_tv',
+    description:
+      'Styr en tv: slå på, stäng av, öppna en app (t.ex. SVT Play), volym, ljud av/på, pausa och spela. Samsung-tv:n via SmartThings klarar allt; tv som styrs med kortkommando (spelrummet) bara på och av. Ett visst program eller avsnitt kan inte väljas härifrån: öppna appen och säg vilket program familjen ska välja.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        enhet: { type: 'string', description: 'Tv:ns namn eller rummet, t.ex. "vardagsrummet" (valfritt om det bara finns en)' },
+        gor: { type: 'string', enum: ['sla_pa', 'stang_av', 'oppna_app', 'volym', 'volym_upp', 'volym_ner', 'ljud_av', 'ljud_pa', 'pausa', 'spela'] },
+        app: { type: 'string', enum: ['svtplay', 'netflix', 'youtube', 'spotify', 'disney', 'prime', 'appletv'], description: 'Med oppna_app' },
+        volym: { type: 'integer', description: 'Med volym: 0–60' },
+        program: { type: 'string', description: 'Programmet familjen vill se (med oppna_app), så att panelen kan säga vad som ska väljas' },
+      },
+      required: ['gor'],
       additionalProperties: false,
     },
   },
@@ -429,6 +460,16 @@ export function describeCall(c: ToolCall): string {
     }
     case 'styr_enhet':
       return `${String(i.enhet)}: ${String(i.knapp).toLowerCase()}.`;
+    case 'styr_tv': {
+      const tv = i.enhet ? `Tv:n (${String(i.enhet)})` : 'Tv:n';
+      const appar: Record<string, string> = { svtplay: 'SVT Play', netflix: 'Netflix', youtube: 'YouTube', spotify: 'Spotify', disney: 'Disney+', prime: 'Prime Video', appletv: 'Apple TV' };
+      const gor: Record<string, string> = {
+        sla_pa: 'slå på', stang_av: 'stäng av', volym: `volym ${Number(i.volym ?? 0)}`, volym_upp: 'höj volymen', volym_ner: 'sänk volymen',
+        ljud_av: 'stäng av ljudet', ljud_pa: 'slå på ljudet', pausa: 'pausa', spela: 'spela',
+        oppna_app: `öppna ${appar[String(i.app)] ?? String(i.app ?? 'appen')}${i.program ? ` för ${String(i.program)}` : ''}`,
+      };
+      return `${tv}: ${gor[String(i.gor)] ?? String(i.gor)}.`;
+    }
     case 'lagg_till_enhet':
       return `Lägga till ${String(i.namn)} i Hemmet.`;
     case 'styr_musik': {

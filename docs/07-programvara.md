@@ -89,6 +89,17 @@ i stället en stor knapp och säger till. Mikrofonen i headern visar läget, och
 lyssnar direkt, utan väckningsordet. iPaden frågar om mikrofonen. Efter en omladdning startar
 den vid första trycket, eftersom Safari kräver det.
 
+**Tv och SVT Play** (`panel/src/data/svtplay.ts`, verktygen `svtplay` och `styr_tv`). `svtplay`
+läser SVT:s öppna programgränssnitt (Contento, GraphQL på api.svt.se, ingen nyckel, appen
+presenterar sig som `hemmet-panel-prod`): sök program, senaste avsnitt med längd och tablån för
+SVT 1, SVT 2, SVT Barn, Kunskapskanalen och SVT 24. Det körs direkt, utan ja. `styr_tv` styr
+Samsung-tv:n via SmartThings: på, av, volym, ljud, paus och spela, och öppnar appar med
+`custom.launchapp` (SVT Plays Tizen-id `5exPmCT0nz.svtplay` lästes från vår egen tv; de andra
+apparnas id är de som brukar anges för Samsung och kan behöva rättas). Ett visst avsnitt går inte
+att välja härifrån, så Claude säger vad som ska väljas. ”Stäng av när programmet är slut” blir en
+engångsrutin på klockslaget nu + avsnittets längd + 5 minuter. Tv:n i spelrummet (kortkommandon)
+kan bara slås på och av, med den stora knappen.
+
 **På iPad används iPadens egen taligenkänning** (samma som diktering, `SpeechRecognition` i
 Safari) i stället för Whisper. Whisper i Safari kraschade appen på iPaden av minnesbrist, även
 den minsta modellen och även på processorn. Ljudet går då via Apples taligenkänning. Den
