@@ -113,3 +113,8 @@ En enkel modell för prognos ("Vardagsrum lägst 20,0° kl 19") och kronor: vär
 - Prognos: `estimate()` jämför planen med samma dygn utan styrning.
 - Utfall enligt specen: `realized_savings()` – faktisk förbrukning mot samma förbrukning till dygnsmedelpris.
 - Månadens besparing i panelen är summan av dagliga *prognoser* för aktiva dygn.
+
+## Tv:n i spelrummet (LG 50UA73006LA)
+
+LG har inget öppet moln-API för tv-apparater; ThinQ Connect gäller vitvaror och ges bara till LG:s partner. Tv:n (webOS) har däremot HomeKit och AirPlay. Panelen lägger därför in "Spelrums-tv" i Spelrummet en gång (borttagen stannar borta), med knapparna Slå på och Stäng av som kör kortkommandon i Genvägar ("Spelrums-tv – Slå på", "Spelrums-tv – Stäng av") med åtgärden Styr hem. Läget syns inte i panelen. Med Home Assistant blir tv:n en riktig enhet via webOS-integrationen i hemnätet (på/av, volym, ingång, appar och läge), och då kan den till exempel stängas av när speltiden är slut.
+

@@ -25,7 +25,7 @@ import {
 import { ClaudeClient, describeCall, friendlyError, READ_ONLY, textOf, type ToolCall } from './claude';
 import {
   brandOf, commandFromKey, kiaCommand, readKia, type KiaVehicle, cycleMeter, DEFAULT_ROOM, defaCommand, findDevice, importable, kindFromCapabilities, KINDS, readDefa, readSmartThings,
-  seedDevices, serviceLeft, serviceLine, shortcutUrl, stCapabilities, VIA_LABEL, type DefaConnector, type Device, type DeviceReading,
+  seedDevices, suggestShortcuts, serviceLeft, serviceLine, shortcutUrl, stCapabilities, VIA_LABEL, type DefaConnector, type Device, type DeviceReading,
   type StStatus,
 } from './devices';
 import { DefaClient, DefaError } from './defa';
@@ -62,6 +62,9 @@ import {
 
 const STORE = 'claude-home-local';
 /** Höj när morgonbeskedet skrivs på ett nytt sätt, så att dagens skrivs om. */
+const TV_NOTE =
+  'LG 50UA73006LA (webOS). Så kopplas den: 1) Lägg till tv:n i appen Hem på iPaden (i tv:ns inställningar för AirPlay och HomeKit visas en kod att skanna). 2) Gör två kortkommandon i Genvägar med åtgärden Styr hem: "Spelrums-tv – Slå på" och "Spelrums-tv – Stäng av". Med Home Assistant blir den en riktig enhet med volym, ingång och läge.';
+
 const BRIEF_V = 2;
 const UNDO_HOURS = 3;
 
@@ -159,6 +162,8 @@ interface Persisted {
   kiaIgnored?: string[];
   /** PlayStation togs bort från Hemmet: lägg inte in den igen. */
   psIgnored?: boolean;
+  /** LG-tv:n i spelrummet har lagts in (en gång; borttagen stannar borta). */
+  spelTv?: boolean;
   /** Senast kända hemma/borta per person, för att märka när någon kommer eller går. */
   whereWas?: Record<string, Where>;
   /** Claude får se avstånd hemifrån (annars bara hemma/borta). */
@@ -436,6 +441,8 @@ export class LocalBackend extends Backend {
     // Speltiden ändrad någonstans på panelen: in i Dagboken direkt.
     window.addEventListener?.('ch-ps', () => void this.pollPs());
     await this.fetchAll();
+    this.ensureSpelTv();
+    this.refreshState();
     void this.ensureBrief();
     void this.pollSmartThings(true);
     void this.pollDefa(true);
@@ -1982,9 +1989,8 @@ export class LocalBackend extends Backend {
     this.refreshState();
   }
 
-  /** PlayStation i Hemmet, i spelrummet, när PS Family är kopplat. En gång; borttagen stannar borta. */
-  private ensurePsDevice(): void {
-    if (this.p.psIgnored || (this.p.devices ?? []).some((d) => d.via === 'ps')) return;
+  /** Spelrummet (finns det inget skapas det i källaren). */
+  private spelrum(): string {
     const known = [...new Set([...(this.p.devices ?? []).map((d) => d.room), ...(getLayout().extraRooms ?? []).map((r) => r.name)])];
     let room = known.find((r) => /spel/i.test(r));
     if (!room) {
@@ -1993,12 +1999,42 @@ export class LocalBackend extends Backend {
       const floor = floors.find((f) => f.id === 'kallare') ?? floors.find((f) => f.id !== 'ute') ?? floors[0];
       if (floor) addRoom(room, floor.id);
     }
+    return room;
+  }
+
+  /** PlayStation i Hemmet, i spelrummet, när PS Family är kopplat. En gång; borttagen stannar borta. */
+  private ensurePsDevice(): void {
+    if (this.p.psIgnored || (this.p.devices ?? []).some((d) => d.via === 'ps')) return;
+    const room = this.spelrum();
     this.mut((p) => {
       (p.devices ??= []).push({
-        id: id(), name: 'PlayStation', kind: 'spelkonsol', brand: 'Sony', room: room!, via: 'ps',
+        id: id(), name: 'PlayStation', kind: 'spelkonsol', brand: 'Sony', room, via: 'ps',
         shortcuts: [], notes: '', serviceDays: 0, serviceText: '', lastService: '',
       });
       this.log(`PlayStation lades in i Hemmet, i ${room}. Där syns vem som spelar, och speltiden går att ändra.`, 'PlayStation');
+    });
+  }
+
+  /**
+   * LG-tv:n i spelrummet (50UA73006LA, webOS). LG har inget öppet moln-API för tv-apparater,
+   * så knapparna kör kortkommandon som styr tv:n via Apple Hem (tv:n har HomeKit).
+   * Med Home Assistant blir den en riktig enhet (webOS-integrationen, i hemnätet).
+   */
+  private ensureSpelTv(): void {
+    if (this.p.spelTv) return;
+    if ((this.p.devices ?? []).some((d) => d.kind === 'tv' && /lg/i.test(d.brand))) {
+      this.mut((p) => (p.spelTv = true));
+      return;
+    }
+    const room = this.spelrum();
+    this.mut((p) => {
+      p.spelTv = true;
+      (p.devices ??= []).push({
+        id: id(), name: 'Spelrums-tv', kind: 'tv', brand: 'LG', room, via: 'genvag',
+        shortcuts: suggestShortcuts('Spelrums-tv', 'tv'),
+        notes: TV_NOTE, serviceDays: 0, serviceText: '', lastService: '',
+      });
+      this.log(`Tv:n i ${room} (LG) lades in i Hemmet. Knapparna kör kortkommandon som styr den via Apple Hem.`, 'I panelen');
     });
   }
 

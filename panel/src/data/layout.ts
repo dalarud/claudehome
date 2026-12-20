@@ -247,7 +247,8 @@ export function applyTheme(l: Layout = getLayout()): void {
   if (typeof document === 'undefined') return;
   const t = THEMES[l.theme] ?? THEMES.lera;
   const s = SURFACES[l.surface] ?? SURFACES.varm;
-  const st = document.documentElement.style;
+  const st = document.documentElement?.style;
+  if (!st) return;
   st.setProperty('--theme-accent', t.accent);
   st.setProperty('--theme-accent-text', t.accentText);
   st.setProperty('--theme-bg', s.bg);

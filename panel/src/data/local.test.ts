@@ -267,7 +267,7 @@ describe('fristående läge', () => {
   it('maskinerna finns från start: tvätt och tork via SmartThings, Dreame och Nest via kortkommandon', async () => {
     const { b } = await boot();
     const d = b.state.devices!;
-    expect(d.map((x) => x.name)).toEqual(['Tvättmaskinen', 'Torktumlaren', 'Robotdammsugaren', 'Robotgräsklipparen', 'Nest-högtalaren']);
+    expect(d.map((x) => x.name)).toEqual(['Tvättmaskinen', 'Torktumlaren', 'Robotdammsugaren', 'Robotgräsklipparen', 'Nest-högtalaren', 'Spelrums-tv']);
     const robot = d.find((x) => x.kind === 'dammsugare')!;
     expect(robot.controls[0]).toMatchObject({ label: 'Starta', href: 'shortcuts://run-shortcut?name=Robotdammsugaren%20%E2%80%93%20Starta' });
     expect(d.find((x) => x.kind === 'hogtalare')!.controls.map((c) => c.label)).toEqual(['Spela', 'Pausa', 'Volym upp', 'Volym ner']);
