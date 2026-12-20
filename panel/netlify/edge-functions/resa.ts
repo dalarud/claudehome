@@ -13,6 +13,7 @@
 // Vägvalet och vädret hämtar panelen själv (OSRM och Open-Meteo).
 
 import { getStore } from '@netlify/blobs';
+import { noteraFel } from '../lib/halsa-fel';
 import { placesAlong, speedLimit, type Kind } from '../lib/platser';
 import { activeTrips, cleanTrip, type HemVal, type Trip } from '../lib/pagaende';
 
@@ -45,7 +46,11 @@ async function ask(key: string, queries: string[]): Promise<{ ok: Record<string,
     const e = r.ERROR as { SOURCE?: string; MESSAGE?: string } | undefined;
     return e ? `${e.SOURCE ?? ''}: ${e.MESSAGE ?? ''}` : null;
   });
-  if (res.status === 401 || errors.some((e) => e && /security|authentic/i.test(e))) throw new TvError('Trafikverket godkände inte nyckeln.', 401);
+  if (res.status === 401 || errors.some((e) => e && /security|authentic/i.test(e))) {
+    await noteraFel('resa', 'Trafikverket godkänner inte nyckeln längre');
+    throw new TvError('Trafikverket godkände inte nyckeln.', 401);
+  }
+  await noteraFel('resa', null);
   return { ok: results, errors };
 }
 
@@ -200,12 +205,14 @@ export default async (req: Request) => {
       if (!/^[A-Za-z0-9-]{16,64}$/.test(key)) return json({ error: 'Nyckeln ser inte rätt ut. Kopiera den från data.trafikverket.se.' }, 400);
       await ask(key, [`<QUERY objecttype="WeatherMeasurepoint" schemaversion="2.1" limit="1"></QUERY>`]);
       await store().set('key', key);
+      await noteraFel('resa', null);
       memo = null;
       await store().delete('error');
       return json({ ok: true });
     }
     if (path === '/nyckel' && req.method === 'DELETE') {
       await store().delete('key');
+      await noteraFel('resa', null);
       memo = null;
       return json({ ok: true });
     }

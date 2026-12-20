@@ -53,6 +53,16 @@ kopia per dag i 14 dagar; de kan återställas under Inställningar → Sparat p
 (läget innan sparas också). API-nyckeln, larmkodens hash och skärmens egna inställningar
 (vila, natt, modell) stannar på varje skärm.
 
+**Kopplingarnas hälsa.** `/halsa` (`panel/netlify/edge-functions/halsa.ts`, logiken i
+`panel/netlify/lib/halsa.ts`) säger vilka inloggningar som håller på att gå ut eller har
+slutat fungera. Den läser bara det som redan sparats: PlayStation-nycklarnas utgång,
+SmartThings personliga nyckel (gäller ett dygn) och fel som edge-funktionerna antecknar när
+en tjänst säger nej till inloggningen (`noteraFel` i `halsa-fel.ts`: PlayStation,
+SmartThings, DEFA, Spotify, Trafikverket; Kia sparar sitt eget). Panelen visar det under
+Kopplingar, skriver en rad i Dagboken och säger det på Hem. Servern kollar var tredje timme
+och skickar push till telefonerna 7 och 2 dagar före en känd utgång, när den gått ut, och
+när ett fel funnits en timme. Varje varning skickas en gång.
+
 **Claude-hubben.** Claude föreslår, familjen bestämmer, och det som körs är regler utan AI.
 Förslagen visar alltid vad panelen såg. Rutiner (när – om – gör) skrivs av Claude utifrån
 familjens egna ord eller väljs bland färdiga. De körs av panelen och loggas i Dagboken med

@@ -19,6 +19,16 @@ const ST_MSG: Record<string, string> = {
 
 const PRIVACY = ['Inloggningar sparas på panelens server, aldrig i webbläsaren', 'Ljud sparas aldrig', 'Kameran tittar bara när larmet är på; bilder raderas efter två dygn', 'Ingen reklam, ingen dataförsäljning'];
 
+/** Kopplingsvarningar (halsa-<id>) och vilken koppling Visa öppnar. */
+const HALSA_PICK: Record<string, Pick> = {
+  'halsa-ps': 'PlayStation',
+  'halsa-st': 'SmartThings',
+  'halsa-defa': 'DEFA-laddaren',
+  'halsa-kia': 'Bilen (Kia)',
+  'halsa-spotify': 'Musik (Spotify)',
+  'halsa-resa': 'Trafikverket',
+};
+
 type Pick = 'PlayStation' | 'Trafikverket' | 'Musik (Spotify)' | 'SmartThings' | 'DEFA-laddaren' | 'Bilen (Kia)' | 'Telefonerna' | 'Dreame och Nest' | 'Claude' | 'Panelen';
 
 /** Kopplingar: allt panelen hämtar från eller styr, och husets hälsa. */
@@ -213,7 +223,7 @@ export class ChKopplingar extends View {
     if (i.action === 'Hemmet' || i.action === 'Maskiner') return go('#/hemmet');
     if (i.action === 'Inställningar') return go('#/installningar');
     if (i.action === 'Kopplingar')
-      return html`<div class="row"><span>${i.text}</span><button class="btn2" @click=${() => (this.pick = i.id === 'defa' ? 'DEFA-laddaren' : i.id.startsWith('kia') ? 'Bilen (Kia)' : i.id.startsWith('plats') ? 'Telefonerna' : 'SmartThings')}>Visa</button></div>`;
+      return html`<div class="row"><span>${i.text}</span><button class="btn2" @click=${() => (this.pick = HALSA_PICK[i.id] ?? (i.id === 'defa' ? 'DEFA-laddaren' : i.id.startsWith('kia') ? 'Bilen (Kia)' : i.id.startsWith('plats') ? 'Telefonerna' : 'SmartThings'))}>Visa</button></div>`;
     if (i.action === 'Försök igen' && this.actions.refresh) return html`<div class="row"><span>${i.text}</span><button class="btn2" @click=${() => this.actions.refresh?.()}>${i.action}</button></div>`;
     return html`<div class="row"><span>${i.text}</span><a class="btn2" href="#/samtal" @click=${() => this.actions.ask(i.text)}>${i.action}</a></div>`;
   }
@@ -608,6 +618,15 @@ export class ChKopplingar extends View {
       <h2>PlayStation</h2>
       ${on
         ? html`${src?.ok ? html`<ch-spel .vem=${'Panelen'} data-k=${this.psKey}></ch-spel>` : html`<span class="err">${src?.state}</span>`}
+            ${src?.ok && /går ut/.test(src.state)
+              ? html`<span class="err">${src.state}. Förnya i tid med en ny npsso, så fortsätter speltiden att fungera.</span>
+                  <ol class="txt" style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:4px">
+                    <li>Logga in på <b>playstation.com</b> med kontot som är familjeansvarig.</li>
+                    <li>Öppna <b>ca.account.sony.com/api/v1/ssocookie</b> och kopiera värdet för <b>npsso</b> hit.</li>
+                  </ol>
+                  <label>npsso<input autocomplete="off" autocapitalize="off" spellcheck="false" .value=${this.npsso} @input=${(ev: Event) => { this.npsso = (ev.target as HTMLInputElement).value; sessionStorage.setItem('ch-npsso', this.npsso); }} /></label>
+                  <button class="btn1" ?disabled=${this.npsso.trim().length < 40 || this.busy === 'ps'} @click=${() => this.psLogin()}>${this.busy === 'ps' ? 'Förnyar …' : 'Förnya inloggningen'}</button>`
+              : nothing}
             <div class="ctl"><button class="btn2 small danger" @click=${() => this.psLogout()}>Logga ut</button></div>`
         : html`<span class="txt">Se vad barnen spelar, hur mycket av dagens speltid som är kvar, och ge eller ta en kvart direkt från panelen och telefonerna. Varje ändring hamnar i Dagboken med Ångra.</span>
             <span class="txt" style="color:var(--accent-text)">Ärligt: Sony har inget öppet API för det här. Kopplingen pratar med Sony som PS Family-appen gör (enligt det öppna projektet psnfamily). Det är inofficiellt, kan sluta fungera när Sony ändrar något, och bryter troligen mot Sonys användarvillkor. Använd det på eget ansvar.</span>

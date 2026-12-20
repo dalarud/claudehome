@@ -17,6 +17,7 @@
 // Status säger relogin: true när inloggningen saknar någon av dem.
 
 import { getStore } from '@netlify/blobs';
+import { noteraFel } from '../lib/halsa-fel';
 
 const ACCOUNTS = 'https://accounts.spotify.com';
 const API = 'https://api.spotify.com/v1/';
@@ -92,7 +93,10 @@ async function access(): Promise<Tokens | null> {
   const id = await clientId();
   const r = await tokenCall({ grant_type: 'refresh_token', refresh_token: t.refresh, client_id: id });
   if (typeof r === 'string') {
-    if (/invalid_grant|revoked/i.test(r)) await s.delete('tokens');
+    if (/invalid_grant|revoked/i.test(r)) {
+      await s.delete('tokens');
+      await noteraFel('spotify', 'Spotify-inloggningen har gått ut');
+    }
     return null;
   }
   const next = { ...r, user: t.user, scope: r.scope ?? t.scope };
@@ -187,6 +191,7 @@ export default async (req: Request) => {
       /* namnet är bara trevligt att ha */
     }
     await s.setJSON('tokens', { ...r, user });
+    await noteraFel('spotify', null);
     return back('ok');
   }
 

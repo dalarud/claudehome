@@ -21,6 +21,7 @@
 // och medan någon spelar räknar den ut när fem minuter är kvar och vaknar då.
 
 import { getStore } from '@netlify/blobs';
+import { noteraFel } from '../lib/halsa-fel';
 import { pushTo } from './larm.ts';
 import { MIN_LIMIT, VARNA_SEK, avrundatTillKvart, dagSthlm, nextLimit, vaktLage, sonyVarde, todayLimit, tolkaSvar, usedToday, type Child, type Playtime, type SonySatt } from '../lib/ps';
 
@@ -106,9 +107,20 @@ async function auth(force = false): Promise<Auth> {
   const a = (await store().get('auth', { type: 'json' })) as Auth | null;
   if (!a) throw new PsError('PlayStation är inte kopplat. Logga in under Kopplingar › PlayStation.', 409);
   if (!force && Date.now() < a.accessExp - 60_000) return a;
-  if (!a.refresh || Date.now() > a.refreshExp) throw new PsError('PlayStation-inloggningen har gått ut (efter ca två månader). Logga in igen med en ny npsso.', 401);
-  const n = await tokenRequest({ refresh_token: a.refresh, grant_type: 'refresh_token', token_format: 'jwt', scope: SCOPE });
-  if (!n.refresh) n.refresh = a.refresh;
+  if (!a.refresh || Date.now() > a.refreshExp) {
+    await noteraFel('ps', 'PlayStation-inloggningen har gått ut');
+    throw new PsError('PlayStation-inloggningen har gått ut (efter ca två månader). Logga in igen med en ny npsso.', 401);
+  }
+  const n = await tokenRequest({ refresh_token: a.refresh, grant_type: 'refresh_token', token_format: 'jwt', scope: SCOPE }).catch(async (e) => {
+    if (e instanceof PsError && e.status === 401) await noteraFel('ps', 'Sony godtar inte PlayStation-inloggningen längre');
+    throw e;
+  });
+  // Utan ny förnyelsenyckel gäller den gamla, med sin gamla utgång.
+  if (!n.refresh) {
+    n.refresh = a.refresh;
+    n.refreshExp = a.refreshExp;
+  }
+  await noteraFel('ps', null);
   await store().setJSON('auth', n);
   return n;
 }
@@ -390,6 +402,7 @@ async function handle(req: Request): Promise<Response> {
     if (!/^[A-Za-z0-9]{40,80}$/.test(npsso)) return json({ error: 'Det ser inte ut som en npsso. Den är 64 tecken lång.' }, 400);
     const a = await login(npsso);
     await store().setJSON('auth', a);
+    await noteraFel('ps', null);
     await store().delete('barn');
     await store().delete('vaktNasta');
     await vaktIgang().catch(() => undefined);

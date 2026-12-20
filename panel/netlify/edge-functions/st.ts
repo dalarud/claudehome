@@ -14,6 +14,7 @@
 //   *      /st/api/...         → https://api.smartthings.com/v1/... med sparad token
 
 import { getStore } from '@netlify/blobs';
+import { noteraFel } from '../lib/halsa-fel';
 
 declare const Netlify: { env: { get(name: string): string | undefined } };
 
@@ -82,6 +83,7 @@ async function loadAuth(): Promise<Auth | null> {
 async function saveOAuth(j: { access_token: string; refresh_token?: string; expires_in?: number }, prevRefresh = '') {
   const a: Auth = { kind: 'oauth', access: j.access_token, refresh: j.refresh_token || prevRefresh, expires: Date.now() + (j.expires_in || 86_400) * 1000 };
   await store().setJSON(KEY, a);
+  await noteraFel('st', null);
   return a;
 }
 
@@ -128,6 +130,9 @@ export default async (request: Request, _context: Ctx) => {
         if (token) res = await forward(request, rest, url.search, token, body);
       }
     }
+    // 401: nyckeln gäller inte längre. (403 är Samsungs betalplan, inte inloggningen.)
+    if (res.status === 401) await noteraFel('st', 'SmartThings godtar inte inloggningen längre');
+    else if (res.ok) await noteraFel('st', null);
     return new Response(res.body, { status: res.status, headers: { 'content-type': res.headers.get('content-type') ?? 'application/json', 'cache-control': 'no-store' } });
   }
 
@@ -147,6 +152,7 @@ export default async (request: Request, _context: Ctx) => {
   if (path === '/st/token') {
     if (request.method === 'DELETE') {
       await store().delete(KEY);
+      await noteraFel('st', null);
       return json({ ok: true });
     }
     if (request.method === 'POST') {
@@ -157,6 +163,7 @@ export default async (request: Request, _context: Ctx) => {
       if (!test.ok) return json({ error: `SmartThings godkände inte token (${test.status}).` }, 400);
       const n = ((await test.json()) as { items?: unknown[] }).items?.length ?? 0;
       await store().setJSON(KEY, { kind: 'pat', token: t, saved: Date.now() } satisfies Auth);
+      await noteraFel('st', null);
       return json({ ok: true, devices: n });
     }
   }

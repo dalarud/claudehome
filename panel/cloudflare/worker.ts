@@ -18,6 +18,7 @@ import claude from '../netlify/edge-functions/claude';
 import ps, { psTick, vaktPlanerad } from '../netlify/edge-functions/ps';
 import radio from '../netlify/edge-functions/radio';
 import data from '../netlify/edge-functions/data';
+import halsa, { halsaTick, TICK_MS } from '../netlify/edge-functions/halsa';
 
 interface Env {
   HOME: DurableObjectNamespace<HomeStore>;
@@ -45,6 +46,7 @@ const API: [RegExp, Handler][] = [
   [/^\/ps(\/|$)/, ps as Handler],
   [/^\/radio(\/|$)/, radio as Handler],
   [/^\/data(\/|$)/, data as Handler],
+  [/^\/halsa(\/|$)/, halsa as Handler],
 ];
 /** Sådant som hämtas utan kaka (hemskärmsikonen, telefonernas Genvägar med egen nyckel). */
 const OPEN = /^\/(manifest\.webmanifest$|icons\/|plats\/rapport\/|hem\/g\/)/;
@@ -136,12 +138,20 @@ export class HomeStore extends DurableObject<Env> implements Backend {
     const g = globalThis as unknown as Record<string, (at: number | null) => Promise<void>>;
     g.__hemSchedule = (at) => this.plan('hem', at);
     g.__psSchedule = (at) => this.plan('ps', at);
+    // Kopplingarnas hälsa: kom igång första gången panelen frågar, sedan var tredje timme av sig själv.
+    g.__halsaSchedule = async (at) => {
+      if (!(await this.ctx.storage.get('__next:halsa'))) await this.plan('halsa', at);
+    };
   }
   /** Spara när en del vill väckas, och ställ väckningen på den som kommer först. */
-  private async plan(kind: 'hem' | 'ps', at: number | null): Promise<void> {
+  private async plan(kind: 'hem' | 'ps' | 'halsa', at: number | null): Promise<void> {
     if (at) await this.ctx.storage.put(`__next:${kind}`, at);
     else await this.ctx.storage.delete(`__next:${kind}`);
-    const all = [(await this.ctx.storage.get('__next:hem')) as number | undefined, (await this.ctx.storage.get('__next:ps')) as number | undefined].filter((x): x is number => !!x);
+    const all: number[] = [];
+    for (const k of ['hem', 'ps', 'halsa']) {
+      const v = (await this.ctx.storage.get(`__next:${k}`)) as number | undefined;
+      if (v) all.push(v);
+    }
     if (all.length) await this.ctx.storage.setAlarm(Math.max(Math.min(...all), Date.now() + 1000));
     else await this.ctx.storage.deleteAlarm();
   }
@@ -159,6 +169,8 @@ export class HomeStore extends DurableObject<Env> implements Backend {
       await vaktPlanerad(next);
       await this.plan('ps', next);
     }
+    const halsaNext = (await this.ctx.storage.get('__next:halsa')) as number | undefined;
+    if (halsaNext && halsaNext <= now) await this.plan('halsa', await halsaTick().catch(() => Date.now() + TICK_MS));
   }
   async fetch(req: Request): Promise<Response> {
     this.inside();

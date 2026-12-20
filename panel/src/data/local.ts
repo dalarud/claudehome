@@ -18,6 +18,7 @@
 // Allt sparas i webbläsarens localStorage på den här enheten.
 
 import { DataSync, setAktivSync } from './sync';
+import { narText, nastaPush, pushTitel, type Koppling, type KopplingId } from '../../netlify/lib/halsa';
 import type { BetaContentBlock, BetaMessageParam, BetaToolResultBlockParam } from '@anthropic-ai/sdk/resources/beta/messages/messages';
 import {
   buildPlan, changeText, codes as planCodes, DEFAULT_HOUSE, DEFAULT_ROOMS, DEFAULT_SETTINGS as PLAN_SETTINGS, describeRule,
@@ -202,6 +203,8 @@ interface Persisted {
   hemkomstGjord?: string[];
   /** Senaste PlayStation-ändringen som skrivits i Dagboken. */
   psLoggAt?: number;
+  /** Kopplingsvarningar som redan sagts på Hem och i Dagboken (se nastaPush). */
+  halsaSagt?: string[];
   notice?: { text: string; at: number; who: string } | null;
 }
 
@@ -287,6 +290,9 @@ export class LocalBackend extends Backend {
   private nowEst: Estimate | null = null;
   private secTimer?: number;
   private sync: DataSync;
+  /** Kopplingarnas hälsa från servern (/halsa). */
+  private halsa: Koppling[] = [];
+  private halsaPolledAt = 0;
   private unsubLayout?: () => void;
   private lastHour = -1;
   private lastMinute = -1;
@@ -494,7 +500,10 @@ export class LocalBackend extends Backend {
     this.unsubLayout = onLayout(() => this.sync.changed());
     void this.sync.start();
     // Speltiden ändrad någonstans på panelen: in i Dagboken direkt.
-    window.addEventListener?.('ch-ps', () => void this.pollPs());
+    window.addEventListener?.('ch-ps', () => {
+      void this.pollPs();
+      void this.pollHalsa();
+    });
     await this.fetchAll();
     this.ensureSpelTv();
     this.refreshState();
@@ -562,6 +571,7 @@ export class LocalBackend extends Backend {
     // Pågående resor: även när skärmen vilar, så att hemkomsten blir av.
     if (now.getTime() - this.tripsPolledAt > (this.trips.length ? 20_000 : 60_000)) void this.pollTrips();
     if (now.getTime() - this.psPolledAt > 60_000) void this.pollPs();
+    if (now.getTime() - this.halsaPolledAt > 10 * 60_000) void this.pollHalsa();
     // Larmet: tätt när det är larmat, så att telefonens beslut syns direkt.
     const armed = this.p.alarm !== 'disarmed' || this.state.alarm === 'pending' || this.state.alarm === 'triggered';
     if (now.getTime() - this.larmPolledAt > (armed ? 5_000 : 30_000)) void this.pollLarm();
@@ -781,6 +791,7 @@ export class LocalBackend extends Backend {
       ...(!codeSet ? [{ id: 'code', text: 'Ingen larmkod vald', action: 'Inställningar' }] : []),
       ...(this.priceError ? [{ id: 'price', text: `Elpriset: ${this.priceError.toLowerCase()}`, action: 'Försök igen' }] : []),
       ...this.deviceIssues(devices),
+      ...this.halsa.filter((k) => k.lage !== 'ok').map((k) => ({ id: `halsa-${k.id}`, text: k.text.split('. ')[0], action: 'Kopplingar' })),
     ];
     return {
       vakt: {
@@ -895,7 +906,10 @@ export class LocalBackend extends Backend {
 
   private sourceStatus(now: Date): SourceStatus[] {
     const model = this.cfg.model.replace('claude-', '').replace(/-(\d)-(\d)$/, ' $1.$2');
-    return [
+    const ids: Record<string, KopplingId> = { SmartThings: 'st', 'DEFA-laddaren': 'defa', 'Musik (Spotify)': 'spotify', 'Bilen (Kia)': 'kia', Trafikverket: 'resa', PlayStation: 'ps' };
+    // compose körs en gång i konstruktorn innan synken finns.
+    const sync = this.sync?.status ?? { lage: 'startar' };
+    const lista: SourceStatus[] = [
       { name: `Elpris ${this.cfg.priceArea}`, ok: !!this.today, state: this.today ? `Hämtat ${hhmm(new Date(this.priceAt || now))} · elprisetjustnu.se` : this.priceError || 'Hämtar …' },
       { name: 'Väder', ok: !!this.weather, state: this.weather ? `${this.cfg.place} · ${deg(this.weather.now ?? 0)}, ${weatherWord(this.weather.code)}` : this.weatherError || 'Hämtar …' },
       { name: 'Claude', ok: !!this.cfg.apiKey, state: this.cfg.apiKey ? `${model[0].toUpperCase()}${model.slice(1)} · egen nyckel` : 'Ingen API-nyckel' },
@@ -910,8 +924,13 @@ export class LocalBackend extends Backend {
       { name: 'PlayStation', ok: this.psInfo.configured && !this.psInfo.expired && !this.psInfo.error, state: !this.psInfo.available ? 'Bara på den publicerade panelen' : !this.psInfo.configured ? 'Speltid för barnen (inofficiellt)' : this.psInfo.expired ? 'Inloggningen har gått ut' : this.psInfo.error || 'Speltid i dag, ge och ta tid' },
       { name: 'Dreame och Nest', ok: (this.p.devices ?? []).some((d) => d.via === 'genvag'), state: 'Kortkommandon på iPaden' },
       { name: 'Larm och telefoner', ok: !!this.cfg.alarmCodeHash && this.larmInfo.phones.length > 0, state: !this.cfg.alarmCodeHash ? 'Ingen kod vald' : `${this.cfg.camera ? 'Kameran vakar när det är larmat' : 'Utan kamera'} · ${this.larmInfo.phones.length ? (this.larmInfo.phones.length === 1 ? 'en telefon får notiser' : this.larmInfo.phones.length + ' telefoner får notiser') : 'ingen telefon får notiser än'}` },
-      { name: 'Lagring', ok: true, state: 'Bara på den här enheten' },
+      {
+        name: 'Lagring',
+        ok: sync.lage === 'ok' || sync.lage === 'skickar',
+        state: sync.lage === 'av' ? 'Bara på den här enheten' : sync.lage === 'utan-nat' ? 'Servern svarar inte · sparas här så länge' : sync.lage === 'startar' ? 'Kontaktar servern …' : 'På servern · delas av alla skärmar',
+      },
     ];
+    return lista.map((x) => (ids[x.name] ? { ...x, ...(this.halsaRad(ids[x.name]) ?? {}) } : x));
   }
 
   // ---- maskiner och föremål ---------------------------------------------------
@@ -1013,6 +1032,42 @@ export class LocalBackend extends Backend {
     if (!run) return null;
     const done = run.note.match(/Klar (\d\d:\d\d)/)?.[1];
     return `${run.name.replace(/(maskinen|en)$/, '')} ${done ? 'klar ' + done : run.state.toLowerCase()}`;
+  }
+
+  /** Inloggningar som går ut eller slutat fungera. Läser bara det servern redan vet. */
+  private async pollHalsa(): Promise<void> {
+    this.halsaPolledAt = Date.now();
+    try {
+      const res = await this.fetcher('/halsa', { cache: 'no-store', credentials: 'same-origin' });
+      if (!res.ok) return;
+      const b = (await res.json()) as { kopplingar?: Koppling[] };
+      if (!Array.isArray(b.kopplingar)) return;
+      this.halsa = b.kopplingar;
+    } catch {
+      return;
+    }
+    const now = Date.now();
+    const sagt = this.p.halsaSagt ?? [];
+    const nya = this.halsa.map((k) => [k, nastaPush(k, now)] as const).filter(([, steg]) => steg && !sagt.includes(steg));
+    if (nya.length) {
+      this.mut((p) => {
+        for (const [k] of nya) this.log(k.text, 'Kopplingar');
+        const [k] = nya[nya.length - 1];
+        // Kort på Hem; hela texten står i Dagboken och under Kopplingar.
+        p.notice = { text: `${pushTitel(k, now)}. Förnya under Kopplingar › ${k.namn}.`, at: now, who: 'Kopplingar' };
+        p.halsaSagt = [...sagt, ...nya.map(([, steg]) => steg!)].slice(-60);
+      });
+    } else this.refreshState();
+  }
+
+  /** Läget för en koppling i listan under Kopplingar, när den går ut eller inte fungerar. */
+  private halsaRad(id: KopplingId): { ok?: false; state: string } | null {
+    const k = this.halsa.find((x) => x.id === id);
+    if (!k || k.lage === 'ok') return null;
+    // Fungerar fortfarande: bara texten varnar (kopplingen används som vanligt tills den gått ut).
+    if (k.lage === 'snart') return { state: `Inloggningen går ut ${k.till ? narText(k.till, Date.now()) : 'snart'}` };
+    if (k.lage === 'ute') return { ok: false, state: 'Inloggningen har gått ut' };
+    return { ok: false, state: k.text.split('. ')[0] };
   }
 
   private stState(): string {
@@ -3034,6 +3089,7 @@ export class LocalBackend extends Backend {
       void this.fetchAll();
     },
     recheck: (what) => {
+      void this.pollHalsa();
       if (what === 'spotify') void this.pollMusic(true);
       else if (what === 'smartthings') void this.pollSmartThings(true);
       else if (what === 'defa') void this.pollDefa(true);

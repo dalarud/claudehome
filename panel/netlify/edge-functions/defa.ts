@@ -14,6 +14,7 @@
 //          action: start | stop | current (value = ampere) | eco (value = true/false)
 
 import { getStore } from '@netlify/blobs';
+import { noteraFel } from '../lib/halsa-fel';
 
 const API = 'https://prod.cloudcharge.se/services/user';
 // Samma appidentitet som DEFA Power-appen (öppet i ha-defa-power).
@@ -70,7 +71,11 @@ async function call<T>(path: string, init: { method?: string; body?: unknown; au
   } catch {
     data = text;
   }
-  if (res.status === 401) throw new DefaError('DEFA-inloggningen har gått ut. Logga in igen med en ny sms-kod.', 401);
+  if (res.status === 401) {
+    if (init.auth) await noteraFel('defa', 'DEFA-inloggningen har gått ut');
+    throw new DefaError('DEFA-inloggningen har gått ut. Logga in igen med en ny sms-kod.', 401);
+  }
+  if (res.ok && init.auth) await noteraFel('defa', null);
   if (!res.ok) throw new DefaError(`DEFA svarade ${res.status}${typeof data === 'string' && data ? ': ' + data.slice(0, 120) : ''}`, res.status >= 500 ? 502 : res.status);
   return { data: data as T, res };
 }
@@ -190,6 +195,7 @@ async function handle(request: Request): Promise<Response> {
     if (!data?.id || !data?.token) return json({ error: 'DEFA svarade utan inloggning.' }, 502);
     const saved: Auth = { userId: String(data.id), token: String(data.token), phone: pending.phone, cookie: cookiesFrom(res) || pending.cookie, saved: Date.now() };
     await s.setJSON('auth', saved);
+    await noteraFel('defa', null);
     await s.delete('pending');
     await s.delete('cps');
     // Laddarna hämtas i bakgrunden så att inloggningen svarar direkt.
@@ -200,6 +206,7 @@ async function handle(request: Request): Promise<Response> {
   if (path === '/login' && request.method === 'DELETE') {
     if (auth) await call('/logout', { method: 'POST', auth }).catch(() => undefined);
     await s.delete('auth');
+    await noteraFel('defa', null);
     await s.delete('cps');
     await s.delete('pending');
     return json({ ok: true });
