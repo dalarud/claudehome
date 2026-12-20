@@ -45,6 +45,27 @@ const SVAR_MS = 45_000;
 
 const LADDAR = 'ch-rost-laddar';
 
+type Igenkanning = {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  start(): void;
+  stop(): void;
+  abort(): void;
+  onresult: ((e: { resultIndex: number; results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null;
+  onend: (() => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
+  onspeechstart: (() => void) | null;
+};
+type IgenkanningKlass = new () => Igenkanning;
+
+/** iPadens egen taligenkänning (samma som diktering). Whisper i Safari kraschar iPaden (för lite minne). */
+function appleTal(): IgenkanningKlass | null {
+  if (typeof window === 'undefined' || !isIOS()) return null;
+  const w = window as unknown as { SpeechRecognition?: IgenkanningKlass; webkitSpeechRecognition?: IgenkanningKlass };
+  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
+
 export class Rost {
   status: RostStatus = { lage: 'av', hort: '', info: '', laddat: 0 };
   private worker: Worker | null = null;
@@ -58,6 +79,10 @@ export class Rost {
   private vantarTill = 0;
   private fragadAt = 0;
   private pratarTill = 0;
+  private sr: Igenkanning | null = null;
+  private srText = '';
+  private srTimer = 0;
+  private srOmstart = 0;
   private lyssnare = new Set<(s: RostStatus) => void>();
 
   private modell: RostModell | null = null;
@@ -77,6 +102,8 @@ export class Rost {
   /** Starta (måste ske i ett tryck: mikrofonen och ljudet låses upp då). nyStart: användaren bad uttryckligen om ett nytt försök. */
   async start(modell: RostModell, nyStart = false): Promise<void> {
     if (this.ctx) return;
+    const Apple = appleTal();
+    if (Apple) return this.startaApple(Apple);
     // Krascher medan modellen laddas (för lite minne) syns som en markering som aldrig togs bort.
     let krascher = 0;
     try {
@@ -140,7 +167,96 @@ export class Rost {
     this.worker.postMessage({ typ: 'ladda', modell: MODELLER[modell].id, gpu: !isIOS() });
   }
 
+  private startaApple(Apple: IgenkanningKlass): void {
+    diag('röst start', 'iPadens taligenkänning');
+    localStorage.removeItem(LADDAR);
+    try {
+      if ('speechSynthesis' in window) speechSynthesis.speak(Object.assign(new SpeechSynthesisUtterance(' '), { volume: 0 }));
+      const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      this.ctx = new Ctx(); // för pipen
+      void this.ctx.resume();
+    } catch {
+      /* utan pip */
+    }
+    const sr = new Apple();
+    sr.lang = 'sv-SE';
+    sr.continuous = true;
+    sr.interimResults = true;
+    this.sr = sr;
+    this.srText = '';
+    sr.onspeechstart = () => {
+      const l = this.status.lage;
+      if (Date.now() >= this.pratarTill && (l === 'lyssnar' || l === 'vantar')) this.satt({ lage: 'hor' });
+    };
+    sr.onresult = (e) => {
+      let t = '';
+      for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript;
+      this.srText = t;
+      clearTimeout(this.srTimer);
+      // Safari säger sällan "klart": när texten stått still en stund räknas den som en mening.
+      this.srTimer = window.setTimeout(() => this.appleKlar(), 1100);
+    };
+    sr.onerror = (e) => {
+      diag('röst fel', `iPadens taligenkänning: ${e.error}`);
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+        this.sr = null;
+        this.satt({ lage: 'fel', info: 'Taligenkänningen nekades. Tillåt Mikrofon och Taligenkänning för panelen i iPadens inställningar, och slå på Diktering under Allmänt → Tangentbord.' });
+      }
+    };
+    sr.onend = () => {
+      if (this.sr !== sr) return;
+      // Den slutar av sig själv efter en stund: starta om direkt.
+      this.srOmstart++;
+      if (this.srOmstart % 100 === 0) diag('röst', `iPadens taligenkänning har startats om ${this.srOmstart} gånger`);
+      window.setTimeout(() => {
+        if (this.sr !== sr) return;
+        try {
+          sr.start();
+        } catch (err) {
+          diag('röst fel', `omstart: ${String(err).slice(0, 100)}`);
+          this.satt({ lage: 'fel', info: 'Mikrofonen stängdes. Tryck på mikrofonen för att starta den igen.' });
+        }
+      }, 250);
+    };
+    try {
+      sr.start();
+    } catch (err) {
+      diag('röst fel', String(err).slice(0, 120));
+      this.sr = null;
+      this.satt({ lage: 'fel', info: `Taligenkänningen gick inte att starta (${err instanceof Error ? err.message : err}).` });
+      return;
+    }
+    window.setTimeout(vakna, 500);
+    this.satt({ lage: 'lyssnar', info: 'Säg ”Hej Claude” och sedan vad du vill.', laddat: 1, enhet: 'iPadens taligenkänning' });
+    diag('röst klar', 'iPadens taligenkänning');
+  }
+
+  private appleKlar(): void {
+    const t = this.srText.trim();
+    this.srText = '';
+    // Börja om, så att nästa mening inte hänger ihop med den här.
+    try {
+      this.sr?.abort();
+    } catch {
+      /* startas om i onend */
+    }
+    if (this.status.lage === 'hor') this.satt({ lage: this.vantarTill > Date.now() ? 'vantar' : 'lyssnar' });
+    if (!t || Date.now() < this.pratarTill) return;
+    this.satt({ senast: t });
+    this.hantera(t);
+  }
+
   stop(): void {
+    if (this.sr) {
+      const sr = this.sr;
+      this.sr = null;
+      clearTimeout(this.srTimer);
+      try {
+        sr.abort();
+      } catch {
+        /* redan stoppad */
+      }
+    }
     if (this.ctx) diag('röst stopp');
     this.nod?.disconnect();
     this.strom?.getTracks().forEach((t) => t.stop());
@@ -157,7 +273,7 @@ export class Rost {
 
   /** Lyssna efter kommandot direkt, utan "Hej Claude" (tryck på mikrofonen). */
   lyssnaNu(): void {
-    if (!this.worker || this.status.lage === 'laddar' || this.status.lage === 'fel') return;
+    if ((!this.worker && !this.sr) || this.status.lage === 'laddar' || this.status.lage === 'fel') return;
     this.vanta();
   }
 

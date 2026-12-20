@@ -89,6 +89,18 @@ i stället en stor knapp och säger till. Mikrofonen i headern visar läget, och
 lyssnar direkt, utan väckningsordet. iPaden frågar om mikrofonen. Efter en omladdning startar
 den vid första trycket, eftersom Safari kräver det.
 
+**På iPad används iPadens egen taligenkänning** (samma som diktering, `SpeechRecognition` i
+Safari) i stället för Whisper. Whisper i Safari kraschade appen på iPaden av minnesbrist, även
+den minsta modellen och även på processorn. Ljudet går då via Apples taligenkänning. Den
+lyssnar hela tiden, startas om när den stannar och räknar en mening som klar när texten stått
+still i drygt en sekund. Därefter samma väckningsord och samma ruta som ovan. Kräver att
+Diktering är på (Inställningar › Allmänt › Tangentbord). På andra enheter används Whisper. Där
+hämtas modellen och motorn via panelens egen server (`cloudflare/modell.ts`, `/hf/` och `/ort/`),
+eftersom vissa nät stoppar huggingface.co och jsDelivr. Om en laddning kraschar appen provar
+panelen den snabba modellen och pausar sedan rösten (`ch-rost-laddar` i localStorage).
+Felsökning: `/diag` tar emot korta händelser från panelen (skärm, röst, omstarter) och visar
+de senaste 400; de senaste syns också under Inställningar › Skärmen.
+
 **Veckan** (`panel/src/data/vecka.ts`). Söndag kväll efter 19 räknar panelen ihop de senaste
 sju dagarna ur Dagboken och lagringen: rutiner som körts, saker Claude gjort efter ja, det som
 ångrats, speltid, maskinstarter, värmeplanens beräknade besparing (skuggläge) och kopplingar
