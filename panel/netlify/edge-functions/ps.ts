@@ -11,13 +11,13 @@
 //   GET    /ps/status                → { configured, refreshExp, members }
 //   PUT    /ps/nyckel {npsso}        → logga in (npsso byts mot nycklar)
 //   DELETE /ps/nyckel                → logga ut
-//   GET    /ps/barn[?farsk]          → { barn: Child[], at }
-//   POST   /ps/tid {memberId, accountId, minuter, vem}   (+/- i kvartar)
+//   GET    /ps/barn[?farsk|?snabb]   → { barn: Child[], at }
+//   POST   /ps/tid {memberId, accountId, minuter, vem}   (+/- i kvartar) → { ok, entry, barn }
 //   POST   /ps/tid {memberId, accountId, satt, vem}      (ångra: sätt tillbaka)
 //   GET    /ps/logg?efter=ms         → ändringar för panelens Dagbok
 
 import { getStore } from '@netlify/blobs';
-import { formatPt, nextLimit, todayLimit, usedToday, type Child, type Playtime } from '../lib/ps';
+import { nextLimit, sonyVarde, todayLimit, tolkaSvar, usedToday, type Child, type Playtime, type SonySatt } from '../lib/ps';
 
 const AUTHORIZE = 'https://ca.account.sony.com/api/authz/v3/oauth/authorize';
 const TOKEN = 'https://ca.account.sony.com/api/authz/v3/oauth/token';
@@ -55,10 +55,10 @@ class PsError extends Error {
   }
 }
 
-// Högst ett anrop var tredje sekund mot Sony, som appen.
+// Lugnt tempo mot Sony: högst ett anrop per 1,2 sekunder.
 let lastCall = 0;
 async function gap() {
-  const wait = lastCall + 3000 - Date.now();
+  const wait = lastCall + 1200 - Date.now();
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   lastCall = Date.now();
 }
@@ -138,7 +138,16 @@ async function gql<T = Record<string, any>>(op: keyof typeof OPS, variables: Rec
   throw new PsError('Sony godtar inte inloggningen.', 401);
 }
 
-async function members(): Promise<Member[]> {
+/** Familjen ändras sällan: spara listan i sex timmar. */
+async function members(fresh = false): Promise<Member[]> {
+  const c = (await store().get('medlemmar', { type: 'json' })) as { list: Member[]; at: number } | null;
+  if (c && !fresh && Date.now() - c.at < 6 * 3600_000) return c.list;
+  const list = await membersFromSony();
+  await store().setJSON('medlemmar', { list, at: Date.now() });
+  return list;
+}
+
+async function membersFromSony(): Promise<Member[]> {
   const d = await gql<{ familyMembers?: { id: string; identity?: Record<string, any> }[] }>('ohanaGetFamilyMembers', {});
   return (d.familyMembers ?? [])
     .filter((m) => String(m.identity?.familyRole ?? '').toUpperCase() === 'CHILD')
@@ -169,28 +178,84 @@ async function children(): Promise<Child[]> {
     const p = pres.childPresences?.find((x) => String(x.accountId) === m.accountId);
     let fel: string | undefined;
     const pt = await playtime(m.accountId).catch((e: Error) => ((fel = e.message), null));
-    const lim = todayLimit(pt);
-    const used = usedToday(pt);
-    const t = p?.nowPlayingTitle?.title;
-    out.push({
-      ...m,
-      online: String(p?.onlineStatus ?? '').toUpperCase() === 'ONLINE',
-      spelar: t?.name ? { titel: String(t.name), plattform: String(t.platform ?? p?.lastPlatform ?? '') } : null,
-      senast: p?.lastOnlineDate,
-      gransMin: lim.sec === null ? null : Math.round(lim.sec / 60),
-      idag: lim.once,
-      anvMin: Math.round(used / 60),
-      kvarMin: lim.sec === null ? null : Math.max(0, Math.round((lim.sec - used) / 60)),
-      slutAtgard: pt?.limitSettings?.onLimitReached,
-      ...(fel ? { fel } : {}),
-    });
+    out.push(buildChild(m, p, pt, fel));
   }
   return out;
 }
 
-async function cachedChildren(fresh: boolean): Promise<{ barn: Child[]; at: number }> {
+type Presence = Record<string, any> | undefined;
+function buildChild(m: Member, p: Presence, pt: Playtime | null, fel?: string): Child {
+  const lim = todayLimit(pt);
+  const used = usedToday(pt);
+  const t = p?.nowPlayingTitle?.title;
+  return {
+    ...m,
+    online: String(p?.onlineStatus ?? '').toUpperCase() === 'ONLINE',
+    spelar: t?.name ? { titel: String(t.name), plattform: String(t.platform ?? p?.lastPlatform ?? '') } : null,
+    senast: p?.lastOnlineDate,
+    gransMin: lim.sec === null ? null : Math.round(lim.sec / 60),
+    idag: lim.once,
+    anvMin: Math.round(used / 60),
+    kvarMin: lim.sec === null ? null : Math.max(0, Math.round((lim.sec - used) / 60)),
+    slutAtgard: pt?.limitSettings?.onLimitReached,
+    ...(fel ? { fel } : {}),
+  };
+}
+
+/** Veckoschemats gräns i dag (utan dagens ändring), sekunder. */
+function scheduleLimit(pt: Playtime): number | null {
+  const rest = { ...pt, limitSettings: { ...pt.limitSettings, limits: (pt.limitSettings?.limits ?? []).filter((l) => l.recurrence?.toUpperCase() !== 'ONCE') } };
+  return rest.limitSettings.limits.length ? todayLimit(rest).sec : null;
+}
+
+async function send(memberId: string, value: string): Promise<void> {
+  const d = await gql<{ updateTodaysPlaytimeLimit?: { success?: boolean } }>('updateTodaysPlaytimeLimit', { familyMemberId: memberId, playtimeDurationChange: value });
+  if (d.updateTodaysPlaytimeLimit?.success === false) throw new PsError('Sony tog inte emot ändringen.');
+}
+
+/**
+ * Sätt dagens gräns till `mal` sekunder och kontrollera hos Sony att det blev så.
+ * Tolkar Sony värdet på det andra sättet rättar panelen direkt och kommer ihåg det.
+ */
+async function setToday(memberId: string, accountId: string, mal: number): Promise<{ fore: number | null; efter: number | null; pt: Playtime; rattat: boolean }> {
+  let satt: SonySatt = ((await store().get('satt', { type: 'json' })) as { satt?: SonySatt } | null)?.satt ?? 'delta';
+  const pt0 = await playtime(accountId);
+  const fore = todayLimit(pt0).sec;
+  if (fore === mal) return { fore, efter: fore, pt: pt0, rattat: false };
+  await send(memberId, sonyVarde(satt, fore, mal));
+  let pt = await playtime(accountId);
+  let efter = todayLimit(pt).sec;
+  if (efter === fore) {
+    // Sony kan ligga en stund efter.
+    pt = await playtime(accountId);
+    efter = todayLimit(pt).sec;
+  }
+  const t = tolkaSvar(satt, fore, mal, efter);
+  // Oförändrad gräns utan någon ändring för i dag: Sony har inte tagit emot den än, inget att lära.
+  if (t.annatSatt && efter === fore && !todayLimit(pt).once) t.annatSatt = false;
+  let rattat = false;
+  if (!t.ok && t.annatSatt) {
+    satt = satt === 'delta' ? 'absolut' : 'delta';
+    await store().setJSON('satt', { satt, lart: Date.now() });
+    await send(memberId, sonyVarde(satt, efter, mal));
+    pt = await playtime(accountId);
+    efter = todayLimit(pt).sec;
+    rattat = true;
+  }
+  return { fore, efter, pt, rattat };
+}
+
+/** Lägg in ett barn i det sparade läget, så att nästa hämtning går snabbt. */
+async function patchCache(c: Child): Promise<void> {
+  const cur = (await store().get('barn', { type: 'json' })) as { barn: Child[]; at: number } | null;
+  if (!cur) return;
+  await store().setJSON('barn', { barn: cur.barn.map((x) => (x.memberId === c.memberId ? { ...c, online: x.online, spelar: x.spelar, senast: x.senast } : x)), at: cur.at });
+}
+
+/** `snabb`: ge det sparade läget direkt, hur gammalt det än är (panelen hämtar färskt efteråt). */
+async function cachedChildren(fresh: boolean, snabb = false): Promise<{ barn: Child[]; at: number }> {
   const c = (await store().get('barn', { type: 'json' })) as { barn: Child[]; at: number } | null;
-  if (c && !fresh && Date.now() - c.at < 60_000) return c;
+  if (c && !fresh && (snabb || Date.now() - c.at < 60_000)) return c;
   const v = { barn: await children(), at: Date.now() };
   await store().setJSON('barn', v);
   return v;
@@ -213,6 +278,7 @@ async function handle(req: Request): Promise<Response> {
     const a = await login(npsso);
     await store().setJSON('auth', a);
     await store().delete('barn');
+    await store().delete('medlemmar');
     try {
       const ms = await members();
       return json({ ok: true, barn: ms.map((m) => m.namn) });
@@ -224,6 +290,7 @@ async function handle(req: Request): Promise<Response> {
   if (path === '/nyckel' && req.method === 'DELETE') {
     await store().delete('auth');
     await store().delete('barn');
+    await store().delete('medlemmar');
     return json({ ok: true });
   }
   // Felsökning: Sonys rådata för speltiden (bara läsning).
@@ -247,7 +314,7 @@ async function handle(req: Request): Promise<Response> {
     const pres = await gql('ohanaGetChildPresences', { accountIds: ms.map((m) => m.accountId), includeNowPlaying: true }).catch((e: Error) => ({ fel: e.message }));
     return json({ nu: new Date().toISOString(), barn: out, presence: pres });
   }
-  if (path === '/barn' && req.method === 'GET') return json(await cachedChildren(url.searchParams.has('farsk')));
+  if (path === '/barn' && req.method === 'GET') return json(await cachedChildren(url.searchParams.has('farsk'), url.searchParams.has('snabb')));
   if (path === '/logg' && req.method === 'GET') {
     const after = Number(url.searchParams.get('efter') ?? 0);
     const list = ((await store().get('logg', { type: 'json' })) ?? []) as Logg[];
@@ -261,26 +328,30 @@ async function handle(req: Request): Promise<Response> {
     const delta = Number(b.minuter);
     const undo = b.satt !== undefined;
     if (!undo && (!Number.isFinite(delta) || delta === 0 || Math.abs(delta) > 240)) return json({ error: 'Ogiltig tid.' }, 400);
-    // Läs alltid gränsen färskt: Sonys ändring sätter dagens gräns, den lägger inte till.
-    const pt = await playtime(accountId);
-    const lim = todayLimit(pt);
-    const before = lim.sec;
-    const target = undo ? (b.satt === null ? 0 : Math.max(0, Math.round(Number(b.satt)) * 60)) : nextLimit(before, delta);
-    const d = await gql<{ updateTodaysPlaytimeLimit?: { success?: boolean } }>('updateTodaysPlaytimeLimit', { familyMemberId: memberId, playtimeDurationChange: target ? formatPt(target) : 'PT0M' });
-    if (d.updateTodaysPlaytimeLimit?.success === false) throw new PsError('Sony tog inte emot ändringen.');
-    const ms = ((await store().get('barn', { type: 'json' })) as { barn: Child[] } | null)?.barn ?? [];
-    const namn = ms.find((m) => m.memberId === memberId)?.namn ?? 'Barnet';
+    // Utgå alltid från det Sony visar nu, och räkna fram dagens nya gräns.
+    const pt0 = await playtime(accountId);
+    const before = todayLimit(pt0).sec;
+    const mal = undo ? (b.satt === null ? (scheduleLimit(pt0) ?? 0) : Math.max(15 * 60, Math.round(Number(b.satt)) * 60)) : nextLimit(before, delta);
+    const r = await setToday(memberId, accountId, mal);
+    const ms = await members();
+    const m = ms.find((x) => x.memberId === memberId);
+    const namn = m?.namn ?? 'Barnet';
     const vem = String(b.vem ?? 'Panelen').slice(0, 40);
-    const efterMin = Math.round(target / 60);
     const foreMin = before === null ? null : Math.round(before / 60);
-    const text = undo
-      ? `${namn}: speltiden i dag återställd till ${target ? minText(efterMin) : 'veckoschemat'}.`
-      : `${namn}: speltiden i dag ${delta > 0 ? 'ökad' : 'minskad'} från ${minText(foreMin)} till ${minText(efterMin)}.`;
-    const entry: Logg = { id: crypto.randomUUID(), at: Date.now(), text, vem, memberId, accountId, fore: foreMin, efter: efterMin, angra: lim.once && foreMin ? foreMin : null };
+    const malMin = Math.round(mal / 60);
+    const efterMin = r.efter === null ? null : Math.round(r.efter / 60);
+    const blev = efterMin === malMin;
+    const text = !blev
+      ? `${namn}: speltiden skulle bli ${minText(malMin)} i dag, men Sony visar ${minText(efterMin)}. Kontrollera i PS Family-appen.`
+      : undo
+        ? `${namn}: speltiden i dag återställd till ${minText(malMin)}${b.satt === null ? ' (veckoschemat)' : ''}.`
+        : `${namn}: speltiden i dag ${delta > 0 ? 'ökad' : 'minskad'} från ${minText(foreMin)} till ${minText(malMin)}.${r.rattat ? ' (Panelen rättade hur den pratar med Sony.)' : ''}`;
+    const entry: Logg = { id: crypto.randomUUID(), at: Date.now(), text, vem, memberId, accountId, fore: foreMin, efter: efterMin ?? 0, angra: foreMin };
     const list = ((await store().get('logg', { type: 'json' })) ?? []) as Logg[];
     await store().setJSON('logg', [...list, entry].slice(-50));
-    await store().delete('barn');
-    return json({ ok: true, entry });
+    const barn = m ? buildChild(m, undefined, r.pt) : undefined;
+    if (barn) await patchCache(barn);
+    return json({ ok: blev, entry, barn });
   }
   return json({ error: 'Okänd adress.' }, 404);
 }

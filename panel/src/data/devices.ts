@@ -12,8 +12,8 @@
 // Den här filen är ren logik utan nätverk, så att den går att testa.
 
 export type DeviceKind =
-  | 'tvatt' | 'tork' | 'disk' | 'dammsugare' | 'grasklippare' | 'hogtalare' | 'tv' | 'laddare' | 'bil' | 'lampa' | 'uttag' | 'annat' | 'foremal';
-export type DeviceVia = 'smartthings' | 'defa' | 'kia' | 'genvag' | 'manuell';
+  | 'tvatt' | 'tork' | 'disk' | 'dammsugare' | 'grasklippare' | 'hogtalare' | 'tv' | 'laddare' | 'bil' | 'spelkonsol' | 'lampa' | 'uttag' | 'annat' | 'foremal';
+export type DeviceVia = 'smartthings' | 'defa' | 'kia' | 'ps' | 'genvag' | 'manuell';
 
 export interface Shortcut {
   /** Knappens text, t.ex. "Starta". */
@@ -55,6 +55,7 @@ export const KINDS: Record<DeviceKind, { label: string; actions: string[]; servi
   tv: { label: 'Tv', actions: ['Slå på', 'Stäng av'] },
   laddare: { label: 'Elbilsladdare', actions: ['Starta', 'Stoppa'] },
   bil: { label: 'Bil', actions: [], service: [365, 'Service hos Kia'] },
+  spelkonsol: { label: 'Spelkonsol', actions: [] },
   lampa: { label: 'Lampa', actions: ['Tänd', 'Släck'] },
   uttag: { label: 'Uttag', actions: ['Slå på', 'Stäng av'] },
   annat: { label: 'Annan maskin', actions: ['Starta'] },
@@ -65,6 +66,7 @@ export const VIA_LABEL: Record<DeviceVia, string> = {
   smartthings: 'SmartThings',
   defa: 'DEFA Power',
   kia: 'Kia Connect',
+  ps: 'PlayStation Family',
   genvag: 'Kortkommandon på iPaden',
   manuell: 'Bara i listan',
 };
@@ -72,7 +74,7 @@ export const VIA_LABEL: Record<DeviceVia, string> = {
 /** Rimligt rum när tillverkaren inte säger något. */
 export const DEFAULT_ROOM: Partial<Record<DeviceKind, string>> = {
   tvatt: 'Tvättstugan', tork: 'Tvättstugan', disk: 'Köket', tv: 'Vardagsrummet', laddare: 'Uppfarten', bil: 'Uppfarten',
-  grasklippare: 'Trädgården', dammsugare: 'Nedervåningen', hogtalare: 'Köket',
+  grasklippare: 'Trädgården', dammsugare: 'Nedervåningen', hogtalare: 'Köket', spelkonsol: 'Spelrummet',
 };
 
 /** Ordning för rummen i Hemmet: de vanliga först, sedan i bokstavsordning. */

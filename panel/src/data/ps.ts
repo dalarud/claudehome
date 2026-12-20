@@ -49,15 +49,16 @@ export class PsClient {
   logout(): Promise<{ ok: boolean }> {
     return this.call('/ps/nyckel', { method: 'DELETE' });
   }
-  children(fresh = false): Promise<{ barn: PsChild[]; at: number }> {
-    return this.call(`/ps/barn${fresh ? '?farsk' : ''}`);
+  /** `fresh`: hämta från Sony nu. `snabb`: det sparade läget direkt, hur gammalt det än är. */
+  children(fresh = false, snabb = false): Promise<{ barn: PsChild[]; at: number }> {
+    return this.call(`/ps/barn${fresh ? '?farsk' : snabb ? '?snabb' : ''}`);
   }
-  /** Ge (+) eller ta (−) tid i dag, i kvartar. */
-  change(c: PsChild, minuter: number, vem: string): Promise<{ ok: boolean; entry: PsLogg }> {
+  /** Ge (+) eller ta (−) tid i dag, i kvartar. `ok` = Sony visar den nya gränsen; `barn` = läget efteråt. */
+  change(c: PsChild, minuter: number, vem: string): Promise<{ ok: boolean; entry: PsLogg; barn?: PsChild }> {
     return this.call('/ps/tid', { method: 'POST', body: JSON.stringify({ memberId: c.memberId, accountId: c.accountId, minuter, vem }) });
   }
   /** Ångra: sätt tillbaka dagens gräns (null = tillbaka till veckoschemat). */
-  restore(memberId: string, accountId: string, satt: number | null, vem: string): Promise<{ ok: boolean; entry: PsLogg }> {
+  restore(memberId: string, accountId: string, satt: number | null, vem: string): Promise<{ ok: boolean; entry: PsLogg; barn?: PsChild }> {
     return this.call('/ps/tid', { method: 'POST', body: JSON.stringify({ memberId, accountId, satt, vem }) });
   }
   log(after: number): Promise<{ logg: PsLogg[] }> {
@@ -69,4 +70,9 @@ export class PsClient {
 export function psMin(m: number): string {
   if (m < 60) return `${m} min`;
   return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;
+}
+
+/** Dagens gräns efter +/- minuter, som servern räknar (hela kvartar, minst en kvart). */
+export function psNext(gransMin: number | null, deltaMin: number): number {
+  return Math.max(15, Math.round(((gransMin ?? 0) + deltaMin) / 15) * 15);
 }

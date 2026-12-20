@@ -47,6 +47,7 @@ export const quantize = (sec: number) => Math.round(sec / QUANTUM) * QUANTUM;
 export interface Limit {
   duration: string;
   recurrence: string;
+  nextDateTimeRange?: { start?: string; end?: string };
 }
 export interface Usage {
   duration: string;
@@ -58,12 +59,21 @@ export interface Playtime {
   history?: { usages?: Usage[]; lastUpdatedDate?: string };
 }
 
-/** Dagens gräns i sekunder. 0 = spärrad, null = obegränsat. */
-export function todayLimit(pt: Playtime | null | undefined): { sec: number | null; once: boolean } {
+/**
+ * Dagens gräns i sekunder. 0 = spärrad, null = obegränsat.
+ * En ändring bara för i dag (ONCE) går först. Annars raden i veckoschemat vars
+ * tidsintervall täcker just nu (Sony skickar en rad per veckodag), sedan DAILY.
+ */
+export function todayLimit(pt: Playtime | null | undefined, now = Date.now()): { sec: number | null; once: boolean } {
   const limits = pt?.limitSettings?.limits ?? [];
   if (!limits.length) return { sec: null, once: false };
-  const pick = limits.find((l) => l.recurrence?.toUpperCase() === 'ONCE') ?? limits.find((l) => l.recurrence?.toUpperCase() === 'DAILY') ?? limits[0];
-  return { sec: parsePt(pick.duration), once: pick.recurrence?.toUpperCase() === 'ONCE' };
+  const rec = (l: Limit) => l.recurrence?.toUpperCase();
+  const covers = (l: Limit) => {
+    const a = Date.parse(l.nextDateTimeRange?.start ?? ''), b = Date.parse(l.nextDateTimeRange?.end ?? '');
+    return Number.isFinite(a) && Number.isFinite(b) && a <= now && now <= b;
+  };
+  const pick = limits.find((l) => rec(l) === 'ONCE') ?? limits.find((l) => rec(l) !== 'ONCE' && covers(l)) ?? limits.find((l) => rec(l) === 'DAILY') ?? limits[0];
+  return { sec: parsePt(pick.duration), once: rec(pick) === 'ONCE' };
 }
 
 /** Spelat i dag (i barnets tidszon), sekunder. */
@@ -100,6 +110,35 @@ export interface Child {
   slutAtgard?: string;
   /** Speltiden gick inte att läsa (då visas inga siffror). */
   fel?: string;
+}
+
+/**
+ * Hur Sony tolkar updateTodaysPlaytimeLimit: som en ändring som läggs till (delta) eller som
+ * dagens nya gräns (absolut). Fältet heter playtimeDurationChange och familjen såg +1 h bli
+ * +2 h när panelen skickade den nya gränsen, så standard är delta. Panelen läser alltid
+ * tillbaka efter en ändring och lär sig rätt sätt om Sony gör på det andra.
+ */
+export type SonySatt = 'delta' | 'absolut';
+
+/** Vad som ska skickas för att gå från `fore` till `mal` sekunder. Noll återställer veckoschemat. */
+export function sonyVarde(satt: SonySatt, fore: number | null, mal: number): string {
+  if (satt === 'absolut' || fore === null) return mal ? formatPt(mal) : 'PT0M';
+  const d = mal - fore;
+  return d ? formatPt(d) : 'PT0M';
+}
+
+/**
+ * Tolka det Sony visar efter en ändring. `ok` när dagens gräns blev målet. Annars
+ * `annatSatt` när resultatet passar det andra sättet (då har vi lärt oss något).
+ */
+export function tolkaSvar(satt: SonySatt, fore: number | null, mal: number, efter: number | null): { ok: boolean; annatSatt: boolean } {
+  if (efter === mal) return { ok: true, annatSatt: false };
+  if (efter === null || fore === null) return { ok: false, annatSatt: false };
+  // Skickade delta men Sony satte gränsen till deltat: absolut.
+  if (satt === 'delta' && efter === mal - fore) return { ok: false, annatSatt: true };
+  // Skickade målet men Sony lade till det: delta.
+  if (satt === 'absolut' && efter === fore + mal) return { ok: false, annatSatt: true };
+  return { ok: false, annatSatt: false };
 }
 
 /** Ny gräns i dag efter +/- minuter, i hela kvartar. Aldrig under en kvart (noll återställer schemat hos Sony). */

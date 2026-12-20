@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatPt, nextLimit, parsePt, todayLimit, usedToday } from './ps';
+import { formatPt, nextLimit, parsePt, sonyVarde, todayLimit, tolkaSvar, usedToday } from './ps';
 
 describe('PS Family-tider', () => {
   it('läser och skriver ISO-längder', () => {
@@ -42,5 +42,26 @@ describe('PS Family-tider', () => {
     expect(nextLimit(null, 60)).toBe(3600);
     expect(nextLimit(0, 15)).toBe(900);
     expect(nextLimit(3700, 15)).toBe(4500);
+  });
+
+  it('väljer veckoschemats rad för i dag, inte den första', () => {
+    const day = (d: number, dur: string) => ({ duration: dur, recurrence: 'WEEKLY', nextDateTimeRange: { start: `2026-12-${d - 1}T23:00:00.000Z`, end: `2026-12-${d}T22:59:59.999Z` } });
+    const pt = { limitSettings: { limits: [day(21, 'PT1H'), day(20, 'PT2H'), day(22, 'PT3H')] } };
+    expect(todayLimit(pt, Date.parse('2026-12-20T08:00:00Z')).sec).toBe(7200);
+    expect(todayLimit(pt, Date.parse('2026-12-21T08:00:00Z')).sec).toBe(3600);
+  });
+
+  it('skickar ändringen som Sony vill ha den, och känner igen det andra sättet', () => {
+    // 1 h i dag, +1 h: delta skickar en timme, absolut skickar två.
+    expect(sonyVarde('delta', 3600, 7200)).toBe('PT1H');
+    expect(sonyVarde('absolut', 3600, 7200)).toBe('PT2H');
+    expect(sonyVarde('delta', 3600, 2700)).toBe('-PT15M');
+    expect(sonyVarde('delta', null, 3600)).toBe('PT1H');
+    expect(tolkaSvar('delta', 3600, 7200, 7200)).toEqual({ ok: true, annatSatt: false });
+    // Sony satte gränsen till det vi skickade (1 h): det var absolut.
+    expect(tolkaSvar('delta', 3600, 7200, 3600)).toEqual({ ok: false, annatSatt: true });
+    // Det som hände familjen: målet skickades och lades till (1 h + 2 h = 3 h).
+    expect(tolkaSvar('absolut', 3600, 7200, 10800)).toEqual({ ok: false, annatSatt: true });
+    expect(tolkaSvar('delta', 3600, 7200, 5400)).toEqual({ ok: false, annatSatt: false });
   });
 });

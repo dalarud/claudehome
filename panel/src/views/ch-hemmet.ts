@@ -7,6 +7,7 @@ import { describePlan, parseHome, type HomePlan } from '../data/beskriv';
 import { kindIcon, plus } from '../icons';
 import { shared, tokens } from '../styles';
 import { View } from './base';
+import '../components/ch-spel';
 
 function blank(kind: DeviceKind = 'annat'): DeviceInput {
   return { name: '', kind, brand: '', room: '', via: 'manuell', shortcuts: [], notes: '', serviceDays: KINDS[kind].service?.[0] ?? 0, serviceText: KINDS[kind].service?.[1] ?? '', lastService: '' };
@@ -72,7 +73,7 @@ export class ChHemmet extends View {
       }
       .screen { gap: 18px; }
       .wrap { flex-grow: 1; display: flex; gap: 20px; min-height: 0; }
-      main { flex-grow: 1; overflow: auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-flow: row dense; gap: 16px 10px; align-content: start; padding-right: 4px; min-width: 0; }
+      main { flex-grow: 1; overflow: auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-flow: row; gap: 16px 10px; align-content: start; padding-right: 4px; min-width: 0; }
       .room { display: flex; flex-direction: column; gap: 8px; }
       .room h2 { font-size: 15px; font-weight: 500; color: var(--text3); margin: 0; display: flex; justify-content: space-between; }
       .grid { display: grid; gap: 10px; }
@@ -294,7 +295,7 @@ export class ChHemmet extends View {
       </div>
       ${d.state ? html`<span class="big ${d.active ? 'on' : ''}">${d.state}</span>` : nothing}
       ${d.meter ? html`<span class="meter bigmeter">${d.meter.value !== null ? html`<span class="bar"><i style="width:${Math.round(d.meter.value * 100)}%"></i></span>` : nothing}<span class="lbl">${d.meter.label}</span></span>` : nothing}
-      ${d.note ? html`<span class="soft" style="font-size:16px">${d.note}</span>` : nothing}
+      ${d.via === 'ps' ? html`<ch-spel .vem=${'Panelen'}></ch-spel>` : d.note ? html`<span class="soft" style="font-size:16px">${d.note}</span>` : nothing}
       ${d.controls.length ? html`<div class="ctl">${d.controls.map((c) => this.button(d, c))}</div>` : nothing}
       ${(d.kind === 'hogtalare' || d.kind === 'tv') && this.state.music?.connected ? html`<a class="btn1" style="align-self:flex-start" href="#/musik">Musik</a>` : nothing}
       ${this.codeForm(d)}
@@ -515,7 +516,7 @@ export class ChHemmet extends View {
       <div class="two">
         <label>Märke<input .value=${e.brand} placeholder="t.ex. Samsung" @input=${(ev: Event) => this.set('brand', val(ev))} /></label>
         <label>Styrs via<select @change=${(ev: Event) => this.set('via', val(ev) as DeviceVia)}>
-          ${(Object.keys(VIA_LABEL) as DeviceVia[]).filter((v) => v !== 'defa' || e.via === 'defa').map((v) => html`<option value=${v} ?selected=${e.via === v}>${VIA_LABEL[v]}</option>`)}
+          ${(Object.keys(VIA_LABEL) as DeviceVia[]).filter((v) => !['defa', 'kia', 'ps'].includes(v) || e.via === v).map((v) => html`<option value=${v} ?selected=${e.via === v}>${VIA_LABEL[v]}</option>`)}
         </select></label>
       </div>
       ${e.via === 'smartthings' ? this.stPicker(e) : nothing}

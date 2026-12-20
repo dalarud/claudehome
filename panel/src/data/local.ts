@@ -31,7 +31,7 @@ import {
 import { DefaClient, DefaError } from './defa';
 import { KiaClient, KiaError } from './kia';
 import { ResaClient } from './resa';
-import { PsClient } from './ps';
+import { PsClient, psMin, type PsChild } from './ps';
 import { HemClient, HemError, whenText, type HemServer } from './hem';
 import { ageText, distanceM, PlatsClient, PlatsError, whereIs, type PlatsPerson, type Where } from './plats';
 import { deg } from './format';
@@ -43,7 +43,7 @@ import type {
 import { SmartThingsClient, SmartThingsError, stFriendly } from './smartthings';
 import { checkCode, hashCode, BRIEF_MODEL, isNightAt, loadSettings, onSettings, saveSettings, type LocalSettings } from './settings';
 import { describePlan, type HomePlan } from './beskriv';
-import { addFloor, addRoom, floorList, renameRoom as renameRoomLayout } from './layout';
+import { addFloor, addRoom, floorList, getLayout, renameRoom as renameRoomLayout } from './layout';
 import { RadioPlayer, STATIONS } from './radio';
 import { SpotifyClient, SpotifyError, type SpotifyPlaylist } from './spotify';
 import { PanelSpotify, PANEL_PLAYER_NAME, isIos } from './spotify-player';
@@ -157,6 +157,8 @@ interface Persisted {
   defaIgnored?: string[];
   /** Kia-bilar som tagits bort ur Hemmet. */
   kiaIgnored?: string[];
+  /** PlayStation togs bort från Hemmet: lägg inte in den igen. */
+  psIgnored?: boolean;
   /** Senast kända hemma/borta per person, för att märka när någon kommer eller går. */
   whereWas?: Record<string, Where>;
   /** Claude får se avstånd hemifrån (annars bara hemma/borta). */
@@ -316,6 +318,8 @@ export class LocalBackend extends Backend {
   private trips: ActiveTrip[] = [];
   private tripsPolledAt = 0;
   private psPolledAt = 0;
+  /** Barnen i PS Family (från panelens server), för spelkonsolen i Hemmet. */
+  private psKids: PsChild[] | null = null;
   private psInfo = { configured: false, expired: false, available: false, error: '' };
   private ps = new PsClient((u, i) => this.fetcher(u, i));
   private hemvalSent = '';
@@ -862,6 +866,21 @@ export class LocalBackend extends Backend {
       const v = d.kiaId ? this.kiaStatus[d.kiaId] : undefined;
       if (!v) return { state: this.kiaInfo.error ? 'Ingen kontakt' : 'Hämtar …', note: this.kiaInfo.error, warn: !!this.kiaInfo.error, running: false, doneAt: null, controls: [] };
       return readKia(v, v.lat !== null && v.lon !== null ? distanceM({ lat: v.lat, lon: v.lon }, this.home()) : null, now);
+    }
+    if (d.via === 'ps') {
+      if (!this.psInfo.configured) return { state: 'PS Family ej kopplat', note: 'Logga in under Kopplingar', warn: false, running: false, doneAt: null, controls: [] };
+      if (!this.psKids) return { state: this.psInfo.error ? 'Ingen kontakt' : 'Hämtar …', note: this.psInfo.error, warn: !!this.psInfo.error, running: false, doneAt: null, controls: [] };
+      const spelar = this.psKids.filter((k) => k.spelar);
+      const kvar = this.psKids.map((k) => `${k.namn} ${k.gransMin === null ? 'obegränsat' : k.gransMin === 0 ? 'spärrad' : `${psMin(k.kvarMin ?? 0)} kvar`}`).join(' · ');
+      return {
+        state: spelar.length ? spelar.map((k) => `${k.namn} spelar ${k.spelar!.titel}`).join(', ') : this.psKids.some((k) => k.online) ? 'Online' : 'Ingen spelar',
+        note: kvar,
+        warn: false,
+        running: spelar.length > 0,
+        doneAt: null,
+        limits: 'Sony visar vem som spelar och hur mycket tid som är kvar i dag. Ge och ta tid här eller under Familjen › Speltid; ändringen gäller bara i dag.',
+        controls: [],
+      };
     }
     if (d.via === 'genvag') {
       return {
@@ -1954,11 +1973,33 @@ export class LocalBackend extends Backend {
             p.psLoggAt = Math.max(...logg.map((l) => l.at));
           });
         }
+        this.psKids = (await this.ps.children(false, true)).barn;
+        this.ensurePsDevice();
       }
     } catch (err) {
       this.psInfo = { ...this.psInfo, available: this.psInfo.available, error: (err as Error).message };
     }
     this.refreshState();
+  }
+
+  /** PlayStation i Hemmet, i spelrummet, när PS Family är kopplat. En gång; borttagen stannar borta. */
+  private ensurePsDevice(): void {
+    if (this.p.psIgnored || (this.p.devices ?? []).some((d) => d.via === 'ps')) return;
+    const known = [...new Set([...(this.p.devices ?? []).map((d) => d.room), ...(getLayout().extraRooms ?? []).map((r) => r.name)])];
+    let room = known.find((r) => /spel/i.test(r));
+    if (!room) {
+      room = DEFAULT_ROOM.spelkonsol ?? 'Spelrummet';
+      const floors = floorList();
+      const floor = floors.find((f) => f.id === 'kallare') ?? floors.find((f) => f.id !== 'ute') ?? floors[0];
+      if (floor) addRoom(room, floor.id);
+    }
+    this.mut((p) => {
+      (p.devices ??= []).push({
+        id: id(), name: 'PlayStation', kind: 'spelkonsol', brand: 'Sony', room: room!, via: 'ps',
+        shortcuts: [], notes: '', serviceDays: 0, serviceText: '', lastService: '',
+      });
+      this.log(`PlayStation lades in i Hemmet, i ${room}. Där syns vem som spelar, och speltiden går att ändra.`, 'PlayStation');
+    });
   }
 
   /** När någon som valt något inför hemkomsten är nästan hemma: gör det, en gång, och logga med Ångra. */
@@ -2950,6 +2991,7 @@ export class LocalBackend extends Backend {
         if (d.kiaId) p.kiaIgnored = [...new Set([...(p.kiaIgnored ?? []), d.kiaId])];
         if (d.stId) p.stIgnored = [...new Set([...(p.stIgnored ?? []), d.stId])];
         if (d.defaId) p.defaIgnored = [...new Set([...(p.defaIgnored ?? []), d.defaId])];
+        if (d.via === 'ps') p.psIgnored = true;
         if (p.running) delete p.running[did];
         this.log(`${d.name} togs bort från Hemmet.`, 'I panelen');
       }),
