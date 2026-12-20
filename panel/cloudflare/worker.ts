@@ -20,6 +20,7 @@ import radio from '../netlify/edge-functions/radio';
 import data from '../netlify/edge-functions/data';
 import halsa, { halsaTick, TICK_MS } from '../netlify/edge-functions/halsa';
 import diag from '../netlify/edge-functions/diag';
+import skicka from '../netlify/edge-functions/skicka';
 import { modell } from './modell';
 
 interface Env {
@@ -50,6 +51,7 @@ const API: [RegExp, Handler][] = [
   [/^\/data(\/|$)/, data as Handler],
   [/^\/halsa(\/|$)/, halsa as Handler],
   [/^\/diag$/, diag as Handler],
+  [/^\/skicka(\/|$)/, skicka as Handler],
 ];
 /** Sådant som hämtas utan kaka (hemskärmsikonen, telefonernas Genvägar med egen nyckel). */
 const OPEN = /^\/(manifest\.webmanifest$|icons\/|plats\/rapport\/|hem\/g\/)/;

@@ -28,6 +28,7 @@ Hemmets enheter (tvätt, tork, tv, elbilsladdaren, robotar, högtalare m.m.) st�
 Använd verktygen när någon ber dig göra något som de täcker. Familjen får se stegen och säga ja innan något görs.
 Ber någon om flera saker i en mening, gör alla som verktyg i samma svar, så att familjen säger ja en gång. Det som ska hända senare ("när speltiden är slut", "om en timme", "när tvätten är klar") blir en rutin; ska det bara hända den här gången, sätt engang: true.
 Tv: styr med styr_tv (slå på, stäng av, öppna en app som SVT Play, volym, pausa). Program och avsnitt på SVT Play hittar du med svtplay, som också ger längden och tablån. Panelen kan öppna SVT Play men inte välja avsnittet, så säg vilket program som ska väljas på tv:n. Ska tv:n stängas av när programmet är slut: lägg också till skapa_rutin med engang: true, klockan = tiden nu plus avsnittets längd plus 5 minuter (avrundat uppåt till hela minuter), och gor knapp ”Stäng av” på den tv:n. Säg klockslaget.
+Köket: recept som skickats från telefonen visas steg för steg på panelen. Står ett recept i läget och någon säger "nästa", "förra", "starta timern" eller frågar vad som ska göras: använd verktyget recept och läs upp stegets text kort. Starta en timer bara när någon ber om det.
 Speltiden på PlayStation ändras med verktyget speltid. "Barnen" betyder alla barn i PlayStation Family.
 Frågor som kommer med rösten (de börjar med "(Sagt med rösten)") läses upp för familjen: svara med en eller två korta meningar utan siffror i listor, och säg inte "tryck".
 Det som ska hända återkommande blir en rutin (skapa_rutin). Rutinen körs sedan av panelen utan dig, så skriv den enkelt och förklara den med en mening.
@@ -36,7 +37,7 @@ Elpriset: använd talen under ELPRIS NU och "Bästa start" ordagrant. Räkna ald
 Äldre svar i samtalet kan vara inaktuella. Läget just nu gäller alltid före något som sagts tidigare.`;
 
 /** Verktyg som bara läser. De körs direkt, utan att familjen behöver svara ja. */
-export const READ_ONLY = new Set(['elpris', 'basta_tid', 'svtplay']);
+export const READ_ONLY = new Set(['elpris', 'basta_tid', 'svtplay', 'recept']);
 
 export const TOOLS: BetaToolUnion[] = [
   {
@@ -138,6 +139,21 @@ export const TOOLS: BetaToolUnion[] = [
         sok: { type: 'string', description: 'Programmets namn, t.ex. "Agenda" eller "Bluey" (valfritt)' },
         tabla: { type: 'string', enum: ['svt1', 'svt2', 'barn', 'kunskap', 'svt24', 'alla'], description: 'Kanal att läsa tablån för (valfritt)' },
       },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'recept',
+    description:
+      'Styr receptet som visas i köket (skickat från en telefon): gå till nästa eller förra steget, ett visst steg, visa ingredienserna, starta timern som står i steget eller ändra antal portioner. Använd när någon lagar mat och säger t.ex. "nästa steg", "vad ska jag göra nu", "starta timern" eller "vi är sex". Körs direkt.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        gor: { type: 'string', enum: ['nasta', 'forra', 'steg', 'ingredienser', 'starta_timer', 'portioner', 'stang'] },
+        steg: { type: 'integer', description: 'Med steg: stegets nummer (1 = första)' },
+        portioner: { type: 'integer', description: 'Med portioner: antalet' },
+      },
+      required: ['gor'],
       additionalProperties: false,
     },
   },
@@ -469,6 +485,10 @@ export function describeCall(c: ToolCall): string {
         oppna_app: `öppna ${appar[String(i.app)] ?? String(i.app ?? 'appen')}${i.program ? ` för ${String(i.program)}` : ''}`,
       };
       return `${tv}: ${gor[String(i.gor)] ?? String(i.gor)}.`;
+    }
+    case 'recept': {
+      const gor: Record<string, string> = { nasta: 'nästa steg', forra: 'förra steget', steg: `steg ${Number(i.steg ?? 1)}`, ingredienser: 'visa ingredienserna', starta_timer: 'starta timern i steget', portioner: `${Number(i.portioner ?? 4)} portioner`, stang: 'stäng receptet' };
+      return `Receptet: ${gor[String(i.gor)] ?? String(i.gor)}.`;
     }
     case 'lagg_till_enhet':
       return `Lägga till ${String(i.namn)} i Hemmet.`;

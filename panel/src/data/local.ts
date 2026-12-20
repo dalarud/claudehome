@@ -24,6 +24,9 @@ import {
   buildPlan, changeText, codes as planCodes, DEFAULT_HOUSE, DEFAULT_ROOMS, DEFAULT_SETTINGS as PLAN_SETTINGS, describeRule,
   estimate, fmtNum, getMode, lowText, MODES, planAria, planText, type Estimate, type Plan,
 } from '../heat/heatplan';
+import * as kokMod from './kok';
+import { timerNamn } from './recept';
+import { kokForClaude } from './kok';
 import { ClaudeClient, describeCall, friendlyError, READ_ONLY, textOf, type ToolCall } from './claude';
 import {
   brandOf, commandFromKey, kiaCommand, readKia, type KiaVehicle, cycleMeter, DEFAULT_ROOM, defaCommand, findDevice, importable, kindFromCapabilities, KINDS, readDefa, readSmartThings,
@@ -1756,6 +1759,7 @@ export class LocalBackend extends Backend {
       `Kalender i dag: ${s.calendar.today.map((e) => `${e.time} ${e.title}`).join('; ') || 'inget'}. I morgon: ${s.calendar.tomorrow.map((e) => `${e.time} ${e.title}`).join('; ') || 'inget'}.`,
       `Inköpslistan: ${this.p.shopping.filter((x) => !x.done).map((x) => x.name).join(', ') || 'tom'}.`,
       `Timers: ${s.timers.map((t) => `${t.name} ${Math.ceil(t.remaining / 60)} min`).join(', ') || 'inga'}.`,
+      kokForClaude(),
       `Lampor: ${this.lamps().map((d) => `${d.name} (${d.room}) ${d.state}`).join(', ') || 'inga anslutna (hemlägen finns inte än)'}.`,
       `Larm: ${this.p.alarm}.`,
       `Musik (Spotify, styr med styr_musik): ${!this.music.connected ? 'inte kopplad' : this.music.now?.track ? `${this.music.now.playing ? 'spelar' : 'pausad'} ${this.music.now.track} – ${this.music.now.artist} på ${this.music.now.device?.name ?? '?'}` : 'tyst'}. Högtalare: ${this.music.devices.map((d) => d.name).join(', ') || 'inga synliga'}.`,
@@ -1813,6 +1817,54 @@ export class LocalBackend extends Backend {
   }
 
   /** styr_tv: Samsung via SmartThings (allt), kortkommando-tv bara på och av (stor knapp). */
+  /** Receptet i köket: steg, timer och portioner (rösten: "nästa steg", "starta timern"). */
+  private async recept(i: Record<string, unknown>): Promise<{ ok: boolean; result: string }> {
+    const k = kokMod;
+    const sak = k.kokAktuell();
+    const l = k.kokLage();
+    if (!sak?.recept || !l) return { ok: false, result: 'Inget recept är öppet i köket. Skicka ett från telefonen (Dela › Till hemmet).' };
+    const r = sak.recept;
+    const vis = () => {
+      if (location.hash !== '#/kok') location.hash = '#/kok';
+    };
+    const stegSvar = (n: number) => {
+      const t = k.kokTillSteg(n);
+      vis();
+      if (t === null) return { ok: false, result: n < 0 ? 'Det här är första steget.' : 'Det här är sista steget.' };
+      return { ok: true, result: `Steg ${n + 1} av ${r.steg.length}: ${t}` };
+    };
+    switch (String(i.gor)) {
+      case 'nasta':
+        return l.vy === 'oversikt' ? stegSvar(l.steg) : stegSvar(l.steg + 1);
+      case 'forra':
+        return stegSvar(l.steg - 1);
+      case 'steg':
+        return stegSvar(Math.round(Number(i.steg ?? 1)) - 1);
+      case 'ingredienser': {
+        k.kokAndra((x) => (x.vy = 'oversikt'));
+        vis();
+        return { ok: true, result: `Ingredienserna för ${l.portioner} portioner: ${k.receptVy(r, l.portioner).rader.join('; ')}.` };
+      }
+      case 'portioner': {
+        const n = Math.max(1, Math.min(40, Math.round(Number(i.portioner ?? 4))));
+        k.kokAndra((x) => (x.portioner = n));
+        vis();
+        return { ok: true, result: r.portioner ? `Receptet är nu för ${n} portioner (omräknat från ${r.portioner}).` : 'Receptet anger inte antal portioner, så mängderna kan inte räknas om.' };
+      }
+      case 'starta_timer': {
+        const st = k.receptVy(r, l.portioner).steg[l.steg];
+        const t = l.vy === 'steg' ? st?.timrar[0] : undefined;
+        if (!t) return { ok: false, result: `Steg ${l.steg + 1} anger ingen tid. Fråga hur länge, och använd starta_timer.` };
+        this.actions.addTimer?.(timerNamn(st.text, l.steg), t.sek);
+        return { ok: true, result: `Timern på ${Math.round(t.sek / 60)} minuter går${t.till ? ` (receptet säger ${t.text})` : ''}.` };
+      }
+      case 'stang':
+        k.kokStang();
+        return { ok: true, result: 'Receptet är stängt.' };
+    }
+    return { ok: false, result: 'Okänt val.' };
+  }
+
   private async styrTv(i: Record<string, unknown>, who: string): Promise<{ ok: boolean; result: string; entry?: string }> {
     const d = this.hittaTv(String(i.enhet ?? ''));
     if (!d) return { ok: false, result: 'Det finns ingen tv i Hemmet.' };
@@ -2003,6 +2055,8 @@ export class LocalBackend extends Backend {
       }
       case 'styr_tv':
         return this.styrTv(i, who);
+      case 'recept':
+        return this.recept(i);
       case 'lagg_till_enhet': {
         const kind = (Object.keys(KINDS).includes(String(i.typ)) ? String(i.typ) : 'annat') as Device['kind'];
         const name = String(i.namn ?? '').trim();

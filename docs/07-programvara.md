@@ -146,6 +146,25 @@ Speltid för barnen i PS Family: vad de spelar, använt och kvar i dag, och knap
 
 **Fem minuter kvar.** Serverns vakt (`psTick` i ps.ts, körs av Durable Objects väckning tillsammans med väckarklockan) tittar var femte minut på vem som spelar, ett anrop för hela familjen. Spelar någon hämtas speltiden och vakten räknar fram vad som är kvar just nu: Sonys siffra minus tiden sedan Sony räknade om eller sedan barnet började spela (det som kom sist), och vaknar igen när fem minuter återstår (högst tre minuter i taget). Då går en push till alla telefoner med notiser: "hjalmarud: 5 min kvar", med knapparna +30 min och +1 h. På Android ger knapparna tiden direkt från notisen (service workern anropar /ps/tid och visar svaret som en ny notis); iPhone visar inte knappar i webbnotiser, så ett tryck öppnar telefonvyn med barnet först och de stora knapparna. En varning per barn, dag och gräns: ger någon mer tid varnas det igen när de nya fem sista minuterna kommer. Slås av och på i speltidskortet (`/ps/varna`).
 
+## Skicka till hemmet och köket (panel/netlify/edge-functions/skicka.ts, panel/src/views/ch-kok.ts)
+
+Något man läser på telefonen (ett recept, en länk, en lapp) kan skickas till panelen. Tre vägar, alla till samma mottagare:
+
+- **Genvägen Till hemmet** i Safaris delningsmeny (`genvag.ts`, signeras på en Mac som de andra genvägarna). Den kör JavaScript på sidan och skickar sidans receptdata (schema.org i JSON-LD), adressen och titeln till personens öppna adress `POST /hem/g/:nyckel/skicka`. Saknas receptdata skickas sidans html.
+- **Bokmärket Till hemmet** i Safari (Kopplingar › Telefonerna › Telefonen › Skicka till hemmet). Samma data som ett formulär; svaret är en kort bekräftelse som går tillbaka till sidan. Kräver ingen Mac. En sajt som spärrar formulär till andra adresser (CSP `form-action`) stoppar bokmärket; då fungerar genvägen.
+- **Telefonvyn** (panelen öppnad på telefonen): Klistra in länken och skicka, eller skriv en lapp. Går till `POST /skicka` bakom kodspärren.
+
+Servern (`taEmot` i skicka.ts) tar i tur och ordning: receptdata från telefonen, html från telefonen, eller hämtar sidan själv (bara https ute på nätet, aldrig adresser i hemmets nät, högst 3 MB och 12 s). Sajter som stoppar automatiska hämtningar (ICA svarar 403) fungerar därför bara via genvägen eller bokmärket. Recept läses av `netlify/lib/recept.ts` (även `@graph`, HowToSection, kodat plustecken, ISO-tider); annars blir det en sida med titel, bild och text. De 20 senaste sparas (`GET /skicka`, `DELETE /skicka/:id`).
+
+Panelen (`src/data/kok.ts`) frågar var 15:e sekund. Något nytt (skickat de senaste 30 minuterna) väcker panelen och öppnar köket (`#/kok`). Panelen går inte till vila i köket. Recept visas i två lägen:
+
+- **Det här behöver du:** bild, tid, antal steg och timrar, portioner med −/+ (mängderna räknas om; styck som ägg blir hela, aldrig "1 ¼ ägg"; varumärken tas bort). Man bockar för det som är framme, och resten kan läggas på inköpslistan (det som redan står där läggs inte till igen).
+- **Ett steg i taget:** stor text, tider i texten ("8–10 minuter") är knappar som startar en timer på den lägre tiden med ett kort namn ("Koka pastan"), stegets ingredienser med omräknade mängder bredvid och timrarna som går. Pilknappar och tangenterna ← →.
+
+Tolkningen (`src/data/recept.ts`) är ren logik med tester: mängder och bråk (½, 1 1/2, 2,5, 1–2), tider (siffror, "tre minuter", timmar), och vilka ingredienser ett steg nämner (ordets början, grundformer, vanliga baser så att "Standardmjölk" känns igen som mjölk men "mjöl" inte träffar "mjölken").
+
+Claude får receptet och steget i läget och verktyget `recept` (körs direkt): nästa, förra, ett visst steg, ingredienserna, starta timern i steget och portioner. Det gör "Hej Claude, nästa steg" och "starta timern" möjligt med mjöliga händer.
+
 ## Förbrukning (heatplan/insights.py)
 Kontrollern sparar ett timvärde när timmen byts: skillnaden i de ackumulerande kWh-sensorerna under `energy` i `apps.yaml`, plus temperaturer och pris. Värdena sparas i `varmestyrning.json`, 28 dygn. En gång per dygn körs `analyze()`, och resultatet publiceras som `sensor.claude_home_forslag`. Panelen visar det i Värme-vyn. Svaren går via skriptet `claude_home_insikt_svar` till eventet `claude_home_insikt`: Gjort döljer förslaget i 60 dygn och skrivs i Dagboken, Inte nu döljer det i 30 dygn. Morgonbeskedet får förbrukningen och det bästa förslaget som fakta. Analysen finns bara i Python. I fristående läge finns inga mätare, så panelen säger att förslagen kommer när pumpen är inkopplad.
 

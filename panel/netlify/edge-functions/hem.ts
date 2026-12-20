@@ -22,6 +22,7 @@
 //   POST   /hem/g/:nyckel/synk {kalender?, inkop?, vara?}  ← Genvägarna; svarar {lagg_till: [...], klara: [...], text}
 //   GET    /hem/g/:nyckel/handla        → inköpslistan som text (för Siri)
 //   POST   /hem/g/:nyckel/handla {vara} → lägg till (för Siri)
+//   POST   /hem/g/:nyckel/skicka {url?, text?, ldjson?, data?} → "Skicka till hemmet" (Genväg/bokmärke)
 
 import { getStore } from '@netlify/blobs';
 import { pushTo } from './larm.ts';
@@ -30,6 +31,7 @@ import {
   cap, mergeCalendars, mergeFromPanel, nextDue, nextRing, parseCalendar, splitItems, sthlm, syncPhone,
   type HemEvent, type ShopEntry, type Vack,
 } from '../lib/hem-logik.ts';
+import { sparaSkickat } from './skicka.ts';
 import { genvag, GENVAG_NAMN, GENVAG_TITEL, type GenvagNamn } from '../lib/genvag.ts';
 
 type Person = { id: string; name: string; color: string; token: string };
@@ -231,6 +233,29 @@ export default async (req: Request) => {
       await new Promise((r) => setTimeout(r, 500));
       return json({ error: 'Okänd nyckel.' }, 404);
     }
+    if (parts[2] === 'skicka' && req.method === 'POST') {
+      const form = (req.headers.get('content-type') ?? '').includes('form');
+      const b = await body(req);
+      // Genvägen skickar det som plockats ur Safari-sidan som en JSON-text i "data".
+      if (typeof b.data === 'string') {
+        try {
+          const d = JSON.parse(b.data);
+          if (d && typeof d === 'object') Object.assign(b, d);
+        } catch {
+          b.text ??= b.data;
+        }
+      }
+      const sak = await sparaSkickat(b, p.name);
+      const text = typeof sak === 'string' ? sak : `”${sak.titel}” visas nu på panelen.`;
+      if (!form) return json(typeof sak === 'string' ? { error: sak, text } : { ok: true, text }, typeof sak === 'string' ? 400 : 200);
+      // Bokmärket i Safari: en enkel bekräftelse och sedan tillbaka till sidan.
+      const e = text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+      return new Response(
+        `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Skickat</title><body style="font:20px -apple-system,sans-serif;background:#1f1e1d;color:#f0eee6;display:grid;place-items:center;height:90vh;text-align:center"><div><div style="font-size:56px">${typeof sak === 'string' ? '⚠️' : '✓'}</div><p>${e}</p><p><a href="javascript:history.back()" style="color:#d97757">Tillbaka</a></p></div><script>setTimeout(()=>history.back(),2500)</script>`,
+        { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } },
+      );
+    }
+
     const list = await getJson<ShopEntry[]>('handla', []);
 
     if (parts[2] === 'handla') {
@@ -314,7 +339,7 @@ export default async (req: Request) => {
   }
 
   if (parts[0] === 'fil' && parts[1]) {
-    const m = parts[1].match(/^(synka|handla|plats)(-osignerad)?(\.shortcut)?$/);
+    const m = parts[1].match(/^(synka|handla|plats|skicka)(-osignerad)?(\.shortcut)?$/);
     if (!m) return json({ error: 'Okänd fil.' }, 404);
     const namn = m[1] as GenvagNamn;
     // Den osignerade får ett enkelt namn utan mellanslag, så att kommandot på Macen hittar den.
@@ -351,7 +376,7 @@ export default async (req: Request) => {
   if (parts[0] === 'genvag' && parts[1] && req.method === 'GET') {
     const p = (await people()).find((x) => x.id === parts[1]);
     if (!p) return json({ error: 'Personen finns inte.' }, 404);
-    return json({ name: p.name, synk: `${url.origin}/hem/g/${p.token}/synk`, handla: `${url.origin}/hem/g/${p.token}/handla`, plats: `${url.origin}/plats/rapport/${p.token}` });
+    return json({ name: p.name, synk: `${url.origin}/hem/g/${p.token}/synk`, handla: `${url.origin}/hem/g/${p.token}/handla`, plats: `${url.origin}/plats/rapport/${p.token}`, skicka: `${url.origin}/hem/g/${p.token}/skicka` });
   }
 
   if (parts[0] === 'vack') {

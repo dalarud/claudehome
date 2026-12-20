@@ -39,7 +39,12 @@ export class ChMobil extends LitElement {
     open: { state: true },
     people: { state: true },
     me: { state: true },
+    skicka: { state: true },
+    skickaMsg: { state: true },
   };
+  /** "Till hemmet": länk eller text att visa på panelen. */
+  skicka = '';
+  skickaMsg = '';
   people: PlatsPerson[] = [];
   me = localStorage.getItem(ME_KEY) ?? '';
   psOn = false;
@@ -195,6 +200,36 @@ export class ChMobil extends LitElement {
     void this.load();
   }
 
+  /** Klistra in det som kopierats (en receptlänk) och skicka direkt. */
+  private async klistra() {
+    try {
+      const t = (await navigator.clipboard.readText()).trim();
+      if (!t) return void (this.skickaMsg = '!Urklippet är tomt. Kopiera länken i Safari först (Dela › Kopiera).');
+      this.skicka = t;
+      await this.skickaNu();
+    } catch {
+      this.skickaMsg = '!Telefonen lät inte panelen läsa urklippet. Håll fingret i rutan och välj Klistra in.';
+    }
+  }
+
+  private async skickaNu() {
+    const t = this.skicka.trim();
+    if (!t) return;
+    this.busy = true;
+    this.skickaMsg = '';
+    try {
+      const res = await fetch('/skicka', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: t, fran: this.name || undefined }) });
+      const j = (await res.json().catch(() => ({}))) as { sak?: { titel: string; typ: string }; error?: string };
+      if (!res.ok || !j.sak) throw new Error(j.error ?? 'Det gick inte att skicka.');
+      this.skickaMsg = j.sak.typ === 'recept' ? `”${j.sak.titel}” visas nu på panelen, steg för steg.` : `”${j.sak.titel}” visas nu på panelen.`;
+      this.skicka = '';
+    } catch (err) {
+      this.skickaMsg = '!' + (err as Error).message;
+    } finally {
+      this.busy = false;
+    }
+  }
+
   private who(): string {
     return this.name.trim() || 'telefonen';
   }
@@ -286,6 +321,17 @@ export class ChMobil extends LitElement {
           </section>`
         : html`<section class="card"><span class="muted">Hämtar larmet …</span></section>`}
       ${this.msg ? html`<span class=${this.msg.startsWith('!') ? 'err' : 'ok'}>${this.msg.replace(/^!/, '')}</span>` : nothing}
+
+      <h2 class="sec">Till hemmet</h2>
+      <section class="card">
+        <span class="muted">Ett recept, en länk eller en lapp till panelen. Recept visas steg för steg med ingredienser och timrar.</span>
+        <button class="primary" ?disabled=${this.busy} @click=${() => this.klistra()}>Klistra in länken och skicka</button>
+        <textarea rows="2" placeholder="… eller skriv eller klistra in här" .value=${this.skicka} @input=${(e: Event) => (this.skicka = (e.target as HTMLTextAreaElement).value)}
+          style="min-height:52px;border-radius:14px;border:1px solid var(--line);background:var(--surface2);color:var(--text);font:inherit;font-size:17px;padding:12px 14px;outline:none;resize:vertical"></textarea>
+        ${this.skicka.trim() ? html`<button ?disabled=${this.busy} @click=${() => this.skickaNu()}>${this.busy ? 'Skickar …' : 'Skicka till panelen'}</button>` : nothing}
+        ${this.skickaMsg ? html`<span class=${this.skickaMsg.startsWith('!') ? 'err' : 'ok'}>${this.skickaMsg.replace(/^!/, '')}</span>` : nothing}
+        <span class="muted">Snabbast från Safari: Dela › <b>Till hemmet</b>. Ställs in under Kopplingar › Telefonerna på panelen.</span>
+      </section>
 
       <h2 class="sec">Resa</h2>
       <ch-resa phone></ch-resa>

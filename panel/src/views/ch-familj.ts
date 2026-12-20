@@ -327,9 +327,9 @@ export class ChFamilj extends View {
             : null}
           ${s.timers.length === 0 ? html`<span class="muted">Inga timers igång</span>` : null}
           <div class="grow"></div>
-          <a class="cook" href="#/samtal">
+          <a class="cook" href="#/kok">
             ${spark(22)}
-            <span style="display:flex;flex-direction:column;gap:3px"><span style="font-size:18px">Laga mat med Claude</span><span class="muted">Ett steg i taget, timers startar själva</span></span>
+            <span style="display:flex;flex-direction:column;gap:3px"><span style="font-size:18px">Recept från telefonen</span><span class="muted">Dela › Till hemmet, så visas det här steg för steg</span></span>
           </a>
         </section>
 

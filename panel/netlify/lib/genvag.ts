@@ -4,15 +4,22 @@
 //
 //   synka:  kommande kalenderhändelser → POST {kalender} till personens adress
 //   handla: "Vad ska vi handla?" → POST {vara} → läser upp svaret (Siri: "Handla")
+//   skicka: i Safaris delningsmeny: plockar receptdatan ur sidan → POST {data} → "visas nu på panelen"
 //   plats:  aktuell plats och batteri → POST {lat, lon, batt} till rapportadressen;
 //           servern räknar själv ut om man kommer hem eller lämnar
 //
 // Adressen frågas efter när genvägen läggs till (importfråga), och QR-sidan har
 // redan kopierat den.
 
-export type GenvagNamn = 'synka' | 'handla' | 'plats';
-export const GENVAG_NAMN: GenvagNamn[] = ['synka', 'handla', 'plats'];
-export const GENVAG_TITEL: Record<GenvagNamn, string> = { synka: 'Synka hemmet', handla: 'Handla', plats: 'Dela plats' };
+export type GenvagNamn = 'synka' | 'handla' | 'plats' | 'skicka';
+export const GENVAG_NAMN: GenvagNamn[] = ['synka', 'handla', 'plats', 'skicka'];
+export const GENVAG_TITEL: Record<GenvagNamn, string> = { synka: 'Synka hemmet', handla: 'Handla', plats: 'Dela plats', skicka: 'Till hemmet' };
+
+/** Körs på Safari-sidan: receptdatan (schema.org) och adressen; hela sidan bara om receptdatan saknas. */
+export const SKICKA_JS =
+  "var l=[].slice.call(document.querySelectorAll('script[type=\"application/ld+json\"]')).map(function(s){return s.textContent});" +
+  "var r=l.some(function(x){return /Recipe/.test(x)});" +
+  "completion(JSON.stringify({url:location.href,titel:document.title,ldjson:l,html:r?'':document.documentElement.outerHTML.slice(0,1500000)}));";
 
 type P = string | number | boolean | P[] | { [k: string]: P };
 
@@ -85,16 +92,16 @@ function post(uuid: string, fields: P[]): P {
 
 const act = (id: string, params: { [k: string]: P }): P => ({ WFWorkflowActionIdentifier: `is.workflow.actions.${id}`, WFWorkflowActionParameters: params });
 
-function shell(actions: P[], urlActionIndex: number, glyph: number, color: number): P {
+function shell(actions: P[], urlActionIndex: number, glyph: number, color: number, delning = false): P {
   return {
     WFWorkflowClientVersion: '2302.0.4',
     WFWorkflowMinimumClientVersion: 900,
     WFWorkflowMinimumClientVersionString: '900',
-    WFWorkflowHasShortcutInputVariables: false,
+    WFWorkflowHasShortcutInputVariables: delning,
     WFWorkflowIcon: { WFWorkflowIconStartColor: color, WFWorkflowIconGlyphNumber: glyph },
-    WFWorkflowInputContentItemClasses: ['WFStringContentItem'],
+    WFWorkflowInputContentItemClasses: delning ? ['WFSafariWebPageContentItem'] : ['WFStringContentItem'],
     WFWorkflowOutputContentItemClasses: [],
-    WFWorkflowTypes: [],
+    WFWorkflowTypes: delning ? ['ActionExtension'] : [],
     WFQuickActionSurfaces: [],
     WFWorkflowImportQuestions: [
       {
@@ -139,6 +146,16 @@ export function genvag(namn: GenvagNamn): string {
       ]),
     ];
     return plist(shell(actions, 2, 59718, 4251333119));
+  }
+  if (namn === 'skicka') {
+    const U = { js: 'D4A0F513-4C7E-4F41-AB94-3F3B8B8D0001', url: 'D4A0F513-4C7E-4F41-AB94-3F3B8B8D0002', val: 'D4A0F513-4C7E-4F41-AB94-3F3B8B8D0003' };
+    const actions: P[] = [
+      act('runjavascriptonwebpage', { UUID: U.js, WFInput: attachment({ Type: 'ExtensionInput' }), WFJavaScript: SKICKA_JS }),
+      post(U.url, [jsonField('data', tokens(output(U.js, 'JavaScript Result')))]),
+      act('getvalueforkey', { UUID: U.val, WFGetDictionaryValueType: 'Value', WFDictionaryKey: 'text', WFInput: attachment(output(U.url, 'Contents of URL')) }),
+      act('showresult', { Text: tokens(output(U.val, 'Dictionary Value')) }),
+    ];
+    return plist(shell(actions, 1, 59784, 4271458815, true));
   }
   const U = { ask: 'B2E8D3F1-2A5C-4D2F-8F72-1D1F6F6B0001', url: 'B2E8D3F1-2A5C-4D2F-8F72-1D1F6F6B0002', val: 'B2E8D3F1-2A5C-4D2F-8F72-1D1F6F6B0003' };
   const actions: P[] = [

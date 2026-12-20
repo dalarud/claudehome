@@ -4,7 +4,7 @@
 // - Panelens server (/st, /defa, /plats, /kia, /larm, /spotify, /hem, kodspärren) och allt annat (elpris, väder, Claude,
 //   Home Assistant): rörs aldrig. Livesvar får inte sparas – v1 sparade dem av misstag,
 //   så en gammal "inte inloggat" kunde visas för alltid.
-const CACHE = 'claude-home-v16';
+const CACHE = 'claude-home-v17';
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['./', './index.html', './manifest.webmanifest'])).then(() => self.skipWaiting()));
@@ -24,7 +24,7 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== self.location.origin && !fonts) return;
   if (url.pathname.includes('/api/')) return;
   // Bara appens egna filer cachas; svar från panelens server alltid färska.
-  if (url.origin === self.location.origin && /^\/(st|defa|plats|kia|larm|spotify|hem|ps|data|halsa|diag|hf|ort)(\/|$)/.test(url.pathname)) return;
+  if (url.origin === self.location.origin && /^\/(st|defa|plats|kia|larm|spotify|hem|ps|data|halsa|diag|hf|ort|skicka)(\/|$)/.test(url.pathname)) return;
   const own = url.origin === self.location.origin;
   const isFile = !own || /\.(js|css|woff2?|png|svg|webmanifest|ico|json)$/.test(url.pathname) || req.mode === 'navigate';
   if (!isFile) return;

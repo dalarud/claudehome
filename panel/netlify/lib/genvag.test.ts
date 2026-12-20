@@ -26,3 +26,15 @@ describe('Dela plats', () => {
     expect(x).toMatch(/<key>ActionIndex<\/key>\s*<integer>2<\/integer>/);
   });
 });
+
+describe('Till hemmet', () => {
+  it('kör JavaScript på Safari-sidan från delningsmenyn och skickar resultatet', () => {
+    const x = genvag('skicka');
+    expect(x).toContain('is.workflow.actions.runjavascriptonwebpage');
+    expect(x).toContain('application/ld+json');
+    expect(x).toContain('<string>ActionExtension</string>');
+    expect(x).toContain('<string>WFSafariWebPageContentItem</string>');
+    expect(x).toMatch(/<key>ActionIndex<\/key>\s*<integer>1<\/integer>/);
+    expect((x.match(/<dict>/g) ?? []).length).toBe((x.match(/<\/dict>/g) ?? []).length);
+  });
+});

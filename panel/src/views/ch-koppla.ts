@@ -10,6 +10,16 @@ import { PsClient } from '../data/ps';
 type PsStatus = { configured: boolean; expired: boolean; refreshExp: number | null };
 import { shared, tokens } from '../styles';
 
+/** Ett Safari-bokmärke som skickar sidans receptdata till personens adress. */
+export function bokmarke(adress: string): string {
+  return (
+    "javascript:(function(){var f=document.createElement('form');f.method='POST';f.acceptCharset='utf-8';f.action=" +
+    JSON.stringify(adress).replace(/"/g, "'") +
+    ";var i=document.createElement('input');i.type='hidden';i.name='data';var l=[].slice.call(document.querySelectorAll('script[type=\"application/ld+json\"]')).map(function(s){return s.textContent});" +
+    "i.value=JSON.stringify({url:location.href,titel:document.title,ldjson:l});f.appendChild(i);document.body.appendChild(f);f.submit()})()"
+  );
+}
+
 const TITLE: Record<What, string> = { spotify: 'Spotify', smartthings: 'SmartThings', defa: 'DEFA-laddaren', kia: 'Bilen (Kia)', platser: 'Din telefon', ps: 'PlayStation' };
 
 /**
@@ -30,9 +40,9 @@ export class ChKoppla extends LitElement {
     filer: { state: true },
     open: { state: true },
   };
-  urls: { synk: string; handla: string; plats: string } | null = null;
+  urls: { synk: string; handla: string; plats: string; skicka?: string } | null = null;
   /** Finns signerade genvägar att hämta? */
-  filer: { synka: boolean; handla: boolean; plats?: boolean } | null = null;
+  filer: { synka: boolean; handla: boolean; plats?: boolean; skicka?: boolean } | null = null;
   /** Vilket steg som är utfällt. */
   open = 'synk';
   hash = location.hash;
@@ -160,8 +170,8 @@ export class ChKoppla extends LitElement {
     setTimeout(() => (b.textContent = 'Kopiera adressen'), 3000);
   }
 
-  private async fetchShortcut(namn: 'synka' | 'handla' | 'plats') {
-    const url = (namn === 'plats' ? this.urls?.plats || this.person?.url : this.urls?.synk) ?? '';
+  private async fetchShortcut(namn: 'synka' | 'handla' | 'plats' | 'skicka') {
+    const url = (namn === 'plats' ? this.urls?.plats || this.person?.url : namn === 'skicka' ? this.urls?.skicka : this.urls?.synk) ?? '';
     try {
       await navigator.clipboard?.writeText(url);
     } catch {
@@ -331,6 +341,22 @@ export class ChKoppla extends LitElement {
             </ul>
             <a class="btn" href="shortcuts://">Öppna Genvägar</a>`)}`
         : nothing}
+      ${step('skicka', 'Skicka till hemmet', 'Recept och länkar från telefonen till panelen', html`
+        <span class="txt">Läser du ett recept eller något annat i Safari kan du skicka det till panelen. Recept visas steg för steg med ingredienserna och timrar där receptet anger tider.</span>
+        ${this.filer?.skicka
+          ? html`<span class="muted">Adress för Till hemmet:</span>
+              ${u?.skicka ? copy(u.skicka) : html`<span class="muted">Hämtar adressen …</span>`}
+              <button class="primary" ?disabled=${!u?.skicka} @click=${() => this.fetchShortcut('skicka')}>Hämta Till hemmet</button>
+              <span class="muted">Sedan: i Safari, tryck <b>Dela</b> › <b>Till hemmet</b>. Första gången frågar telefonen om genvägen får läsa sidan; svara <b>Tillåt alltid</b>.</span>`
+          : nothing}
+        <span class="txt"><b>${this.filer?.skicka ? 'Eller med ett bokmärke' : 'Med ett bokmärke i Safari'}</b> (fungerar på alla sajter, också de som stoppar panelen):</span>
+        <ol>
+          <li>Tryck <b>Kopiera adressen</b> nedan.</li>
+          <li>Lägg till ett bokmärke för vilken sida som helst (Dela › <b>Lägg till bokmärke</b>) och döp det till <b>Till hemmet</b>.</li>
+          <li>Öppna Bokmärken › <b>Redigera</b> › Till hemmet, ta bort adressen och klistra in den kopierade.</li>
+        </ol>
+        ${u?.skicka ? copy(bokmarke(u.skicka)) : html`<span class="muted">Hämtar adressen …</span>`}
+        <span class="muted">Använd: på receptsidan, öppna Bokmärken › <b>Till hemmet</b>. Du kan också öppna panelen på telefonen och klistra in en länk.</span>`)}
       ${step('synk', this.filer?.synka ? 'Extra: Påminnelser och mer' : '1. Kalender och inköpslista', this.filer?.synka ? 'Bygg själv om du vill synka listan Inköp' : 'Synkar med Kalender och Påminnelser', html`
         <span class="txt">Skapa en Genväg som heter <b>Synka hemmet</b>. Den skickar de kommande två veckorna i dina kalendrar och listan <b>Inköp</b> i Påminnelser, och lägger in det som lagts till på panelen.</span>
         ${u?.synk ? copy(u.synk) : html`<span class="muted">Hämtar adressen …</span>`}
