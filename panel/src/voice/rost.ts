@@ -193,10 +193,17 @@ export class Rost {
       for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript;
       this.srText = t;
       clearTimeout(this.srTimer);
+      if (Date.now() >= this.pratarTill) {
+        // Pratar man efter ett tryck på mikrofonen: vänta tills meningen är klar, även efter 8 s.
+        if (this.vantarTill > Date.now()) this.vantarTill = Date.now() + 4000;
+        const l = this.status.lage;
+        if (l === 'lyssnar' || l === 'vantar') this.satt({ lage: 'hor', hort: t.trim() });
+      }
       // Safari säger sällan "klart": när texten stått still en stund räknas den som en mening.
       this.srTimer = window.setTimeout(() => this.appleKlar(), 1100);
     };
     sr.onerror = (e) => {
+      if (e.error === 'aborted') return; // vår egen omstart efter en mening
       diag('röst fel', `iPadens taligenkänning: ${e.error}`);
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
         this.sr = null;
@@ -241,6 +248,7 @@ export class Rost {
       /* startas om i onend */
     }
     if (this.status.lage === 'hor') this.satt({ lage: this.vantarTill > Date.now() ? 'vantar' : 'lyssnar' });
+    diag('hört', `${t.slice(0, 80)}${Date.now() < this.pratarTill ? ' (under uppläsning)' : ''} · ${this.status.lage}`);
     if (!t || Date.now() < this.pratarTill) return;
     this.satt({ senast: t });
     this.hantera(t);
@@ -424,6 +432,7 @@ export class Rost {
   }
 
   private skicka(text: string): void {
+    diag('kommando', text.slice(0, 80));
     const t = text.trim().replace(/^./, (c) => c.toUpperCase());
     this.satt({ lage: 'lyssnar', hort: t });
     pip(this.ctx, false);
