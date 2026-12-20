@@ -2,7 +2,13 @@
 //
 //   GET    /skicka                → { saker: [...] } de senaste 20
 //   POST   /skicka {url?, text?, ldjson?, html?, titel?} → { ok, sak }
+//   PUT    /skicka/:id {recept, original} | {kalender, typ?} | {instruktion} | {plats} → det panelen (Claude) tolkat
 //   DELETE /skicka/:id
+//   GET    /skicka/bild/:id       → ett foto som skickats
+//
+//   Bilder: {bild: "data:image/jpeg;base64,…", avsikt?: 'visa'|'kalender'} eller råa bytes via
+//   /hem/g/:nyckel/dela. Sparas i bitar (lagringen tar ungefär 2 MB per värde).
+//   Spotify-länkar och kartlänkar känns igen och får egna typer.
 //
 //   Öppet (via hem.ts, nyckeln är behörigheten): POST /hem/g/:nyckel/skicka – samma fält.
 //
@@ -10,7 +16,8 @@
 // ändå när telefonen skickar med receptdatan från sidan den har öppen (ldjson eller html).
 
 import { getStore } from '@netlify/blobs';
-import { lasRecept, lasSida, receptUrJson, receptUrText, ren, sidRader, textRader, type Recept, type Skickat } from '../lib/recept.ts';
+import { bildTyp, kartLank, KORTLANK, platsUrText, spotifyLank } from '../lib/dela.ts';
+import { lasRecept, lasSida, receptUrJson, receptUrText, ren, sidRader, textRader, type Handelse, type Plats, type Recept, type Skickat } from '../lib/recept.ts';
 
 export type { Skickat };
 
@@ -49,6 +56,62 @@ async function hamta(u: URL): Promise<string | null> {
   }
 }
 
+/** Följ en kort länk (spotify.link, maps.app.goo.gl) och ge adressen den leder till. */
+async function folj(u: URL): Promise<string> {
+  try {
+    const res = await fetch(u.href, { headers: { 'user-agent': UA }, redirect: 'follow', signal: AbortSignal.timeout(8_000) });
+    void res.body?.cancel();
+    return res.url || u.href;
+  } catch {
+    return u.href;
+  }
+}
+
+/** Låtens, albumets eller listans namn och omslag (Spotifys öppna oEmbed, ingen inloggning). */
+async function spotifyTitel(url: string): Promise<{ titel?: string; bild?: string }> {
+  try {
+    const res = await fetch(`https://open.spotify.com/oembed?url=${encodeURIComponent(url)}`, { signal: AbortSignal.timeout(6_000) });
+    if (!res.ok) return {};
+    const j = (await res.json()) as { title?: string; thumbnail_url?: string };
+    return { titel: j.title ? String(j.title).slice(0, 200) : undefined, bild: typeof j.thumbnail_url === 'string' && j.thumbnail_url.startsWith('https://') ? j.thumbnail_url : undefined };
+  } catch {
+    return {};
+  }
+}
+
+const BIT = 1_500_000;
+export const MAX_BILD = 12_000_000;
+
+/** Spara ett foto i bitar. Ger metadata, eller ett fel att visa. */
+export async function sparaBild(bytes: Uint8Array): Promise<Skickat['bild'] | string> {
+  const typ = bildTyp(bytes);
+  if (!typ) return 'Det där är ingen bild som panelen kan visa (jpeg, png, heic, webp).';
+  if (bytes.length > MAX_BILD) return 'Bilden är för stor (högst 12 MB).';
+  const id = rid();
+  const n = Math.ceil(bytes.length / BIT);
+  for (let i = 0; i < n; i++) await store().set(`bild:${id}:${i}`, bytes.slice(i * BIT, (i + 1) * BIT));
+  await store().setJSON(`bild:${id}`, { typ, n, storlek: bytes.length });
+  return { id, typ, storlek: bytes.length };
+}
+
+async function taBortBild(id: string) {
+  const m = (await store().get(`bild:${id}`, { type: 'json' })) as { n?: number } | null;
+  for (let i = 0; i < (m?.n ?? 0); i++) await store().delete(`bild:${id}:${i}`);
+  await store().delete(`bild:${id}`);
+}
+
+function base64(s: string): Uint8Array | null {
+  const m = s.match(/^data:image\/[a-z+.-]+;base64,(.+)$/i);
+  try {
+    const bin = atob((m ? m[1] : s).replace(/\s/g, ''));
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
 const sant = (v: unknown): string => (Array.isArray(v) ? v.map(String).join('\n') : v == null ? '' : String(v));
 
 /** Gör om det telefonen skickat till något panelen kan visa. */
@@ -57,7 +120,34 @@ export async function taEmot(b: Record<string, unknown>, fran?: string): Promise
   const adress = sant(b.url ?? b.lank).trim() || text.match(/https:\/\/[^\s"'<>]+/)?.[0] || '';
   const url = adress ? tillatenAdress(adress) : null;
   const kalla = url?.href ?? '';
-  const bas = { id: rid(), at: Date.now(), ...(fran ? { fran } : {}), ...(kalla ? { url: kalla } : {}) };
+  const avsikt = b.avsikt === 'kalender' ? ('kalender' as const) : undefined;
+  const bas = { id: rid(), at: Date.now(), ...(fran ? { fran } : {}), ...(kalla ? { url: kalla } : {}), ...(avsikt ? { avsikt } : {}) };
+
+  // 0. Ett foto (från telefonvyn som data-adress, eller råa bytes från genvägen Dela).
+  const bytes = b.bildBytes instanceof Uint8Array ? b.bildBytes : typeof b.bild === 'string' && b.bild.length > 100 ? base64(b.bild) : null;
+  if (bytes) {
+    const bild = await sparaBild(bytes);
+    if (typeof bild === 'string') return bild;
+    const titel = ren(b.titel) || text.split('\n')[0].slice(0, 80) || (avsikt ? 'Brev att läsa' : 'Foto');
+    return { ...bas, typ: 'bild', titel, bild, ...(text ? { text } : {}) };
+  }
+
+  // Korta länkar: se vart de leder (Spotify, Google Maps, Apple Kartor).
+  const lank = url && KORTLANK.test(url.href) ? await folj(url) : url?.href ?? '';
+  // 1a. Spotify: spelas hemma.
+  const sp = spotifyLank(lank) ?? spotifyLank(text);
+  if (sp) {
+    const o = await spotifyTitel(sp.url);
+    const titel = o.titel || ren(b.titel) || { track: 'En låt', album: 'Ett album', playlist: 'En spellista', artist: 'En artist', episode: 'Ett avsnitt', show: 'En podd' }[sp.slag];
+    return { ...bas, url: sp.url, typ: 'spotify', titel, spotify: { ...sp, titel, ...(o.bild ? { bild: o.bild } : {}) }, ...(text && text !== adress ? { text } : {}) };
+  }
+  // 1b. En plats från Kartor ("vi ska hit i morgon kl 10").
+  const pl = lank ? kartLank(lank) : null;
+  if (pl) {
+    const plats = platsUrText(text, pl);
+    return { ...bas, typ: 'plats', titel: plats.namn, plats, ...(text && text !== adress ? { text } : {}) };
+  }
+
 
   // 1. Receptdata som telefonen plockat ut ur sidan.
   let ld = b.ldjson;
@@ -98,37 +188,65 @@ export async function taEmot(b: Record<string, unknown>, fran?: string): Promise
     return { ...bas, typ: 'sida', titel: titel.slice(0, 200), sida: { titel, text: '', kalla }, ...(text && text !== adress ? { text } : {}) };
   }
   if (text) return { ...bas, typ: 'text', titel: ren(b.titel) || text.split('\n')[0].slice(0, 80), text };
-  return 'Skicka en länk, ett recept eller en text.';
+  return 'Skicka en länk, ett foto, ett recept eller en text.';
 }
 
 /** Spara och svara (används också av telefonernas öppna adress i hem.ts). */
 export async function sparaSkickat(b: Record<string, unknown>, fran?: string): Promise<Skickat | string> {
   const sak = await taEmot(b, fran);
   if (typeof sak === 'string') return sak;
-  await store().setJSON('saker', [sak, ...(await lista())].slice(0, 20));
+  const alla = [sak, ...(await lista())];
+  await store().setJSON('saker', alla.slice(0, 20));
+  for (const gammal of alla.slice(20)) if (gammal.bild) await taBortBild(gammal.bild.id);
   return sak;
 }
 
 export default async (req: Request): Promise<Response> => {
   const parts = new URL(req.url).pathname.replace(/\/+$/, '').split('/').slice(2);
   if (req.method === 'GET' && !parts.length) return json({ saker: await lista() });
+  if (req.method === 'GET' && parts[0] === 'bild' && /^[0-9a-f]{12}$/.test(parts[1] ?? '')) {
+    const m = (await store().get(`bild:${parts[1]}`, { type: 'json' })) as { typ: string; n: number; storlek: number } | null;
+    if (!m) return json({ error: 'Bilden finns inte.' }, 404);
+    const out = new Uint8Array(m.storlek);
+    let pos = 0;
+    for (let i = 0; i < m.n; i++) {
+      const d = (await store().get(`bild:${parts[1]}:${i}`, { type: 'arrayBuffer' })) as ArrayBuffer | null;
+      if (!d) return json({ error: 'Bilden är trasig.' }, 500);
+      out.set(new Uint8Array(d), pos);
+      pos += d.byteLength;
+    }
+    return new Response(out, { headers: { 'content-type': m.typ, 'cache-control': 'private, max-age=31536000, immutable' } });
+  }
   if (req.method === 'POST' && !parts.length) {
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const sak = await sparaSkickat(b, typeof b.fran === 'string' ? b.fran.slice(0, 40) : undefined);
     return typeof sak === 'string' ? json({ error: sak }, 400) : json({ ok: true, sak });
   }
   if (req.method === 'PUT' && parts[0]) {
-    // Panelen har låtit Claude göra receptet enklare: spara det (och originalet).
-    const b = (await req.json().catch(() => ({}))) as { recept?: Recept; original?: Recept };
+    // Panelen har låtit Claude tolka det: ett enklare recept (originalet sparas), en
+    // instruktion, förslag på kalenderhändelser eller en plats. Eller markerat vad som lagts in.
+    const b = (await req.json().catch(() => ({}))) as { recept?: Recept; original?: Recept; instruktion?: Recept; kalender?: { sammanfattning?: string; handelser?: Handelse[] }; titel?: string; tillagda?: number[]; plats?: Plats; tolkad?: boolean };
     const lista2 = await lista();
     const sak = lista2.find((x) => x.id === parts[0]);
-    if (!sak || !b.recept || !Array.isArray(b.recept.steg) || !Array.isArray(b.recept.ingredienser)) return json({ error: 'Finns inte.' }, 404);
-    Object.assign(sak, { typ: 'recept', titel: String(b.recept.namn || sak.titel).slice(0, 200), recept: b.recept, kurerad: true, ...(b.original ? { original: b.original } : {}) });
+    if (!sak) return json({ error: 'Finns inte.' }, 404);
+    const okRecept = (r?: Recept) => !!r && Array.isArray(r.steg) && Array.isArray(r.ingredienser);
+    if (okRecept(b.recept)) Object.assign(sak, { typ: 'recept', titel: String(b.recept!.namn || sak.titel).slice(0, 200), recept: b.recept, kurerad: true, ...(b.original ? { original: b.original } : {}) });
+    else if (okRecept(b.instruktion)) Object.assign(sak, { typ: 'instruktion', titel: String(b.instruktion!.namn || sak.titel).slice(0, 200), recept: b.instruktion, tolkad: true });
+    else if (b.kalender && Array.isArray(b.kalender.handelser)) {
+      // Bilder behåller sin typ (fotot visas bredvid förslagen).
+      Object.assign(sak, { ...(sak.typ === 'bild' ? {} : { typ: 'kalender' }), ...(typeof b.titel === 'string' && b.titel.trim() ? { titel: b.titel.trim().slice(0, 120) } : {}), kalender: { sammanfattning: b.kalender.sammanfattning, handelser: b.kalender.handelser.slice(0, 30), tillagda: [] }, tolkad: true });
+    } else if (Array.isArray(b.tillagda) && sak.kalender) sak.kalender.tillagda = b.tillagda.filter((n) => Number.isInteger(n)).slice(0, 30);
+    else if (b.plats && typeof b.plats.namn === 'string') Object.assign(sak, { typ: 'plats', titel: b.plats.namn.slice(0, 200), plats: { ...sak.plats, ...b.plats }, tolkad: true });
+    else if (b.tolkad) sak.tolkad = true;
+    else return json({ error: 'Inget att spara.' }, 400);
     await store().setJSON('saker', lista2);
     return json({ ok: true, sak });
   }
   if (req.method === 'DELETE' && parts[0]) {
-    await store().setJSON('saker', (await lista()).filter((x) => x.id !== parts[0]));
+    const alla = await lista();
+    const sak = alla.find((x) => x.id === parts[0]);
+    if (sak?.bild) await taBortBild(sak.bild.id);
+    await store().setJSON('saker', alla.filter((x) => x.id !== parts[0]));
     return json({ ok: true });
   }
   return json({ error: 'Finns inte.' }, 404);

@@ -38,3 +38,18 @@ describe('Till hemmet', () => {
     expect((x.match(/<dict>/g) ?? []).length).toBe((x.match(/<\/dict>/g) ?? []).length);
   });
 });
+
+describe('Dela till hemmet', () => {
+  it('tar emot foton, länkar och text i delningsmenyn och skickar dem som en fil med avsikten i en rubrik', () => {
+    const x = genvag('dela');
+    expect(x).toContain('<string>WFImageContentItem</string>');
+    expect(x).toContain('<string>WFURLContentItem</string>');
+    expect(x).toContain('<string>ActionExtension</string>');
+    expect(x).toMatch(/<key>WFHTTPBodyType<\/key>\s*<string>File<\/string>/);
+    expect(x).toContain('<string>ExtensionInput</string>');
+    expect(x).toContain('X-Avsikt');
+    expect(x).toContain('Hitta datum (brev, inbjudan)');
+    expect(x).toMatch(/<key>ActionIndex<\/key>\s*<integer>2<\/integer>/);
+    expect((x.match(/<dict>/g) ?? []).length).toBe((x.match(/<\/dict>/g) ?? []).length);
+  });
+});

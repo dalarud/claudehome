@@ -5,15 +5,19 @@
 //   synka:  kommande kalenderhändelser → POST {kalender} till personens adress
 //   handla: "Vad ska vi handla?" → POST {vara} → läser upp svaret (Siri: "Handla")
 //   skicka: i Safaris delningsmeny: plockar receptdatan ur sidan → POST {data} → "visas nu på panelen"
+//   dela:   i delningsmenyn för allt (foto, Spotify, Kartor, text): frågar Visa eller Hitta datum →
+//           POST råa bytes till /hem/g/:nyckel/dela med rubriken X-Avsikt
 //   plats:  aktuell plats och batteri → POST {lat, lon, batt} till rapportadressen;
 //           servern räknar själv ut om man kommer hem eller lämnar
 //
 // Adressen frågas efter när genvägen läggs till (importfråga), och QR-sidan har
 // redan kopierat den.
 
-export type GenvagNamn = 'synka' | 'handla' | 'plats' | 'skicka';
-export const GENVAG_NAMN: GenvagNamn[] = ['synka', 'handla', 'plats', 'skicka'];
-export const GENVAG_TITEL: Record<GenvagNamn, string> = { synka: 'Synka hemmet', handla: 'Handla', plats: 'Dela plats', skicka: 'Till hemmet' };
+export type GenvagNamn = 'synka' | 'handla' | 'plats' | 'skicka' | 'dela';
+export const GENVAG_NAMN: GenvagNamn[] = ['synka', 'handla', 'plats', 'skicka', 'dela'];
+export const GENVAG_TITEL: Record<GenvagNamn, string> = { synka: 'Synka hemmet', handla: 'Handla', plats: 'Dela plats', skicka: 'Till hemmet', dela: 'Dela till hemmet' };
+/** Det som genvägen Dela till hemmet tar emot i delningsmenyn. */
+const DELA_IN = ['WFImageContentItem', 'WFPhotoMediaContentItem', 'WFURLContentItem', 'WFSafariWebPageContentItem', 'WFStringContentItem', 'WFLocationContentItem', 'WFRichTextContentItem', 'WFGenericFileContentItem'];
 
 /** Körs på Safari-sidan: receptdatan (schema.org) och adressen; sidans synliga text bara om receptdatan saknas. */
 export const SKICKA_JS =
@@ -93,14 +97,14 @@ function post(uuid: string, fields: P[]): P {
 
 const act = (id: string, params: { [k: string]: P }): P => ({ WFWorkflowActionIdentifier: `is.workflow.actions.${id}`, WFWorkflowActionParameters: params });
 
-function shell(actions: P[], urlActionIndex: number, glyph: number, color: number, delning = false): P {
+function shell(actions: P[], urlActionIndex: number, glyph: number, color: number, delning: boolean | string[] = false): P {
   return {
     WFWorkflowClientVersion: '2302.0.4',
     WFWorkflowMinimumClientVersion: 900,
     WFWorkflowMinimumClientVersionString: '900',
-    WFWorkflowHasShortcutInputVariables: delning,
+    WFWorkflowHasShortcutInputVariables: !!delning,
     WFWorkflowIcon: { WFWorkflowIconStartColor: color, WFWorkflowIconGlyphNumber: glyph },
-    WFWorkflowInputContentItemClasses: delning ? ['WFSafariWebPageContentItem'] : ['WFStringContentItem'],
+    WFWorkflowInputContentItemClasses: Array.isArray(delning) ? delning : delning ? ['WFSafariWebPageContentItem'] : ['WFStringContentItem'],
     WFWorkflowOutputContentItemClasses: [],
     WFWorkflowTypes: delning ? ['ActionExtension'] : [],
     WFQuickActionSurfaces: [],
@@ -157,6 +161,30 @@ export function genvag(namn: GenvagNamn): string {
       act('showresult', { Text: tokens(output(U.val, 'Dictionary Value')) }),
     ];
     return plist(shell(actions, 1, 59784, 4271458815, true));
+  }
+  if (namn === 'dela') {
+    const U = { list: 'E5B1A624-5D8F-4A52-BC05-4A4C9C9E0001', val: 'E5B1A624-5D8F-4A52-BC05-4A4C9C9E0002', url: 'E5B1A624-5D8F-4A52-BC05-4A4C9C9E0003', svar: 'E5B1A624-5D8F-4A52-BC05-4A4C9C9E0004' };
+    const actions: P[] = [
+      act('list', { UUID: U.list, WFItems: ['Visa', 'Hitta datum (brev, inbjudan)'] }),
+      act('choosefromlist', { UUID: U.val, WFInput: attachment(output(U.list, 'List')), WFChooseFromListActionPrompt: 'Till hemmet' }),
+      act('downloadurl', {
+        UUID: U.url,
+        WFURL: '',
+        Advanced: true,
+        WFHTTPMethod: 'POST',
+        WFHTTPBodyType: 'File',
+        WFRequestVariable: attachment({ Type: 'ExtensionInput' }),
+        ShowHeaders: true,
+        WFHTTPHeaders: {
+          Value: { WFDictionaryFieldValueItems: [{ WFItemType: 0, WFKey: tokens('X-Avsikt'), WFValue: tokens(output(U.val, 'Chosen Item')) }] },
+          WFSerializationType: 'WFDictionaryFieldValue',
+        },
+      }),
+      act('getvalueforkey', { UUID: U.svar, WFGetDictionaryValueType: 'Value', WFDictionaryKey: 'text', WFInput: attachment(output(U.url, 'Contents of URL')) }),
+      act('showresult', { Text: tokens(output(U.svar, 'Dictionary Value')) }),
+    ];
+    const g = shell(actions, 2, 59784, 4271458815, DELA_IN) as { [k: string]: P };
+    return plist({ ...g, WFWorkflowTypes: ['ActionExtension'] });
   }
   const U = { ask: 'B2E8D3F1-2A5C-4D2F-8F72-1D1F6F6B0001', url: 'B2E8D3F1-2A5C-4D2F-8F72-1D1F6F6B0002', val: 'B2E8D3F1-2A5C-4D2F-8F72-1D1F6F6B0003' };
   const actions: P[] = [

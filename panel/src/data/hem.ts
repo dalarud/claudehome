@@ -47,7 +47,7 @@ export interface HemServer {
   vack: Vackning[];
   synk: { person: string; at: number; cal: number; shop: number }[];
   /** Signerade genvägsfiler uppladdade. */
-  filer?: { synka: boolean; handla: boolean; plats?: boolean };
+  filer?: { synka: boolean; handla: boolean; plats?: boolean; skicka?: boolean; dela?: boolean };
 }
 
 export class HemError extends Error {
@@ -101,10 +101,10 @@ export class HemClient {
   test(id: string): Promise<{ ok: boolean; panel?: boolean }> {
     return this.call(`/vack/${id}/prova`, { method: 'POST' });
   }
-  async uploadShortcut(namn: 'synka' | 'handla' | 'plats' | 'skicka', data: ArrayBuffer): Promise<void> {
+  async uploadShortcut(namn: 'synka' | 'handla' | 'plats' | 'skicka' | 'dela', data: ArrayBuffer): Promise<void> {
     await this.call(`/fil/${namn}`, { method: 'PUT', body: data, headers: {} } as RequestInit);
   }
-  shortcut(person: string): Promise<{ name: string; synk: string; handla: string; plats: string; skicka?: string }> {
+  shortcut(person: string): Promise<{ name: string; synk: string; handla: string; plats: string; skicka?: string; dela?: string }> {
     return this.call(`/genvag/${person}`);
   }
 }

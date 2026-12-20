@@ -1,8 +1,26 @@
 import { css, html, nothing } from 'lit';
 import { shared, tokens } from '../styles';
 import { View } from './base';
-import { kokAktuell, kokAndra, kokKurerar, kokLage, kokLyssna, kokOppna, kokSaker, kokStang, kokTaBort, kokVisaOriginal, kokVisarOriginal, liknarRecept, receptVy, type ReceptVy, type Skickat } from '../data/kok';
+import { kokAktuell, kokAndra, kokBildram, kokHittaDatum, kokIBildram, kokKanTolka, kokKurerar, kokLage, kokLyssna, kokOppna, kokPaminn, kokPaminnelse, kokPlatsKoordinater, kokSaker, kokStang, kokTaBort, kokTillagda, kokVisaOriginal, kokVisarOriginal, liknarRecept, receptVy, type ReceptVy, type Skickat } from '../data/kok';
 import { inkopsnamn, tidText, timerNamn, type Timer } from '../data/recept';
+import { narUrText } from '../../netlify/lib/dela';
+import { climateKey, type KiaClimateOpts } from '../data/devices';
+import { clock, minText, routes, searchPlaces, type P } from '../data/resa';
+
+const VECKODAG = (d: string) => new Date(`${d}T12:00`).toLocaleDateString('sv-SE', { weekday: 'long', day: 'numeric', month: 'long' });
+const SLAG: Record<string, string> = { track: 'Låt', album: 'Album', playlist: 'Spellista', artist: 'Artist', episode: 'Poddavsnitt', show: 'Podd' };
+const IKON: Record<string, string> = { recept: '🍲', text: '📝', sida: '🔗', bild: '🖼', spotify: '🎵', plats: '📍', kalender: '📅', instruktion: '🧰' };
+/** "ÅÅÅÅ-MM-DDTHH:MM" (lokal tid) → millisekunder. */
+const tidpunkt = (s: string) => new Date(s).getTime();
+const dagOchTid = (t: number, nu: number) => {
+  const d = new Date(t);
+  const idag = new Date(nu);
+  const imorgon = new Date(nu + 86_400_000);
+  const dag = d.toDateString() === idag.toDateString() ? 'i dag' : d.toDateString() === imorgon.toDateString() ? 'i morgon' : d.toLocaleDateString('sv-SE', { weekday: 'long', day: 'numeric', month: 'short' });
+  return `${dag} kl ${clock(t)}`;
+};
+
+type Rutt = { id: string; status: 'raknar' | 'klar' | 'fel'; minuter?: number; km?: number; via?: string; fel?: string };
 
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 const nar = (t: number, nu: number) => {
@@ -26,7 +44,15 @@ const vard = (u?: string) => {
  * taget i stor text med timrar där receptet anger tider.
  */
 export class ChKok extends View {
-  static properties = { ...View.properties, msg: { state: true }, lista: { state: true } };
+  static properties = { ...View.properties, msg: { state: true }, lista: { state: true }, avval: { state: true }, helskarm: { state: true }, hogtalare: { state: true }, rutt: { state: true }, ankomst: { state: true }, upptagen: { state: true } };
+  /** Förslag i kalendern som inte ska läggas in (index), för det som visas. */
+  avval: { id: string; index: number[] } = { id: '', index: [] };
+  helskarm = false;
+  hogtalare = '';
+  rutt: Rutt | null = null;
+  /** Vald ankomsttid för platsen (ändrad på panelen). */
+  ankomst: { id: string; at: number | null } | null = null;
+  upptagen = '';
   msg = '';
   /** Visa listan över det som skickats, även när något är öppet. */
   lista = false;
@@ -143,6 +169,14 @@ export class ChKok extends View {
       .sak .t { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 4px; }
       .sak .n { font-size: 19px; line-height: 1.25; }
       .text { font-size: 21px; line-height: 1.5; overflow: auto; white-space: pre-wrap; color: var(--text2); }
+      .kallista { display: flex; flex-direction: column; overflow: auto; min-height: 0; }
+      .kallista .t { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+      .kal.rad[aria-checked='true'] { color: var(--text); }
+      .kal.rad[aria-checked='false'] { opacity: 0.55; }
+      .kal.rad:disabled { opacity: 0.7; cursor: default; }
+      .helskarm { position: fixed; inset: 0; z-index: 50; background: #000; display: grid; place-items: center; cursor: zoom-out; }
+      .helskarm img { max-width: 100%; max-height: 100%; object-fit: contain; }
+      .label { font-size: 15px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text3); }
       .tomt { flex-grow: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; text-align: center; color: var(--text2); font-size: 19px; }
     `,
   ];
@@ -152,10 +186,15 @@ export class ChKok extends View {
     const l = kokLage();
     let inner;
     if (!s || !l || this.lista) inner = this.listan();
+    else if (s.kalender) inner = this.kalenderVy(s);
+    else if (s.typ === 'bild') inner = this.bildVy(s);
+    else if (s.typ === 'spotify' && s.spotify) inner = this.spotifyVy(s);
+    else if (s.typ === 'plats' && s.plats) inner = this.platsVy(s);
     else if (!s.recept) inner = this.sida(s);
     else if (l.vy === 'steg') inner = this.stegVy(s, receptVy(s.recept, l.portioner), l.steg);
     else inner = this.oversikt(s, receptVy(s.recept, l.portioner));
-    return html`<div class="screen">${this.header('familjen')}${inner}</div>`;
+    return html`<div class="screen">${this.header('familjen')}${inner}</div>
+      ${this.helskarm && s?.bild ? html`<div class="helskarm" role="button" aria-label="Stäng helskärm" @click=${() => (this.helskarm = false)}><img src="/skicka/bild/${s.bild.id}" alt=${s.titel} /></div>` : nothing}`;
   }
 
   private listan() {
@@ -163,7 +202,7 @@ export class ChKok extends View {
     const nu = this.state.now.getTime();
     return html`<div class="ctl" style="justify-content:space-between">
         <h1>Från telefonen</h1>
-        <span class="ctl">${kokAktuell() ? html`<button class="btn2" @click=${() => (this.lista = false)}>Tillbaka till receptet</button>` : nothing}
+        <span class="ctl">${kokAktuell() ? html`<button class="btn2" @click=${() => (this.lista = false)}>Tillbaka</button>` : nothing}
           <a class="btn2" href="#/familjen">Familjen</a></span>
       </div>
       ${saker.length
@@ -173,7 +212,7 @@ export class ChKok extends View {
                 <button class="sak" style="width:100%" @click=${() => { kokOppna(x.id); this.lista = false; }}>
                   ${this.bild(x)}
                   <span class="t"><span class="n">${x.titel}</span>
-                    <span class="muted">${[x.typ === 'recept' ? `Recept${x.recept?.minuter ? ` · ${tidText(x.recept.minuter * 60)}` : ''}` : vard(x.url) || 'Text', x.fran, nar(x.at, nu)].filter(Boolean).join(' · ')}</span></span>
+                    <span class="muted">${[this.slag(x), x.fran, nar(x.at, nu)].filter(Boolean).join(' · ')}</span></span>
                 </button>
                 <button class="x" style="position:absolute;top:6px;right:6px;background:rgba(28,27,25,0.7);border-radius:24px" aria-label="Ta bort ${x.titel}" @click=${() => void kokTaBort(x.id)}>×</button>
               </div>`,
@@ -188,6 +227,7 @@ export class ChKok extends View {
 
   /** Claude gör receptet enklare, eller har gjort det (då kan man se originalet). */
   private claudeRad(x: Skickat) {
+    if (x.typ === 'instruktion') return html`<span class="muted">✳ Claude har gjort det till steg, med det som behövs först.</span>`;
     if (kokKurerar() === x.id) return html`<span class="muted" style="color:var(--accent-text)">✳ Claude gör receptet enklare, ett moment per steg …</span>`;
     if (!x.original) return x.kurerad ? html`<span class="muted">✳ Claude har läst ut receptet ur sidan.</span>` : nothing;
     const orig = kokVisarOriginal(x.id);
@@ -196,8 +236,270 @@ export class ChKok extends View {
   }
 
   private bild(x: Skickat) {
-    const b = x.recept?.bild ?? x.sida?.bild;
-    return b ? html`<img src=${b} alt="" loading="lazy" referrerpolicy="no-referrer" />` : html`<span class="tom">${x.typ === 'recept' ? '🍲' : x.typ === 'text' ? '📝' : '🔗'}</span>`;
+    const b = x.bild ? `/skicka/bild/${x.bild.id}` : (x.recept?.bild ?? x.sida?.bild ?? x.spotify?.bild);
+    return b ? html`<img src=${b} alt="" loading="lazy" referrerpolicy="no-referrer" />` : html`<span class="tom">${IKON[x.typ] ?? '🔗'}</span>`;
+  }
+
+  private slag(x: Skickat): string {
+    if (x.typ === 'recept') return `Recept${x.recept?.minuter ? ` · ${tidText(x.recept.minuter * 60)}` : ''}`;
+    if (x.typ === 'instruktion') return 'Gör så här';
+    if (x.kalender) return `${x.kalender.handelser.length} ${x.kalender.handelser.length === 1 ? 'datum' : 'datum'} att godkänna`;
+    if (x.typ === 'bild') return x.avsikt === 'kalender' ? 'Brev att läsa' : 'Foto';
+    if (x.typ === 'spotify') return SLAG[x.spotify?.slag ?? ''] ?? 'Spotify';
+    if (x.typ === 'plats') return x.plats?.nar ? `Plats · ${dagOchTid(tidpunkt(x.plats.nar), Date.now())}` : 'Plats';
+    return vard(x.url) || 'Text';
+  }
+
+  private fot(x: Skickat) {
+    return html`<span class="muted">${[x.fran ? `från ${x.fran}` : '', nar(x.at, this.state.now.getTime())].filter(Boolean).join(' · ')}</span>
+      <div class="grow"></div>
+      <div class="ctl">
+        <button class="btn2" style="flex:1" @click=${() => (this.lista = true)}>Allt som skickats</button>
+        <button class="btn2" @click=${() => { kokStang(); this.lista = true; }}>Stäng</button>
+      </div>`;
+  }
+
+  // ---- Kalender ur brev och inbjudningar: förslag som godkänns -----------------
+
+  private kalenderVy(x: Skickat) {
+    const k = x.kalender!;
+    const av = this.avval.id === x.id ? this.avval.index : [];
+    const tillagda = k.tillagda ?? [];
+    const valda = k.handelser.map((_, i) => i).filter((i) => !av.includes(i) && !tillagda.includes(i));
+    const vaxla = (i: number) => (this.avval = { id: x.id, index: av.includes(i) ? av.filter((n) => n !== i) : [...av, i] });
+    const laggIn = async () => {
+      if (!this.actions.addEvent || !valda.length) return;
+      for (const i of valda) {
+        const h = k.handelser[i];
+        const titel = [h.titel + (h.vem && !h.titel.toLowerCase().includes(h.vem.toLowerCase()) ? ` (${h.vem})` : ''), h.plats].filter(Boolean).join(' · ');
+        this.actions.addEvent(h.datum, h.tid ?? '', titel);
+      }
+      await kokTillagda(x.id, valda);
+      this.visa(`${valda.length} ${valda.length === 1 ? 'händelse' : 'händelser'} ligger nu i kalendern. Telefonerna får dem vid nästa synk.`);
+    };
+    return html`<div class="body">
+      <section class="tile vanster">
+        ${x.bild ? html`<img class="bild" style="height:200px;object-fit:contain;cursor:zoom-in" src="/skicka/bild/${x.bild.id}" alt="Brevet" @click=${() => (this.helskarm = true)} />` : nothing}
+        <h1>${x.titel}</h1>
+        ${k.sammanfattning ? html`<div class="claude-line"><span class="serif" style="font-size:18px;line-height:1.45;color:var(--text2)">${k.sammanfattning}</span></div>` : nothing}
+        <span class="muted">✳ Claude har läst ${x.bild ? 'bilden' : 'texten'} och hittat ${k.handelser.length} ${k.handelser.length === 1 ? 'datum' : 'datum'}. Inget läggs in förrän du trycker. Kontrollera mot brevet.</span>
+        ${this.fot(x)}
+      </section>
+      <section class="tile hoger" style="gap:12px">
+        <div class="ctl" style="justify-content:space-between">
+          <span style="display:flex;flex-direction:column;gap:2px"><span style="font-size:24px">Lägga in i kalendern?</span>
+            <span class="muted">Tryck för att välja bort det ni inte behöver.</span></span>
+          <button class="btn1" ?disabled=${!valda.length || !this.actions.addEvent} @click=${laggIn}>${valda.length ? `Lägg in ${valda.length}` : tillagda.length === k.handelser.length ? 'Allt är inlagt' : tillagda.length ? 'Inget mer valt' : 'Inget valt'}</button>
+        </div>
+        ${this.msg ? html`<span class="msg">${this.msg}</span>` : nothing}
+        <div class="kallista">
+          ${k.handelser.map((h, i) => {
+            const klar = tillagda.includes(i);
+            const pa = klar || !av.includes(i);
+            return html`<button class="rad kal" role="checkbox" aria-checked=${pa ? 'true' : 'false'} ?disabled=${klar} style="align-items:flex-start;padding:12px 2px"
+                @click=${() => vaxla(i)}>
+              <span class="box" style="margin-top:2px">${pa ? '✓' : ''}</span>
+              <span class="t">
+                <span style="font-size:19px;color:var(--text)">${h.titel}${klar ? html` <span class="muted" style="color:var(--ok)">· inlagd</span>` : nothing}</span>
+                <span class="mangd" style="font-size:17px">${VECKODAG(h.datum)}${h.tid ? ` kl ${h.tid}${h.slut ? `–${h.slut}` : ''}` : ' · hela dagen'}</span>
+                ${h.vem || h.plats || h.notering ? html`<span class="muted">${[h.vem, h.plats, h.notering].filter(Boolean).join(' · ')}</span>` : nothing}
+              </span>
+            </button>`;
+          })}
+        </div>
+      </section>
+    </div>`;
+  }
+
+  // ---- Foto ------------------------------------------------------------------
+
+  private bildVy(x: Skickat) {
+    const iRam = kokIBildram(x.id);
+    const lasare = kokKurerar() === x.id;
+    return html`<div class="body">
+      <section class="tile hoger" style="padding:0;overflow:hidden;background:#0f0e0c;cursor:zoom-in" @click=${() => (this.helskarm = true)}>
+        <img src="/skicka/bild/${x.bild!.id}" alt=${x.titel} style="width:100%;height:100%;object-fit:contain" />
+      </section>
+      <section class="tile vanster" style="width:320px">
+        <h1>${x.titel}</h1>
+        ${x.text && x.text !== x.titel ? html`<span style="font-size:18px;color:var(--text2)">${x.text}</span>` : nothing}
+        ${lasare ? html`<span class="muted" style="color:var(--accent-text)">✳ Claude letar efter datum och tider …</span>` : nothing}
+        ${x.avsikt === 'kalender' && x.tolkad && !x.kalender ? html`<span class="muted">Claude hittade inga datum i bilden.</span>` : nothing}
+        <button class="btn1 stor" @click=${() => (this.helskarm = true)}>Visa i helskärm</button>
+        <button class="btn2" aria-pressed=${iRam ? 'true' : 'false'} @click=${() => { kokBildram(x.id, !iRam); this.visa(iRam ? 'Fotot är borttaget ur bildramen.' : 'Fotot visas nu i vilans bildram.'); }}>${iRam ? '✓ I vilans bildram' : 'Visa i vilans bildram'}</button>
+        ${kokKanTolka() && !lasare && x.avsikt !== 'kalender'
+          ? html`<button class="btn2" @click=${() => kokHittaDatum(x.id) && this.visa('Claude läser bilden. Förslagen visas här.')}>Hitta datum i bilden</button>`
+          : nothing}
+        ${this.msg ? html`<span class="msg">${this.msg}</span>` : nothing}
+        ${this.fot(x)}
+      </section>
+    </div>`;
+  }
+
+  // ---- Spotify: spela hemma ------------------------------------------------------
+
+  private spotifyVy(x: Skickat) {
+    const sp = x.spotify!;
+    const m = this.state.music;
+    const enheter = m?.devices ?? [];
+    const vald = this.hogtalare && enheter.some((d) => d.id === this.hogtalare) ? this.hogtalare : (m?.now?.device?.id ?? enheter.find((d) => d.active)?.id ?? enheter[0]?.id ?? '');
+    const spela = async (ko = false) => {
+      if (!this.actions.musicPlay) return;
+      this.upptagen = 'spela';
+      const fel = ko && this.actions.musicQueue
+        ? await this.actions.musicQueue(sp.uri, vald || undefined)
+        : await this.actions.musicPlay(sp.slag === 'track' || sp.slag === 'episode' ? { uris: [sp.uri] } : { context: sp.uri }, vald || undefined);
+      this.upptagen = '';
+      this.visa(fel ? fel : ko ? `”${sp.titel}” ligger nu i kön.` : `Spelar ”${sp.titel}”${enheter.find((d) => d.id === vald) ? ` på ${enheter.find((d) => d.id === vald)!.name}` : ''}.`);
+    };
+    return html`<div class="body">
+      <section class="tile vanster" style="width:400px;align-items:center;text-align:center">
+        ${sp.bild ? html`<img src=${sp.bild} alt="" referrerpolicy="no-referrer" style="width:300px;height:300px;border-radius:20px;object-fit:cover;flex-shrink:0" />` : html`<span style="font-size:120px">🎵</span>`}
+        <h1>${sp.titel}</h1>
+        <span class="muted">${SLAG[sp.slag] ?? 'Spotify'}${x.fran ? ` · delad av ${x.fran}` : ''}</span>
+        <div class="grow"></div>
+        <div class="ctl" style="width:100%">
+          <button class="btn2" style="flex:1" @click=${() => (this.lista = true)}>Allt som skickats</button>
+          <button class="btn2" @click=${() => { kokStang(); this.lista = true; }}>Stäng</button>
+        </div>
+      </section>
+      <section class="tile hoger" style="gap:14px">
+        <span style="font-size:24px">Spela hemma</span>
+        ${!m?.connected
+          ? html`<span class="muted">Spotify är inte kopplat till panelen. Koppla det under Kopplingar › Spotify, så kan delade låtar spelas här.</span>`
+          : html`<span class="label">Högtalare</span>
+              ${enheter.length
+                ? html`<div class="ctl">${enheter.map((d) => html`<button class="btn2" aria-pressed=${d.id === vald ? 'true' : 'false'} style=${d.id === vald ? 'box-shadow:inset 0 0 0 2px var(--accent)' : ''} @click=${() => (this.hogtalare = d.id)}>${d.name}</button>`)}</div>`
+                : html`<span class="muted">Ingen högtalare svarar just nu. Öppna Musik och väck en högtalare, eller starta panelens egen spelare där.</span>`}
+              <div class="grow"></div>
+              ${this.msg ? html`<span class="msg">${this.msg}</span>` : nothing}
+              <button class="btn1 stor" ?disabled=${!enheter.length || !!this.upptagen} @click=${() => spela()}>${this.upptagen ? 'Startar …' : `▶ Spela ${sp.slag === 'track' ? 'låten' : sp.slag === 'playlist' ? 'listan' : sp.slag === 'album' ? 'albumet' : ''} nu`}</button>
+              ${sp.slag === 'track' && this.actions.musicQueue ? html`<button class="btn2" ?disabled=${!enheter.length || !!this.upptagen} @click=${() => spela(true)}>Lägg i kön</button>` : nothing}
+              <a class="btn2" href="#/musik" style="text-align:center">Öppna Musik</a>`}
+      </section>
+    </div>`;
+  }
+
+  // ---- Plats: restid, när ni bör åka och förvärma bilen ----------------------------
+
+  private hem(): P | null {
+    const h = this.state.plats?.home;
+    return h && (h.lat || h.lon) ? [h.lat, h.lon] : null;
+  }
+
+  private async raknaRutt(x: Skickat) {
+    const pl = x.plats!;
+    this.rutt = { id: x.id, status: 'raknar' };
+    const hem = this.hem();
+    try {
+      let mal: P | null = pl.lat != null && pl.lon != null ? [pl.lat, pl.lon] : null;
+      if (!mal) {
+        const hit = (await searchPlaces(pl.adress || pl.namn, hem))[0];
+        if (!hit) throw new Error('Hittar inte adressen på kartan.');
+        mal = [hit.lat, hit.lon];
+        kokPlatsKoordinater(x.id, hit.lat, hit.lon);
+      }
+      if (!hem) throw new Error('Hemmets plats är inte satt (Kartan › Flytta hemmet).');
+      const r = (await routes(hem, mal))[0];
+      if (!r) throw new Error('Ingen väg hittades.');
+      if (this.rutt?.id === x.id) this.rutt = { id: x.id, status: 'klar', minuter: Math.round(r.durationS / 60), km: Math.round(r.distanceM / 100) / 10, via: r.summary };
+    } catch (e) {
+      if (this.rutt?.id === x.id) this.rutt = { id: x.id, status: 'fel', fel: (e as Error).message || 'Restiden gick inte att räkna ut.' };
+    }
+  }
+
+  private bil() {
+    return (this.state.devices ?? []).find((d) => d.controls?.some((c) => c.key === 'kia:climate:on')) ?? null;
+  }
+
+  private forvarmVal(): KiaClimateOpts {
+    try {
+      const o = JSON.parse(localStorage.getItem('claude-home-forvarm') ?? '');
+      if (o && typeof o.temp === 'number') return o;
+    } catch {
+      /* inget sparat */
+    }
+    return { temp: 21, minutes: 15, defrost: true, wheel: false };
+  }
+
+  private async forvarm() {
+    const b = this.bil();
+    if (!b || !this.actions.deviceControl) return;
+    const o = this.forvarmVal();
+    this.upptagen = 'forvarm';
+    const fel = await this.actions.deviceControl(b.id, climateKey(o));
+    this.upptagen = '';
+    this.visa(fel || `Bilen förvärms till ${String(o.temp).replace('.', ',')}° i ${o.minutes} minuter.`);
+  }
+
+  private platsVy(x: Skickat) {
+    const pl = x.plats!;
+    const nu = this.state.now.getTime();
+    if (!this.rutt || this.rutt.id !== x.id) queueMicrotask(() => void this.raknaRutt(x));
+    const r = this.rutt?.id === x.id ? this.rutt : null;
+    const fran = pl.nar ?? (x.text ? narUrText(x.text, new Date(x.at)) : null);
+    const ankomst = this.ankomst?.id === x.id ? this.ankomst.at : fran ? tidpunkt(fran) : null;
+    const flytta = (min: number) => {
+      const bas = ankomst ?? Math.ceil((nu + 3_600_000) / 900_000) * 900_000;
+      this.ankomst = { id: x.id, at: bas + min * 60_000 };
+    };
+    const MARGINAL = 10;
+    const aka = ankomst && r?.minuter != null ? ankomst - (r.minuter + MARGINAL) * 60_000 : null;
+    const kvar = aka ? Math.round((aka - nu) / 60_000) : null;
+    const bil = this.bil();
+    const kallt = this.state.outdoor != null && this.state.outdoor < 5;
+    const paminn = kokPaminnelse(x.id);
+    const paminnVid = aka ? aka - 20 * 60_000 : null;
+    return html`<div class="body">
+      <section class="tile vanster">
+        <span style="font-size:64px;line-height:1">📍</span>
+        <h1>${pl.namn}</h1>
+        ${pl.adress ? html`<span style="font-size:18px;color:var(--text2)">${pl.adress}</span>` : nothing}
+        ${x.text && x.text.replace(/https?:\/\/\S+/g, '').trim() ? html`<span class="serif" style="font-size:18px;color:var(--text2)">”${x.text.replace(/https?:\/\/\S+/g, '').trim().slice(0, 200)}”</span>` : nothing}
+        ${this.fot(x)}
+      </section>
+      <section class="tile hoger" style="gap:16px">
+        <span class="label">Resan hemifrån</span>
+        ${!r || r.status === 'raknar'
+          ? html`<span style="font-size:22px;color:var(--text2)">Räknar ut restiden …</span>`
+          : r.status === 'fel'
+            ? html`<span style="font-size:20px;color:var(--text2)">${r.fel}</span>`
+            : html`<span style="font-size:34px;font-weight:300">${minText(r.minuter!)} med bil</span>
+                <span class="muted">${String(r.km).replace('.', ',')} km${r.via ? ` via ${r.via}` : ''}. Utan köer och väglag.</span>`}
+        <hr style="border:0;border-top:1px solid var(--divider);width:100%;margin:4px 0" />
+        <div class="ctl" style="justify-content:space-between">
+          <span style="display:flex;flex-direction:column;gap:2px">
+            <span class="label">Framme</span>
+            <span style="font-size:26px">${ankomst ? dagOchTid(ankomst, nu) : 'Ingen tid angiven'}</span>
+          </span>
+          <span class="ctl">
+            <button class="rund" aria-label="15 minuter tidigare" @click=${() => flytta(-15)}>−</button>
+            <button class="rund" aria-label="15 minuter senare" @click=${() => flytta(15)}>+</button>
+          </span>
+        </div>
+        ${aka
+          ? html`<div style="background:var(--surface2);border-radius:18px;padding:16px 18px;display:flex;flex-direction:column;gap:4px">
+              <span style="font-size:30px">Åk senast ${clock(aka)}</span>
+              <span class="muted">${kvar! > 0 ? `Om ${minText(kvar!)}. ` : kvar! > -30 ? 'Det är dags att åka nu. ' : ''}Restiden plus ${MARGINAL} minuters marginal.</span>
+            </div>`
+          : nothing}
+        ${this.msg ? html`<span class="msg">${this.msg}</span>` : nothing}
+        <div class="grow"></div>
+        ${bil && aka && kvar! > -30
+          ? html`<span class="muted">${kallt ? `Det är ${Math.round(this.state.outdoor!)}° ute. ` : ''}Förvärm bilen en kvart innan ni åker${kallt ? ', så slipper ni skrapa' : ''}.</span>
+              <div class="ctl">
+                <button class="btn1" style="flex:1" ?disabled=${this.upptagen === 'forvarm'} @click=${() => this.forvarm()}>${this.upptagen === 'forvarm' ? 'Skickar …' : 'Förvärm bilen nu'}</button>
+                ${paminnVid && paminnVid > nu
+                  ? html`<button class="btn2" style="flex:1" @click=${() => { kokPaminn(x.id, paminn ? null : paminnVid); this.visa(paminn ? 'Påminnelsen är borttagen.' : `Panelen påminner kl ${clock(paminnVid)} och frågar om bilen ska förvärmas.`); }}>
+                      ${paminn ? `✓ Påminner kl ${clock(paminn)}` : `Påminn mig kl ${clock(paminnVid)}`}</button>`
+                  : nothing}
+              </div>`
+          : !bil && aka && paminnVid && paminnVid > nu
+            ? html`<button class="btn2" @click=${() => { kokPaminn(x.id, paminn ? null : paminnVid); this.visa(paminn ? 'Påminnelsen är borttagen.' : `Panelen påminner kl ${clock(paminnVid)}.`); }}>${paminn ? `✓ Påminner kl ${clock(paminn)}` : `Påminn mig kl ${clock(paminnVid)}`}</button>`
+            : nothing}
+        ${ankomst && this.ankomst?.id === x.id ? html`<span class="muted">Ändrad tid sparas bara på panelen. <button class="btn2" style="min-height:40px;padding:0 12px;font-size:15px" @click=${() => (this.ankomst = { id: x.id, at: null })}>Ingen tid</button></span>` : nothing}
+      </section>
+    </div>`;
   }
 
   private sida(x: Skickat) {
@@ -213,7 +515,7 @@ export class ChKok extends View {
       </section>
       <section class="tile hoger">
         ${kokKurerar() === x.id
-          ? html`<span style="font-size:20px;color:var(--accent-text)">✳ Claude läser ut receptet ur sidan och gör det enkelt att följa …</span>`
+          ? html`<span style="font-size:20px;color:var(--accent-text)">${liknarRecept(x.sida?.text ?? '') ? '✳ Claude läser ut receptet ur sidan och gör det enkelt att följa …' : '✳ Claude läser det och letar efter datum, instruktioner eller en plats …'}</span>`
           : liknarRecept(x.sida?.text ?? '') && !x.kurerad
             ? html`<span class="muted">Det här ser ut som ett recept. Med Claude påslaget i panelen (Inställningar) görs det om till steg med timrar.</span>`
             : nothing}
@@ -251,7 +553,7 @@ export class ChKok extends View {
         ${this.claudeRad(x)}
         ${r.tips ? html`<div class="claude-line"><span class="serif" style="font-size:17px;line-height:1.4;color:var(--text2)">${r.tips}</span></div>` : nothing}
         <div class="grow"></div>
-        <button class="btn1 stor" ?disabled=${!v.steg.length} @click=${() => this.steg(l.steg || 0)}>${l.steg ? `Fortsätt på steg ${l.steg + 1}` : 'Börja laga →'}</button>
+        <button class="btn1 stor" ?disabled=${!v.steg.length} @click=${() => this.steg(l.steg || 0)}>${l.steg ? `Fortsätt på steg ${l.steg + 1}` : x.typ === 'instruktion' ? 'Börja →' : 'Börja laga →'}</button>
         <div class="ctl">
           <button class="btn2" style="flex:1" @click=${() => (this.lista = true)}>Allt som skickats</button>
           <button class="btn2" @click=${() => { kokStang(); this.lista = true; }}>Stäng</button>
@@ -319,9 +621,9 @@ export class ChKok extends View {
         <div class="stegtext">${this.stegText(st.text, st.timrar, n)}</div>
         ${this.msg ? html`<span class="msg">${this.msg}</span>` : nothing}
         <div class="nav">
-          <button class="btn2 stor" @click=${() => this.steg(n - 1)}>${n ? '← Föregående' : '← Ingredienserna'}</button>
+          <button class="btn2 stor" @click=${() => this.steg(n - 1)}>${n ? '← Föregående' : x.typ === 'instruktion' ? '← Vad som behövs' : '← Ingredienserna'}</button>
           ${sista
-            ? html`<button class="btn1 stor" @click=${() => { kokStang(); this.lista = true; }}>Klart. Smaklig måltid!</button>`
+            ? html`<button class="btn1 stor" @click=${() => { kokStang(); this.lista = true; }}>${x.typ === 'instruktion' ? 'Klart!' : 'Klart. Smaklig måltid!'}</button>`
             : html`<button class="btn1 stor" @click=${() => this.steg(n + 1)}>Nästa steg →</button>`}
         </div>
       </section>
@@ -330,7 +632,7 @@ export class ChKok extends View {
         ${st.ingr.length
           ? html`<span class="label">I det här steget</span>
               <div class="anv">${st.ingr.map((i) => html`<span>${v.rader[i]}</span>`)}</div>`
-          : html`<span class="muted">Inga nya ingredienser i det här steget.</span>`}
+          : html`<span class="muted">${x.typ === 'instruktion' ? 'Inget nytt behövs i det här steget.' : 'Inga nya ingredienser i det här steget.'}</span>`}
         <div class="grow"></div>
         ${timers.length ? html`<span class="label">Timrar</span>` : nothing}
         ${timers.map(

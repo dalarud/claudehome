@@ -5,6 +5,7 @@ import { clock, deg, longDate } from '../data/format';
 import { kindIcon, spark } from '../icons';
 import { tokens } from '../styles';
 import { View } from './base';
+import { kokOppna, kokRamBilder } from '../data/kok';
 
 export function isNight(d: Date): boolean {
   const h = d.getHours();
@@ -116,6 +117,8 @@ export class ChVila extends View {
       .dots { position: absolute; right: 18px; top: 22px; display: flex; gap: 6px; }
       .dots i { width: 6px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.16); }
       .dots i.on { background: rgba(255, 255, 255, 0.6); }
+      .foto { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+      .fotolbl { position: absolute; left: 0; right: 0; bottom: 0; padding: 40px 22px 18px; background: linear-gradient(transparent, rgba(0, 0, 0, 0.6)); color: #e7e2d7; }
       .music { display: flex; gap: 16px; align-items: center; }
       .music img, .music .art { width: 150px; height: 150px; border-radius: 16px; object-fit: cover; background: rgba(255, 255, 255, 0.06); flex-shrink: 0; display: flex; align-items: center; justify-content: center; color: #8e897f; }
       .music .t { font-size: 24px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -266,6 +269,15 @@ export class ChVila extends View {
           <div class="bar"><i style="width:${pct}%"></i></div>`,
       });
     }
+    // Bildramen: foton som skickats från telefonerna (de senaste dagarna, och de som lagts i ramen).
+    const foton = kokRamBilder(s.now.getTime());
+    if (foton.length) {
+      const f = foton[Math.floor(s.now.getTime() / 36_000) % foton.length];
+      cards.push({
+        key: `foto:${f.id}`,
+        body: html`<img class="foto" src=${f.src} alt=${f.titel} /><span class="lbl fotolbl">${f.titel}</span>`,
+      });
+    }
     const nowHm = clock(s.now);
     const today = s.calendar.today.filter((e) => !/^\d\d:\d\d$/.test(e.time) || e.time >= nowHm);
     const evs = today.length ? today : s.calendar.tomorrow;
@@ -317,6 +329,10 @@ export class ChVila extends View {
     const tap = (e: Event) => {
       e.stopPropagation();
       if (card.key === 'musik') location.hash = '#/musik';
+      else if (card.key.startsWith('foto:')) {
+        kokOppna(card.key.slice(5));
+        location.hash = '#/kok';
+      }
       else this.stackPick++;
       this.requestUpdate();
     };

@@ -457,12 +457,12 @@ export class ChKopplingar extends View {
   private hemClient = new HemClient();
   private filMsg = '';
 
-  private async upload(namn: 'synka' | 'handla' | 'plats' | 'skicka', e: Event) {
+  private async upload(namn: 'synka' | 'handla' | 'plats' | 'skicka' | 'dela', e: Event) {
     const f = (e.target as HTMLInputElement).files?.[0];
     if (!f) return;
     try {
       await this.hemClient.uploadShortcut(namn, await f.arrayBuffer());
-      this.filMsg = `${{ synka: 'Synka hemmet', handla: 'Handla', plats: 'Dela plats', skicka: 'Till hemmet' }[namn]} är uppladdad.`;
+      this.filMsg = `${{ synka: 'Synka hemmet', handla: 'Handla', plats: 'Dela plats', skicka: 'Till hemmet', dela: 'Dela till hemmet' }[namn]} är uppladdad.`;
       this.actions.recheck?.('platser');
     } catch (err) {
       this.filMsg = '!' + (err as Error).message;
@@ -473,31 +473,32 @@ export class ChKopplingar extends View {
   /** Genvägarna signeras en gång på en Mac; sedan räcker QR-koden för varje telefon. */
   private genvagar() {
     const g = this.state.genvagar;
-    const done = !!g?.synka && !!g?.handla && !!g?.plats && !!g?.skicka;
+    const done = !!g?.synka && !!g?.handla && !!g?.plats && !!g?.skicka && !!g?.dela;
     // Tål Safaris "-1"-tillägg vid omhämtning; ERROR-bruset från verktyget döljs, fel visas som en rad.
-    const cmd = 'cd ~/Downloads && for n in synka handla plats skicka; do f=$(find . -maxdepth 1 -name "$n-osignerad*.shortcut" | tail -1); if [ -n "$f" ] && shortcuts sign --mode anyone --input "$f" --output "$n.shortcut" 2>/dev/null; then echo "Klar: $n.shortcut"; else echo "Hittar inte $n-osignerad.shortcut i Hämtade filer"; fi; done';
+    const cmd = 'cd ~/Downloads && for n in synka handla plats skicka dela; do f=$(find . -maxdepth 1 -name "$n-osignerad*.shortcut" | tail -1); if [ -n "$f" ] && shortcuts sign --mode anyone --input "$f" --output "$n.shortcut" 2>/dev/null; then echo "Klar: $n.shortcut"; else echo "Hittar inte $n-osignerad.shortcut i Hämtade filer"; fi; done';
     return html`<span class="label" style="margin-top:6px">Genvägarna, en gång från en Mac</span>
       <span class="txt">${done
         ? 'Klart. Telefonerna hämtar Synka hemmet, Handla, Dela plats och Till hemmet direkt från QR-sidan.'
         : 'iPhone tar bara emot signerade genvägar, och bara en Mac kan signera. Gör detta en gång på Macen, så slipper alla bygga genvägar själva.'}</span>
       <div class="ctl">
-        <span class="muted">Synka hemmet: ${g?.synka ? 'uppladdad' : 'inte än'} · Handla: ${g?.handla ? 'uppladdad' : 'inte än'} · Dela plats: ${g?.plats ? 'uppladdad' : 'inte än'} · Till hemmet: ${g?.skicka ? 'uppladdad' : 'inte än'}</span>
+        <span class="muted">Synka hemmet: ${g?.synka ? 'uppladdad' : 'inte än'} · Handla: ${g?.handla ? 'uppladdad' : 'inte än'} · Dela plats: ${g?.plats ? 'uppladdad' : 'inte än'} · Till hemmet: ${g?.skicka ? 'uppladdad' : 'inte än'} · Dela till hemmet: ${g?.dela ? 'uppladdad' : 'inte än'}</span>
       </div>
       ${done
         ? nothing
         : html`<ol>
             <li>Öppna panelen i Safari på Macen och gå hit (Kopplingar › Telefonerna).</li>
-            <li>Hämta <a href="/hem/fil/synka-osignerad.shortcut" download>Synka hemmet</a>, <a href="/hem/fil/handla-osignerad.shortcut" download>Handla</a> <a href="/hem/fil/plats-osignerad.shortcut" download>Dela plats</a> och <a href="/hem/fil/skicka-osignerad.shortcut" download>Till hemmet</a> (bara de som inte är uppladdade behövs). De hamnar i Hämtade filer.</li>
+            <li>Hämta <a href="/hem/fil/synka-osignerad.shortcut" download>Synka hemmet</a>, <a href="/hem/fil/handla-osignerad.shortcut" download>Handla</a> <a href="/hem/fil/plats-osignerad.shortcut" download>Dela plats</a>, <a href="/hem/fil/skicka-osignerad.shortcut" download>Till hemmet</a> och <a href="/hem/fil/dela-osignerad.shortcut" download>Dela till hemmet</a> (bara de som inte är uppladdade behövs). De hamnar i Hämtade filer.</li>
             <li>Öppna Terminal och kör kommandot nedan. Det skriver en rad per fil som börjar med "Klar".</li>
           </ol>
           <div class="url">${cmd}</div>
           <div class="ctl"><button class="btn2 small" @click=${() => void navigator.clipboard?.writeText(cmd)}>Kopiera kommandot</button></div>
-          <ol start="4"><li>Ladda upp de signerade filerna (synka.shortcut, handla.shortcut, plats.shortcut, skicka.shortcut) här:</li></ol>`}
+          <ol start="4"><li>Ladda upp de signerade filerna (synka.shortcut, handla.shortcut, plats.shortcut, skicka.shortcut, dela.shortcut) här:</li></ol>`}
       <div class="ctl">
         <label class="btn2 small" style="cursor:pointer">${g?.synka ? 'Byt' : 'Ladda upp'} Synka hemmet<input type="file" accept=".shortcut" style="display:none" @change=${(e: Event) => this.upload('synka', e)} /></label>
         <label class="btn2 small" style="cursor:pointer">${g?.handla ? 'Byt' : 'Ladda upp'} Handla<input type="file" accept=".shortcut" style="display:none" @change=${(e: Event) => this.upload('handla', e)} /></label>
         <label class="btn2 small" style="cursor:pointer">${g?.plats ? 'Byt' : 'Ladda upp'} Dela plats<input type="file" accept=".shortcut" style="display:none" @change=${(e: Event) => this.upload('plats', e)} /></label>
         <label class="btn2 small" style="cursor:pointer">${g?.skicka ? 'Byt' : 'Ladda upp'} Till hemmet<input type="file" accept=".shortcut" style="display:none" @change=${(e: Event) => this.upload('skicka', e)} /></label>
+        <label class="btn2 small" style="cursor:pointer">${g?.dela ? 'Byt' : 'Ladda upp'} Dela till hemmet<input type="file" accept=".shortcut" style="display:none" @change=${(e: Event) => this.upload('dela', e)} /></label>
       </div>
       ${this.msgLine(this.filMsg)}`;
   }

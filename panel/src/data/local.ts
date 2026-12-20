@@ -509,7 +509,11 @@ export class LocalBackend extends Backend {
     this.weather = staleWeather(this.cfg.lat, this.cfg.lon);
     pruneCache();
     // Köket: Claude gör recept från telefonen enklare att följa (billig modell, ett anrop per recept).
-    const kurator = () => kokMod.kokSattKurator(this.cfg.apiKey ? (kalla) => new ClaudeClient(this.cfg.apiKey, BRIEF_MODEL).recept(kalla) : null);
+    // Brev, skärmdumpar och texter: Claude föreslår kalenderhändelser, instruktioner eller platser.
+    const kurator = () => {
+      kokMod.kokSattKurator(this.cfg.apiKey ? (kalla) => new ClaudeClient(this.cfg.apiKey, BRIEF_MODEL).recept(kalla) : null);
+      kokMod.kokSattTolkare(this.cfg.apiKey ? (kalla, avsikt) => new ClaudeClient(this.cfg.apiKey, BRIEF_MODEL).tolka(kalla, new Date(), avsikt) : null);
+    };
     kurator();
     this.unsubSettings = onSettings((c) => {
       const keyChanged = c.apiKey !== this.cfg.apiKey;

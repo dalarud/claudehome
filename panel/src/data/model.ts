@@ -417,7 +417,7 @@ export interface HomeState {
   vakt?: VaktInfo;
   vack?: VackInfo;
   /** Signerade genvägsfiler för telefonerna (Synka hemmet, Handla). */
-  genvagar?: { synka: boolean; handla: boolean; plats?: boolean; skicka?: boolean };
+  genvagar?: { synka: boolean; handla: boolean; plats?: boolean; skicka?: boolean; dela?: boolean };
   rest?: RestInfo;
   kia?: KiaInfo;
   /** Resor som pågår just nu (telefonerna delar dem under navigering). */

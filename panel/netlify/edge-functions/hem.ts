@@ -23,6 +23,7 @@
 //   GET    /hem/g/:nyckel/handla        → inköpslistan som text (för Siri)
 //   POST   /hem/g/:nyckel/handla {vara} → lägg till (för Siri)
 //   POST   /hem/g/:nyckel/skicka {url?, text?, ldjson?, data?} → "Skicka till hemmet" (Genväg/bokmärke)
+//   POST   /hem/g/:nyckel/dela[?avsikt=kalender] råa bytes (foto, text, länk) → genvägen Dela till hemmet
 
 import { getStore } from '@netlify/blobs';
 import { pushTo } from './larm.ts';
@@ -31,7 +32,8 @@ import {
   cap, mergeCalendars, mergeFromPanel, nextDue, nextRing, parseCalendar, splitItems, sthlm, syncPhone,
   type HemEvent, type ShopEntry, type Vack,
 } from '../lib/hem-logik.ts';
-import { sparaSkickat } from './skicka.ts';
+import { MAX_BILD, sparaSkickat } from './skicka.ts';
+import { bildTyp } from '../lib/dela.ts';
 import { genvag, GENVAG_NAMN, GENVAG_TITEL, type GenvagNamn } from '../lib/genvag.ts';
 
 type Person = { id: string; name: string; color: string; token: string };
@@ -233,6 +235,31 @@ export default async (req: Request) => {
       await new Promise((r) => setTimeout(r, 500));
       return json({ error: 'Okänd nyckel.' }, 404);
     }
+    if (parts[2] === 'dela' && req.method === 'POST') {
+      // Genvägen i delningsmenyn skickar det som delats som en fil: ett foto, en länk
+      // (Spotify, Kartor, Safari) eller en text. Allt som inte är en bild läses som text.
+      const ct = req.headers.get('content-type') ?? '';
+      const b: Record<string, unknown> = ct.includes('json') || ct.includes('urlencoded') ? await body(req) : {};
+      const ta = (by: Uint8Array) => {
+        if (bildTyp(by)) b.bildBytes = by;
+        else b.text = [b.text, new TextDecoder().decode(by.slice(0, 200_000)).replace(/[\x00-\x08\x0e-\x1f\ufffd]+/g, ' ')].filter(Boolean).join('\n');
+      };
+      if (ct.includes('multipart')) {
+        const f = await req.formData().catch(() => null);
+        for (const [k, v] of f ?? []) {
+          if (typeof v === 'string') b[k] = v;
+          else ta(new Uint8Array(await v.arrayBuffer()));
+        }
+      } else if (!ct.includes('json') && !ct.includes('urlencoded')) {
+        const by = new Uint8Array(await req.arrayBuffer());
+        if (by.length > MAX_BILD) return json({ error: 'För stort.', text: 'Det var för stort att skicka (högst 12 MB).' }, 413);
+        ta(by);
+      }
+      if (url.searchParams.get('avsikt') === 'kalender' || /datum/i.test(req.headers.get('x-avsikt') ?? '')) b.avsikt = 'kalender';
+      const sak = await sparaSkickat(b, p.name);
+      const text = typeof sak === 'string' ? sak : sak.avsikt === 'kalender' ? 'Skickat. Claude letar efter datum, och du godkänner på panelen.' : `”${sak.titel}” visas nu på panelen.`;
+      return json(typeof sak === 'string' ? { error: sak, text } : { ok: true, text }, typeof sak === 'string' ? 400 : 200);
+    }
     if (parts[2] === 'skicka' && req.method === 'POST') {
       const form = (req.headers.get('content-type') ?? '').includes('form');
       const b = await body(req);
@@ -339,7 +366,7 @@ export default async (req: Request) => {
   }
 
   if (parts[0] === 'fil' && parts[1]) {
-    const m = parts[1].match(/^(synka|handla|plats|skicka)(-osignerad)?(\.shortcut)?$/);
+    const m = parts[1].match(/^(synka|handla|plats|skicka|dela)(-osignerad)?(\.shortcut)?$/);
     if (!m) return json({ error: 'Okänd fil.' }, 404);
     const namn = m[1] as GenvagNamn;
     // Den osignerade får ett enkelt namn utan mellanslag, så att kommandot på Macen hittar den.
@@ -376,7 +403,7 @@ export default async (req: Request) => {
   if (parts[0] === 'genvag' && parts[1] && req.method === 'GET') {
     const p = (await people()).find((x) => x.id === parts[1]);
     if (!p) return json({ error: 'Personen finns inte.' }, 404);
-    return json({ name: p.name, synk: `${url.origin}/hem/g/${p.token}/synk`, handla: `${url.origin}/hem/g/${p.token}/handla`, plats: `${url.origin}/plats/rapport/${p.token}`, skicka: `${url.origin}/hem/g/${p.token}/skicka` });
+    return json({ name: p.name, synk: `${url.origin}/hem/g/${p.token}/synk`, handla: `${url.origin}/hem/g/${p.token}/handla`, plats: `${url.origin}/plats/rapport/${p.token}`, skicka: `${url.origin}/hem/g/${p.token}/skicka`, dela: `${url.origin}/hem/g/${p.token}/dela` });
   }
 
   if (parts[0] === 'vack') {

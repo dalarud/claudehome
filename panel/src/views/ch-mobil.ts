@@ -81,11 +81,13 @@ export class ChMobil extends LitElement {
       .who button[aria-pressed='true'] { border-color: var(--text); background: var(--surface2); }
       .dot { width: 12px; height: 12px; border-radius: 6px; display: inline-block; }
       .row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-      button, a.btn {
+      button, a.btn, label.fil {
         min-height: 52px; border-radius: 14px; border: 1px solid var(--line); background: transparent; color: var(--text);
         font: inherit; font-size: 16px; cursor: pointer; display: flex; align-items: center; justify-content: center; text-align: center; padding: 0 10px;
       }
       button.primary { background: var(--text); color: var(--bg); border: none; font-weight: 500; }
+      label.fil input { display: none; }
+      label.fil[aria-disabled="true"] { opacity: 0.5; pointer-events: none; }
       button.on { border-color: var(--text); }
       .sos { border-color: var(--accent); color: var(--accent-text); }
       img { width: 100%; border-radius: 14px; display: block; background: #000; }
@@ -212,17 +214,56 @@ export class ChMobil extends LitElement {
     }
   }
 
+  /** Ett foto från kamerarullen, förminskat på telefonen (högst 2000 px, jpeg) så att det går fort. */
+  private async skickaBild(e: Event, avsikt: 'visa' | 'kalender') {
+    const input = e.target as HTMLInputElement;
+    const fil = input.files?.[0];
+    input.value = '';
+    if (!fil) return;
+    this.busy = true;
+    this.skickaMsg = '';
+    const url = URL.createObjectURL(fil);
+    try {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      const k = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * k);
+      c.height = Math.round(img.naturalHeight * k);
+      c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+      const bild = c.toDataURL('image/jpeg', 0.85);
+      await this.posta({ bild, avsikt, ...(this.skicka.trim() ? { text: this.skicka.trim() } : {}) });
+    } catch (err) {
+      this.skickaMsg = '!' + ((err as Error).message || 'Bilden gick inte att läsa.');
+    } finally {
+      URL.revokeObjectURL(url);
+      this.busy = false;
+    }
+  }
+
+  private async posta(b: Record<string, unknown>) {
+    const res = await fetch('/skicka', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...b, fran: this.name || undefined }) });
+    const j = (await res.json().catch(() => ({}))) as { sak?: { titel: string; typ: string; avsikt?: string }; error?: string };
+    if (!res.ok || !j.sak) throw new Error(j.error ?? 'Det gick inte att skicka.');
+    const s = j.sak;
+    this.skickaMsg =
+      s.avsikt === 'kalender' ? 'Skickat. Claude letar efter datum, och ni godkänner förslagen på panelen.'
+      : s.typ === 'recept' ? `”${s.titel}” visas nu på panelen, steg för steg.`
+      : s.typ === 'spotify' ? `”${s.titel}” väntar på panelen. Tryck Spela där.`
+      : s.typ === 'plats' ? `${s.titel}: panelen räknar ut när ni bör åka.`
+      : s.typ === 'bild' ? 'Fotot visas nu på panelen.'
+      : `”${s.titel}” visas nu på panelen.`;
+    this.skicka = '';
+  }
+
   private async skickaNu() {
     const t = this.skicka.trim();
     if (!t) return;
     this.busy = true;
     this.skickaMsg = '';
     try {
-      const res = await fetch('/skicka', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: t, fran: this.name || undefined }) });
-      const j = (await res.json().catch(() => ({}))) as { sak?: { titel: string; typ: string }; error?: string };
-      if (!res.ok || !j.sak) throw new Error(j.error ?? 'Det gick inte att skicka.');
-      this.skickaMsg = j.sak.typ === 'recept' ? `”${j.sak.titel}” visas nu på panelen, steg för steg.` : `”${j.sak.titel}” visas nu på panelen.`;
-      this.skicka = '';
+      await this.posta({ text: t });
     } catch (err) {
       this.skickaMsg = '!' + (err as Error).message;
     } finally {
@@ -324,13 +365,18 @@ export class ChMobil extends LitElement {
 
       <h2 class="sec">Till hemmet</h2>
       <section class="card">
-        <span class="muted">Ett recept, en länk eller en lapp till panelen. Recept visas steg för steg med ingredienser och timrar.</span>
+        <span class="muted">Ett recept, en låt från Spotify, en plats från Kartor, ett foto eller en lapp. Skriv till exempel ”avkalka kaffebryggaren” så gör Claude en instruktion, eller ”vi ska hit i morgon kl 10” med en kartlänk.</span>
         <button class="primary" ?disabled=${this.busy} @click=${() => this.klistra()}>Klistra in länken och skicka</button>
+        <div style="display:flex;gap:10px">
+          <label class="fil" style="flex:1" aria-disabled=${this.busy ? 'true' : 'false'}>Skicka ett foto<input type="file" accept="image/*" ?disabled=${this.busy} @change=${(e: Event) => this.skickaBild(e, 'visa')} /></label>
+          <label class="fil" style="flex:1" aria-disabled=${this.busy ? 'true' : 'false'}>Skolbrev eller inbjudan<input type="file" accept="image/*" ?disabled=${this.busy} @change=${(e: Event) => this.skickaBild(e, 'kalender')} /></label>
+        </div>
         <textarea rows="2" placeholder="… eller skriv eller klistra in här" .value=${this.skicka} @input=${(e: Event) => (this.skicka = (e.target as HTMLTextAreaElement).value)}
           style="min-height:52px;border-radius:14px;border:1px solid var(--line);background:var(--surface2);color:var(--text);font:inherit;font-size:17px;padding:12px 14px;outline:none;resize:vertical"></textarea>
         ${this.skicka.trim() ? html`<button ?disabled=${this.busy} @click=${() => this.skickaNu()}>${this.busy ? 'Skickar …' : 'Skicka till panelen'}</button>` : nothing}
         ${this.skickaMsg ? html`<span class=${this.skickaMsg.startsWith('!') ? 'err' : 'ok'}>${this.skickaMsg.replace(/^!/, '')}</span>` : nothing}
-        <span class="muted">Snabbast från Safari: Dela › <b>Till hemmet</b>. Ställs in under Kopplingar › Telefonerna på panelen.</span>
+        <span class="muted">Skolbrev, veckobrev och inbjudningar: ta en bild eller skärmdump. Claude föreslår datum, och inget läggs in i kalendern förrän någon trycker ja på panelen. Mejl: kopiera texten och klistra in den ovan.</span>
+        <span class="muted">Snabbast från Safari: Dela › <b>Till hemmet</b>. Från Bilder, Spotify och Kartor: Dela › <b>Dela till hemmet</b>. Ställs in under Kopplingar › Telefonerna på panelen.</span>
       </section>
 
       <h2 class="sec">Resa</h2>

@@ -69,3 +69,22 @@ describe('Claude gör recept enklare', () => {
     expect(tolkaKureratRecept('inget json')).toBeNull();
   });
 });
+
+describe('Claude läser det som delats', () => {
+  it('kalender: riktiga datum, tider som HH:MM, felaktiga poster bort', async () => {
+    const { tolkaTolkning } = await import('./claude');
+    const t = tolkaTolkning('{"typ":"kalender","sammanfattning":"Lucia i skolan.","handelser":[{"titel":"Luciafirande","datum":"2026-12-13","tid":"8:15","vem":"Klass 2B"},{"titel":"Utan datum","datum":"tisdag"},{"titel":"Julavslutning","datum":"2026-12-19"}]}');
+    expect(t).toEqual({ typ: 'kalender', sammanfattning: 'Lucia i skolan.', handelser: [{ titel: 'Luciafirande', datum: '2026-12-13', tid: '08:15', vem: 'Klass 2B' }, { titel: 'Julavslutning', datum: '2026-12-19' }] });
+    expect(tolkaTolkning('{"typ":"kalender","handelser":[]}')).toEqual({ typ: 'lapp' });
+  });
+  it('instruktion, plats och lapp', async () => {
+    const { tolkaTolkning, tolkaUppgift } = await import('./claude');
+    expect(tolkaTolkning('{"typ":"instruktion","namn":"Avkalka kaffebryggaren","minuter":30,"behover":["1 dl ättika"],"steg":["Häll i ättikan.",{"text":"Låt stå i 15 minuter."}],"tips":"Följ manualen."}')).toMatchObject({
+      typ: 'instruktion', namn: 'Avkalka kaffebryggaren', minuter: 30, behover: ['1 dl ättika'], steg: [{ text: 'Häll i ättikan.' }, { text: 'Låt stå i 15 minuter.' }],
+    });
+    expect(tolkaTolkning('{"typ":"plats","namn":"Elmia","adress":"Elmiavägen, Jönköping","nar":"2026-12-21T10:00"}')).toEqual({ typ: 'plats', namn: 'Elmia', adress: 'Elmiavägen, Jönköping', nar: '2026-12-21T10:00' });
+    expect(tolkaTolkning('{"typ":"lapp"}')).toEqual({ typ: 'lapp' });
+    expect(tolkaTolkning('nej')).toBeNull();
+    expect(tolkaUppgift(new Date(2026, 11, 20), 'kalender')).toMatch(/2026-12-20.*letar efter datum/s);
+  });
+});

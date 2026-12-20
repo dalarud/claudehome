@@ -2,7 +2,8 @@
 // Panelen frågar servern var 15:e sekund. Något nytt öppnas direkt i köksvyn (#/kok).
 // Läget (vilket steg, portioner, vad som plockats fram) sparas på plattan.
 
-import type { Recept, Skickat } from '../../netlify/lib/recept';
+import type { Handelse, Plats, Recept, Skickat } from '../../netlify/lib/recept';
+import type { Tolkning } from './claude';
 import { ingredienserISteg, skala, skalaDelar, timrarISteg, tolkaIngrediens, type Ingrediens, type Timer } from './recept';
 
 export type { Skickat };
@@ -18,7 +19,17 @@ export type KokLage = {
   vy: 'oversikt' | 'steg';
 };
 
-type Data = { saker: Skickat[]; sett: string[]; lage: KokLage | null; provat?: string[]; visaOriginal?: string };
+type Data = {
+  saker: Skickat[];
+  sett: string[];
+  lage: KokLage | null;
+  provat?: string[];
+  visaOriginal?: string;
+  /** Foton som visas i vilans bildram (id för det som skickats). */
+  bildram?: string[];
+  /** Påminnelser om att åka (och förvärma bilen): id → tidpunkt. */
+  paminn?: { id: string; at: number }[];
+};
 
 const NYCKEL = 'ch-kok';
 let data: Data = las();
@@ -27,7 +38,7 @@ const lyssnare = new Set<() => void>();
 function las(): Data {
   try {
     const d = JSON.parse(localStorage.getItem(NYCKEL) ?? '');
-    if (d && Array.isArray(d.saker)) return { saker: d.saker, sett: d.sett ?? [], lage: d.lage ?? null, provat: d.provat ?? [] };
+    if (d && Array.isArray(d.saker)) return { saker: d.saker, sett: d.sett ?? [], lage: d.lage ?? null, provat: d.provat ?? [], bildram: d.bildram ?? [], paminn: d.paminn ?? [] };
   } catch {
     /* inget sparat */
   }
@@ -127,6 +138,7 @@ export function kokForClaude(): string {
     const senast = data.saker[0];
     return senast ? `Köket: inget recept öppet. Senast skickat från telefonen: ”${senast.titel}”.` : 'Köket: inget recept öppet.';
   }
+  if (s.kalender) return `Panelen visar ${s.kalender.handelser.length} datum som Claude hittat i ”${s.titel}”; familjen godkänner själva på skärmen vad som läggs in.`;
   if (!s.recept || !data.lage) return `Köket: visar ”${s.titel}” som skickats från telefonen${s.fran ? ` av ${s.fran}` : ''}.`;
   const v = receptVy(s.recept, data.lage.portioner);
   const n = data.lage.steg;
@@ -168,6 +180,7 @@ export async function kokHamta(): Promise<void> {
   }
   spara();
   void kureraNasta();
+  kollaPaminnelser();
 }
 
 // ---- Claude gör receptet pedagogiskt -------------------------------------------
@@ -198,7 +211,10 @@ function behoverKurering(x: Skickat): boolean {
 }
 
 async function kureraNasta(): Promise<void> {
-  if (!kurator || kurerar) return;
+  if (kurerar) return;
+  const t = tolkare ? data.saker.find(behoverTolkning) : undefined;
+  if (t) return tolkaNasta(t);
+  if (!kurator) return;
   const x = data.saker.find(behoverKurering);
   if (!x) return;
   kurerar = x.id;
@@ -232,6 +248,151 @@ async function kureraNasta(): Promise<void> {
   }
 }
 
+// ---- Claude läser brev, bilder och texter ------------------------------------------
+
+type Tolkare = (kalla: { text?: string; bild?: string }, avsikt?: 'kalender') => Promise<Tolkning | null>;
+let tolkare: Tolkare | null = null;
+
+/** Sätts av panelen när Claude finns. */
+export function kokSattTolkare(t: Tolkare | null): void {
+  tolkare = t;
+  if (t) void kureraNasta();
+}
+
+/** Ska Claude läsa det här? Texter, sidor som inte är recept, och bilder när någon bett om datum. */
+export function behoverTolkning(x: Skickat): boolean {
+  if (x.tolkad || x.kurerad || x.kureringFel || data.provat?.includes(x.id)) return false;
+  if (Date.now() - x.at > 7 * 86_400_000) return false;
+  if (x.typ === 'text') return (x.text ?? '').trim().length >= 8;
+  if (x.typ === 'bild') return x.avsikt === 'kalender';
+  if (x.typ === 'sida') return !liknarRecept(x.sida?.text ?? '') && (x.avsikt === 'kalender' || (x.sida?.text ?? '').length > 150);
+  return false;
+}
+
+/** Fotot som jpeg i base64 (högst 1600 px), för Claude. */
+async function bildSomJpeg(id: string): Promise<string | null> {
+  const res = await fetch(`/skicka/bild/${id}`, { credentials: 'same-origin' }).catch(() => null);
+  if (!res?.ok) return null;
+  const url = URL.createObjectURL(await res.blob());
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * k);
+    c.height = Math.round(img.naturalHeight * k);
+    c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.85).split(',')[1] ?? null;
+  } catch {
+    return null;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function sparaPaServern(id: string, b: unknown): Promise<Skickat | null> {
+  const res = await fetch(`/skicka/${encodeURIComponent(id)}`, { method: 'PUT', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).catch(() => null);
+  const j = res?.ok ? ((await res.json().catch(() => null)) as { sak?: Skickat } | null) : null;
+  return j?.sak ?? null;
+}
+
+/** Tolkningen som ändring av det som skickats (samma som servern gör). */
+export function medTolkning(x: Skickat, t: Tolkning): { sak: Skickat; put: Record<string, unknown> } {
+  if (t.typ === 'kalender') {
+    const kalender = { sammanfattning: t.sammanfattning, handelser: t.handelser as Handelse[], tillagda: [] };
+    const titel = t.titel && (x.typ !== 'bild' || /^(Foto|Brev att läsa)$/.test(x.titel)) ? t.titel : x.titel;
+    return { sak: { ...x, ...(x.typ === 'bild' ? {} : { typ: 'kalender' as const }), titel, kalender, tolkad: true }, put: { kalender, titel } };
+  }
+  if (t.typ === 'instruktion') {
+    const r: Recept = { namn: t.namn, ...(t.minuter ? { minuter: t.minuter } : {}), ingredienser: t.behover, steg: t.steg, ...(t.tips ? { tips: t.tips } : {}), kalla: x.url ?? '', ...(x.sida?.bild ? { bild: x.sida.bild } : {}) };
+    return { sak: { ...x, typ: 'instruktion', titel: r.namn, recept: r, tolkad: true }, put: { instruktion: r } };
+  }
+  if (t.typ === 'plats') {
+    const plats: Plats = { ...x.plats, namn: t.namn, ...(t.adress ? { adress: t.adress } : {}), ...(t.nar ? { nar: t.nar } : {}) };
+    return { sak: { ...x, typ: 'plats', titel: t.namn, plats, tolkad: true }, put: { plats } };
+  }
+  return { sak: { ...x, tolkad: true }, put: { tolkad: true } };
+}
+
+async function tolkaNasta(x: Skickat): Promise<void> {
+  kurerar = x.id;
+  for (const f of lyssnare) f();
+  try {
+    const bild = x.typ === 'bild' && x.bild ? await bildSomJpeg(x.bild.id) : undefined;
+    const text = [x.titel !== 'Foto' && x.titel !== 'Brev att läsa' ? x.titel : '', x.text, x.sida?.text].filter(Boolean).join('\n\n');
+    data.provat = [...(data.provat ?? []), x.id].slice(-50);
+    if (x.typ === 'bild' && !bild) return;
+    const t = await tolkare!({ text: text || undefined, ...(bild ? { bild } : {}) }, x.avsikt === 'kalender' ? 'kalender' : undefined);
+    if (!t) return;
+    const { sak, put } = medTolkning(x, t);
+    const ny = (await sparaPaServern(x.id, put)) ?? sak;
+    data.saker = data.saker.map((s) => (s.id === x.id ? ny : s));
+    // Blev det något att göra (förslag, instruktion, plats) och står det öppet: visa det.
+    if (data.lage?.id === x.id && (ny.recept || ny.kalender || ny.plats)) data.lage = { ...data.lage, steg: 0, vy: 'oversikt', portioner: ny.recept?.portioner ?? data.lage.portioner };
+  } catch {
+    data.provat = [...(data.provat ?? []), x.id].slice(-50);
+  } finally {
+    kurerar = '';
+    spara();
+    void kureraNasta();
+  }
+}
+
+/** Händelserna (index) som lagts in i kalendern; sparas så att samma inte läggs in två gånger. */
+export async function kokTillagda(id: string, index: number[]): Promise<void> {
+  const x = data.saker.find((s) => s.id === id);
+  if (!x?.kalender) return;
+  const tillagda = [...new Set([...(x.kalender.tillagda ?? []), ...index])];
+  x.kalender = { ...x.kalender, tillagda };
+  spara();
+  await sparaPaServern(id, { tillagda });
+}
+
+/** Platsen fick koordinater på panelen (sökning på adressen). Sparas bara här. */
+export function kokPlatsKoordinater(id: string, lat: number, lon: number): void {
+  const x = data.saker.find((s) => s.id === id);
+  if (!x?.plats) return;
+  x.plats = { ...x.plats, lat, lon };
+  spara();
+}
+
+// ---- Bildramen i vilan ----------------------------------------------------------
+
+export const kokIBildram = (id: string): boolean => !!data.bildram?.includes(id);
+export function kokBildram(id: string, pa: boolean): void {
+  data.bildram = pa ? [id, ...(data.bildram ?? []).filter((x) => x !== id)].slice(0, 30) : (data.bildram ?? []).filter((x) => x !== id);
+  spara();
+}
+/** Foton för vilan: de som lagts i bildramen, och nya foton från de senaste tre dygnen. */
+export function kokRamBilder(nu = Date.now()): { id: string; src: string; titel: string }[] {
+  return data.saker
+    .filter((x) => x.typ === 'bild' && x.bild && x.avsikt !== 'kalender' && (data.bildram?.includes(x.id) || nu - x.at < 3 * 86_400_000))
+    .map((x) => ({ id: x.id, src: `/skicka/bild/${x.bild!.id}`, titel: x.titel }));
+}
+
+// ---- Påminnelse om att åka ------------------------------------------------------
+
+export const kokPaminnelse = (id: string): number | null => data.paminn?.find((p) => p.id === id)?.at ?? null;
+export function kokPaminn(id: string, at: number | null): void {
+  data.paminn = (data.paminn ?? []).filter((p) => p.id !== id);
+  if (at) data.paminn.push({ id, at });
+  spara();
+}
+/** Är det dags: öppna platsen och väck panelen (förvärmningen kräver ändå ett tryck). */
+function kollaPaminnelser(): void {
+  const nu = Date.now();
+  const dags = (data.paminn ?? []).find((p) => p.at <= nu);
+  if (!dags) return;
+  data.paminn = (data.paminn ?? []).filter((p) => p !== dags);
+  if (nu - dags.at > 30 * 60_000 || !data.saker.some((x) => x.id === dags.id)) return spara();
+  data.lage = { id: dags.id, steg: 0, portioner: 4, plockat: [], vy: 'oversikt' };
+  spara();
+  window.dispatchEvent(new CustomEvent('ch-poke'));
+  window.dispatchEvent(new CustomEvent('ch-dags-att-aka', { detail: dags.id }));
+  location.hash = '#/kok';
+}
+
 /** Visa originalet eller Claudes enklare version. */
 export function kokVisaOriginal(id: string, original: boolean): void {
   data.visaOriginal = original ? id : '';
@@ -255,3 +416,16 @@ export function kokStoppa(): void {
   window.clearInterval(timer);
   igang = false;
 }
+
+/** Be Claude leta datum i ett foto eller en sida som först bara visades. */
+export function kokHittaDatum(id: string): boolean {
+  const x = data.saker.find((s) => s.id === id);
+  if (!x || !tolkare) return false;
+  x.avsikt = 'kalender';
+  x.tolkad = false;
+  data.provat = (data.provat ?? []).filter((p) => p !== id);
+  spara();
+  void kureraNasta();
+  return true;
+}
+export const kokKanTolka = (): boolean => !!tolkare;

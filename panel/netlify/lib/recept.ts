@@ -18,12 +18,26 @@ export type Recept = {
 export type Sida = { titel: string; bild?: string; text: string; kalla: string };
 
 /** Något som skickats från en telefon till panelen ("Skicka till hemmet"). */
+export type SpotifyLank = { uri: string; slag: 'track' | 'album' | 'playlist' | 'artist' | 'episode' | 'show'; titel: string; bild?: string; url: string };
+export type Plats = { namn: string; adress?: string; lat?: number; lon?: number; /** "2026-12-21T10:00" om en tid nämns. */ nar?: string; url?: string };
+export type Handelse = { titel: string; datum: string; tid?: string; slut?: string; plats?: string; vem?: string; notering?: string };
+
 export type Skickat = {
   id: string;
   at: number;
   fran?: string;
-  typ: 'recept' | 'sida' | 'text';
+  typ: 'recept' | 'sida' | 'text' | 'bild' | 'spotify' | 'plats' | 'kalender' | 'instruktion';
   titel: string;
+  /** Vad avsändaren vill: bara visa, eller att Claude letar datum (skolbrev, inbjudan). */
+  avsikt?: 'visa' | 'kalender';
+  /** Ett foto från telefonen (hämtas från /skicka/bild/:id). */
+  bild?: { id: string; typ: string; storlek: number };
+  spotify?: SpotifyLank;
+  plats?: Plats;
+  /** Händelser som Claude hittat i ett brev eller en inbjudan. Inget läggs in utan ja. */
+  kalender?: { sammanfattning?: string; handelser: Handelse[]; tillagda?: number[] };
+  /** Claude har tolkat det (kalender, instruktion, plats); görs bara en gång. */
+  tolkad?: boolean;
   url?: string;
   recept?: Recept;
   sida?: Sida;

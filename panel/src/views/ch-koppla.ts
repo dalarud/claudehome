@@ -41,9 +41,9 @@ export class ChKoppla extends LitElement {
     filer: { state: true },
     open: { state: true },
   };
-  urls: { synk: string; handla: string; plats: string; skicka?: string } | null = null;
+  urls: { synk: string; handla: string; plats: string; skicka?: string; dela?: string } | null = null;
   /** Finns signerade genvägar att hämta? */
-  filer: { synka: boolean; handla: boolean; plats?: boolean; skicka?: boolean } | null = null;
+  filer: { synka: boolean; handla: boolean; plats?: boolean; skicka?: boolean; dela?: boolean } | null = null;
   /** Vilket steg som är utfällt. */
   open = 'synk';
   hash = location.hash;
@@ -171,8 +171,8 @@ export class ChKoppla extends LitElement {
     setTimeout(() => (b.textContent = 'Kopiera adressen'), 3000);
   }
 
-  private async fetchShortcut(namn: 'synka' | 'handla' | 'plats' | 'skicka') {
-    const url = (namn === 'plats' ? this.urls?.plats || this.person?.url : namn === 'skicka' ? this.urls?.skicka : this.urls?.synk) ?? '';
+  private async fetchShortcut(namn: 'synka' | 'handla' | 'plats' | 'skicka' | 'dela') {
+    const url = (namn === 'plats' ? this.urls?.plats || this.person?.url : namn === 'skicka' ? this.urls?.skicka : namn === 'dela' ? this.urls?.dela : this.urls?.synk) ?? '';
     try {
       await navigator.clipboard?.writeText(url);
     } catch {
@@ -357,7 +357,15 @@ export class ChKoppla extends LitElement {
           <li>Öppna Bokmärken › <b>Redigera</b> › Till hemmet, ta bort adressen och klistra in den kopierade.</li>
         </ol>
         ${u?.skicka ? copy(bokmarke(u.skicka)) : html`<span class="muted">Hämtar adressen …</span>`}
-        <span class="muted">Använd: på receptsidan, öppna Bokmärken › <b>Till hemmet</b>. Du kan också öppna panelen på telefonen och klistra in en länk.</span>`)}
+        <span class="muted">Använd: på receptsidan, öppna Bokmärken › <b>Till hemmet</b>. Du kan också öppna panelen på telefonen och klistra in en länk eller skicka ett foto.</span>`)}
+      ${this.filer?.dela
+        ? step('dela', 'Dela till hemmet', 'Foton, Spotify, Kartor och skolbrev', html`
+            <span class="txt">En genväg i delningsmenyn för allt annat: ett foto visas stort på panelen, en låt från Spotify kan spelas hemma, en plats från Kartor ger restid och när ni bör åka. Välj <b>Hitta datum</b> för ett skolbrev eller en inbjudan, så föreslår Claude händelser som du godkänner på panelen.</span>
+            <span class="muted">Adress för Dela till hemmet:</span>
+            ${u?.dela ? copy(u.dela) : html`<span class="muted">Hämtar adressen …</span>`}
+            <button class="primary" ?disabled=${!u?.dela} @click=${() => this.fetchShortcut('dela')}>Hämta Dela till hemmet</button>
+            <span class="muted">Sedan: tryck <b>Dela</b> i Bilder, Spotify, Kartor eller Mail › <b>Dela till hemmet</b>.</span>`)
+        : nothing}
       ${step('synk', this.filer?.synka ? 'Extra: Påminnelser och mer' : '1. Kalender och inköpslista', this.filer?.synka ? 'Bygg själv om du vill synka listan Inköp' : 'Synkar med Kalender och Påminnelser', html`
         <span class="txt">Skapa en Genväg som heter <b>Synka hemmet</b>. Den skickar de kommande två veckorna i dina kalendrar och listan <b>Inköp</b> i Påminnelser, och lägger in det som lagts till på panelen.</span>
         ${u?.synk ? copy(u.synk) : html`<span class="muted">Hämtar adressen …</span>`}

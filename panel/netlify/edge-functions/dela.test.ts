@@ -1,0 +1,59 @@
+// Genvägen Dela till hemmet: råa bytes till personens öppna adress.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const mem = new Map<string, unknown>();
+const TOKEN = 'a'.repeat(40);
+vi.mock('@netlify/blobs', () => ({
+  getStore: (o: { name: string } | string) => {
+    const n = typeof o === 'string' ? o : o.name;
+    const k = (x: string) => `${n}/${x}`;
+    return {
+      get: async (x: string, opt?: { type?: string }) => {
+        if (n === 'plats' && x === 'people') return [{ id: 'p1', name: 'Erik', token: TOKEN }];
+        if (!mem.has(k(x))) return null;
+        const v = mem.get(k(x));
+        return opt?.type === 'json' && typeof v === 'string' ? JSON.parse(v) : v;
+      },
+      setJSON: async (x: string, v: unknown) => void mem.set(k(x), JSON.stringify(v)),
+      set: async (x: string, v: unknown) => void mem.set(k(x), v),
+      delete: async (x: string) => void mem.delete(k(x)),
+    };
+  },
+}));
+vi.mock('./larm.ts', () => ({ pushTo: async () => 0 }));
+
+describe('Dela till hemmet', () => {
+  afterEach(() => {
+    mem.clear();
+    vi.unstubAllGlobals();
+  });
+
+  it('ett foto som fil, med avsikten i rubriken', async () => {
+    const { default: hem } = await import('./hem');
+    const jpeg = new Uint8Array(5000);
+    jpeg.set([0xff, 0xd8, 0xff, 0xe1]);
+    const res = await hem(new Request(`https://x/hem/g/${TOKEN}/dela`, { method: 'POST', headers: { 'content-type': 'image/jpeg', 'x-avsikt': 'Hitta datum (brev, inbjudan)' }, body: jpeg }));
+    expect(await res.json()).toEqual({ ok: true, text: 'Skickat. Claude letar efter datum, och du godkänner på panelen.' });
+    const saker = JSON.parse(mem.get('skicka/saker') as string);
+    expect(saker[0]).toMatchObject({ typ: 'bild', fran: 'Erik', avsikt: 'kalender', bild: { typ: 'image/jpeg', storlek: 5000 } });
+  });
+
+  it('en länk som text (och som fil i ett formulär)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ title: 'Julmix' }), { headers: { 'content-type': 'application/json' } })));
+    const { default: hem } = await import('./hem');
+    let res = await hem(new Request(`https://x/hem/g/${TOKEN}/dela`, { method: 'POST', headers: { 'content-type': 'text/plain', 'x-avsikt': 'Visa' }, body: 'https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M' }));
+    expect(await res.json()).toEqual({ ok: true, text: '”Julmix” visas nu på panelen.' });
+    const f = new FormData();
+    f.append('fil', new Blob(['Elmia\nhttps://maps.apple.com/?q=Elmia&ll=57.77,14.20'], { type: 'text/plain' }), 'plats.txt');
+    res = await hem(new Request(`https://x/hem/g/${TOKEN}/dela`, { method: 'POST', body: f }));
+    expect((await res.json()).ok).toBe(true);
+    const saker = JSON.parse(mem.get('skicka/saker') as string);
+    expect(saker.map((s: { typ: string }) => s.typ)).toEqual(['plats', 'spotify']);
+  });
+
+  it('fel nyckel', async () => {
+    const { default: hem } = await import('./hem');
+    const res = await hem(new Request(`https://x/hem/g/${'b'.repeat(40)}/dela`, { method: 'POST', body: 'x' }));
+    expect(res.status).toBe(404);
+  });
+});

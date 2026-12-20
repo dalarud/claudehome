@@ -9,7 +9,7 @@
 // Claude vill göra visas som steg som familjen säger ja eller nej till.
 
 import Anthropic from '@anthropic-ai/sdk';
-import type { BetaContentBlock, BetaMessageParam, BetaToolUnion, BetaMessage } from '@anthropic-ai/sdk/resources/beta/messages/messages';
+import type { BetaContentBlock, BetaContentBlockParam, BetaMessageParam, BetaToolUnion, BetaMessage } from '@anthropic-ai/sdk/resources/beta/messages/messages';
 
 export interface ToolCall {
   id: string;
@@ -85,6 +85,71 @@ export function tolkaKureratRecept(t: string): KureratRecept | null {
   } catch {
     return null;
   }
+}
+
+/** Det Claude läst ut ur något som delats från telefonen (ett brev, en bild, en text). */
+export type Tolkning =
+  | { typ: 'kalender'; titel?: string; sammanfattning?: string; handelser: { titel: string; datum: string; tid?: string; slut?: string; plats?: string; vem?: string; notering?: string }[] }
+  | { typ: 'instruktion'; namn: string; minuter?: number; behover: string[]; steg: { rubrik?: string; text: string }[]; tips?: string }
+  | { typ: 'plats'; namn: string; adress?: string; nar?: string }
+  | { typ: 'lapp' };
+
+export function tolkaUppgift(idag: Date, avsikt?: 'kalender'): string {
+  const dag = idag.toLocaleDateString('sv-SE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const iso = `${idag.getFullYear()}-${String(idag.getMonth() + 1).padStart(2, '0')}-${String(idag.getDate()).padStart(2, '0')}`;
+  return `Någon i familjen har delat det här från telefonen till hemmets panel. I dag är det ${dag} (${iso}).${avsikt === 'kalender' ? ' De vill att du letar efter datum och tider att lägga in i kalendern.' : ''}
+Avgör vad det är och svara med EN av dessa, bara JSON utan kodblock:
+1. Datum och tider som familjen bör ha i kalendern (skolbrev, veckobrev, inbjudan, kallelse, biljett):
+{"typ": "kalender", "titel": "kort rubrik, t.ex. Veckobrev från 2B", "sammanfattning": "en mening om vad brevet gäller", "handelser": [{"titel": "Luciafirande i skolan", "datum": "ÅÅÅÅ-MM-DD", "tid": "HH:MM", "slut": "HH:MM", "plats": "...", "vem": "vilket barn eller vilken klass", "notering": "ta med lussebulle"}]}
+   Räkna ut riktiga datum från veckodagar, "nästa vecka" och veckonummer utifrån dagens datum. Utelämna tid om ingen anges. En post per tillfälle. Ta bara med sådant som står; hitta aldrig på datum. Titlar korta och tydliga på svenska.
+2. En instruktion för något i hemmet (avkalka kaffebryggaren, byta filter i diskmaskinen, lufta element), eller en fråga om hur man gör det:
+{"typ": "instruktion", "namn": "Avkalka kaffebryggaren", "minuter": 30, "behover": ["1 dl ättika", "Vatten"], "steg": [{"text": "..."}], "tips": "..."}
+   Ett moment per steg, högst två korta meningar, uppmanande form. Skriv väntetider med siffror och ordet minuter ("Låt stå i 15 minuter."). Följ instruktionen som den står. Är det bara en fråga: skriv en försiktig, allmän instruktion och säg i tips att man ska följa manualen för just den modellen. Bara vardagliga hushållssysslor; aldrig el- eller gasarbeten som kräver behörighet (svara då lapp).
+3. En plats som familjen ska till, utan datum att lägga in (en adress, ett ställe, "vi ska hit i morgon kl 10"):
+{"typ": "plats", "namn": "...", "adress": "gata, ort", "nar": "ÅÅÅÅ-MM-DDTHH:MM"}
+   nar bara om en tid nämns.
+4. Något annat (ett foto, en vanlig anteckning): {"typ": "lapp"}`;
+}
+
+/** Claudes svar på tolkningen, kontrollerat. Null om det inte går att läsa. */
+export function tolkaTolkning(t: string): Tolkning | null {
+  const m = t.match(/\{[\s\S]*\}/);
+  if (!m) return null;
+  let j: Record<string, unknown>;
+  try {
+    j = JSON.parse(m[0]) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  const str = (v: unknown, max = 200) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined);
+  if (j.typ === 'kalender') {
+    const handelser = (Array.isArray(j.handelser) ? j.handelser : [])
+      .map((x) => x as Record<string, unknown>)
+      .filter((x) => str(x.titel) && /^\d{4}-\d{2}-\d{2}$/.test(String(x.datum ?? '')))
+      .map((x) => {
+        const tid = /^\d{1,2}:\d{2}$/.test(String(x.tid ?? '')) ? String(x.tid).padStart(5, '0') : undefined;
+        const slut = /^\d{1,2}:\d{2}$/.test(String(x.slut ?? '')) ? String(x.slut).padStart(5, '0') : undefined;
+        return { titel: str(x.titel, 120)!, datum: String(x.datum), ...(tid ? { tid } : {}), ...(slut ? { slut } : {}), ...(str(x.plats) ? { plats: str(x.plats) } : {}), ...(str(x.vem, 80) ? { vem: str(x.vem, 80) } : {}), ...(str(x.notering, 300) ? { notering: str(x.notering, 300) } : {}) };
+      })
+      .slice(0, 30);
+    return handelser.length ? { typ: 'kalender', ...(str(j.titel, 80) ? { titel: str(j.titel, 80) } : {}), sammanfattning: str(j.sammanfattning, 300), handelser } : { typ: 'lapp' };
+  }
+  if (j.typ === 'instruktion') {
+    const steg = (Array.isArray(j.steg) ? j.steg : [])
+      .map((x) => (typeof x === 'string' ? { text: x } : (x as { rubrik?: unknown; text?: unknown })))
+      .map((x) => ({ ...(str(x.rubrik) ? { rubrik: str(x.rubrik) } : {}), text: String(x.text ?? '').trim() }))
+      .filter((x) => x.text)
+      .slice(0, 40);
+    if (!steg.length) return { typ: 'lapp' };
+    const behover = (Array.isArray(j.behover) ? j.behover : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 30);
+    const min = typeof j.minuter === 'number' && j.minuter > 0 && j.minuter < 10_000 ? Math.round(j.minuter) : undefined;
+    return { typ: 'instruktion', namn: str(j.namn) ?? 'Gör så här', ...(min ? { minuter: min } : {}), behover, steg, ...(str(j.tips, 300) ? { tips: str(j.tips, 300) } : {}) };
+  }
+  if (j.typ === 'plats' && str(j.namn)) {
+    const nar = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(String(j.nar ?? '')) ? String(j.nar) : undefined;
+    return { typ: 'plats', namn: str(j.namn)!, ...(str(j.adress) ? { adress: str(j.adress) } : {}), ...(nar ? { nar } : {}) };
+  }
+  return { typ: 'lapp' };
 }
 
 /** Verktyg som bara läser. De körs direkt, utan att familjen behöver svara ja. */
@@ -460,6 +525,18 @@ export class ClaudeClient {
     );
     return tolkaKureratRecept(textOf(res.content));
   }
+  /**
+   * Läs ut vad något delat är: kalenderhändelser, en instruktion, en plats eller inget.
+   * `bild` är en jpeg i base64 (skolbrev, inbjudan som skärmdump).
+   */
+  async tolka(kalla: { text?: string; bild?: string }, idag: Date, avsikt?: 'kalender'): Promise<Tolkning | null> {
+    const content: BetaContentBlockParam[] = [];
+    if (kalla.bild) content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: kalla.bild } });
+    content.push({ type: 'text', text: (kalla.text ? `Det som delades:\n${kalla.text.slice(0, 20_000)}\n\n` : '') + tolkaUppgift(idag, avsikt) });
+    const res = await this.create('Familjen delar något från telefonen till panelen.', [{ role: 'user', content }], undefined, 3000);
+    return tolkaTolkning(textOf(res.content));
+  }
+
   /** Ett kort råd inför en bilresa, byggt bara på fakta som panelen räknat fram. */
   async trip(facts: string): Promise<string> {
     const res = await this.create(
