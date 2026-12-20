@@ -102,6 +102,7 @@ async function tryVideo(gesture = false): Promise<void> {
       video.muted = false;
       if (video.paused) await video.play().catch(() => ((video!.muted = true), video!.play().catch(() => undefined)));
       st.video = video.muted ? 'tyst' : 'ljud';
+      diag('video', `${st.video} · tryck`);
       emit();
     }
     return;

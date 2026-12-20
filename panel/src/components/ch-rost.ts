@@ -3,6 +3,7 @@ import type { Actions, HomeState } from '../data/model';
 import { loadSettings, onSettings, type LocalSettings } from '../data/settings';
 import { tokens } from '../styles';
 import { Rost, type RostStatus } from '../voice/rost';
+import { diag } from '../data/diag';
 import { sattMicLage } from '../voice/lage';
 
 /**
@@ -97,6 +98,7 @@ export class ChRost extends LitElement {
   private settings(c: LocalSettings, first = false): void {
     const fore = this.cfg;
     this.cfg = c;
+    if (first) diag('röst vid start', c.rost ? `på (${c.rostModell})` : 'av i inställningarna');
     if (!c.rost) {
       this.rost?.stop();
       this.rost = null;
