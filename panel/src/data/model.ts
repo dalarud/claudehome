@@ -102,8 +102,10 @@ export interface MusicInfo {
   fetchedAt?: number;
   /** Samsung-tv som kan väckas med Spotify via SmartThings. */
   tvs?: { stId: string; name: string }[];
-  /** Inloggningen saknar behörigheter (spara, spellistor). */
+  /** Inloggningen saknar behörigheter (spara, spellistor, spela i panelen). */
   relogin?: boolean;
+  /** Panelen som egen Spotify-högtalare (Web Playback SDK). */
+  panel?: { state: 'av' | 'laddar' | 'redo' | 'fel'; error: string; deviceId: string; buttonsVolume: boolean };
 }
 
 export interface SmartThingsInfo {
@@ -536,6 +538,8 @@ export interface Actions {
   musicQueue?(uri: string, device?: string): Promise<string>;
   /** Väck tv:n med Spotify. Ger högtalaren när Spotify ser den, annars ett felmeddelande. */
   musicWakeTv?(stId: string): Promise<{ id: string; name: string; type: string } | string>;
+  /** Starta panelens egen Spotify-spelare och flytta musiken hit. Anropas i ett tryck. Ger fel eller ''. */
+  musicPanelStart?(): Promise<string>;
   /** Spotify-klienten för att bläddra, söka, spara och göra spellistor. */
   spotifyApi?(): import('./spotify').SpotifyClient;
   /** Radio i panelen. Anropas direkt i trycket (iPad kräver det för ljud). */

@@ -453,7 +453,40 @@ export class ChMusik extends View {
 
   private toTarget(d: SpotifyDevice, sleeping: boolean): Target {
     const fresh = this.state.music?.devices.find((x) => x.id === d.id) ?? d;
-    return { kind: 'spotify', id: d.id, name: d.name, type: d.type, sleeping, volume: fresh.volume, supportsVolume: fresh.supportsVolume !== false };
+    const own = this.isPanelDevice(d.id);
+    const pv = this.state.music?.panel;
+    return {
+      kind: 'spotify',
+      id: d.id,
+      name: own ? 'Den här panelen' : d.name,
+      type: own ? 'Tablet' : d.type,
+      sleeping,
+      volume: fresh.volume,
+      supportsVolume: own ? !pv?.buttonsVolume : fresh.supportsVolume !== false,
+    };
+  }
+
+  /** Är enheten panelens egen Spotify-spelare? */
+  private isPanelDevice(id: string): boolean {
+    const pv = this.state.music?.panel;
+    return !!pv?.deviceId && pv.deviceId === id;
+  }
+
+  /** Spotify i panelen: startas i trycket (Safari kräver det för ljud). */
+  private async startPanelSpotify() {
+    this.busy = 'panel';
+    this.err = '';
+    this.say('Startar Spotify i panelen …');
+    const err = (await this.actions.musicPanelStart?.()) ?? 'Går inte här.';
+    this.busy = '';
+    if (err) {
+      this.err = err;
+      return;
+    }
+    const id = this.state.music?.panel?.deviceId ?? '';
+    if (id) this.pick = this.toTarget({ id, name: 'Den här panelen', type: 'Tablet', active: true, volume: null }, false);
+    this.sheet = '';
+    if (this.curTab() === 'radio') this.tab = 'bibliotek';
   }
 
   /** Högtalaren Spotify ska spela i; null om ingen är vald (då öppnas valet). */
@@ -672,7 +705,7 @@ export class ChMusik extends View {
         ? html`<div class="vol off">${here ? '' : 'Volymen syns när något spelar här.'}</div>`
         : canVol
           ? this.volume(vol)
-          : html`<div class="vol off">${icon(I.vol, 18)} Volymen ställs på ${t.name}. Spotify får inte ändra den härifrån.</div>`}
+          : html`<div class="vol off">${icon(I.vol, 18)} ${this.isPanelDevice(t.id) ? 'Volymen ställer du med knapparna på paddan.' : `Volymen ställs på ${t.name}. Spotify får inte ändra den härifrån.`}</div>`}
     </section>`;
   }
 
@@ -859,7 +892,8 @@ export class ChMusik extends View {
         <span class="ic">${icon(I.panel, 22)}</span>
         <span class="t"><span class="n">Den här panelen</span><span class="s">${r?.playing && r.station ? `Radio · ${r.station.name}` : 'Radio direkt i paddan'}</span></span>
         ${r?.playing ? eq : nothing}</button>
-      ${m?.connected ? m.devices.map((d) => row(d, false)) : nothing}
+      ${m?.connected ? this.panelSpotifyRow(t, eq) : nothing}
+      ${m?.connected ? m.devices.filter((d) => !this.isPanelDevice(d.id)).map((d) => row(d, false)) : nothing}
       ${m?.connected
         ? (m.tvs ?? []).map(
             (tv) => html`<button class="sp" ?disabled=${this.busy === 'tv'} @click=${() => this.wakeTv(tv.stId, tv.name)}>
@@ -874,6 +908,29 @@ export class ChMusik extends View {
             När Home Assistant är på plats kan den väcka Nest-högtalarna åt panelen. Vill ni spela i flera rum: gör en högtalargrupp i Google Home.</div>`
         : this.notConnected()}
       <div><button class="btn2" @click=${() => (this.sheet = '')}>Stäng</button></div>`;
+  }
+
+  private panelSpotifyRow(t: Target, eq: unknown) {
+    const m = this.state.music!;
+    const pv = m.panel;
+    const id = pv?.deviceId ?? '';
+    const on = !!id && m.now?.playing && m.now.device?.id === id;
+    const sub = this.busy === 'panel' || pv?.state === 'laddar'
+      ? 'Startar …'
+      : pv?.state === 'fel'
+        ? pv.error
+        : on
+          ? `Spotify · ${m.now?.track ?? ''}`
+          : m.relogin
+            ? 'Kräver att ni loggar in i Spotify igen'
+            : pv?.buttonsVolume
+              ? 'Spotify direkt i paddan · volym med paddans knappar'
+              : 'Spotify direkt i panelen';
+    return html`<button class="sp" ?disabled=${this.busy === 'panel'} aria-pressed=${t.kind === 'spotify' && t.id === id && !!id ? 'true' : 'false'}
+      @click=${() => (m.relogin ? (location.href = '/spotify/login') : this.startPanelSpotify())}>
+      <span class="ic">${icon(I.spotify, 22)}</span>
+      <span class="t"><span class="n">Spotify i panelen</span><span class="s">${sub}</span></span>
+      ${on ? eq : nothing}</button>`;
   }
 
   private addSheet() {

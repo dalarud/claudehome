@@ -46,6 +46,7 @@ import { describePlan, type HomePlan } from './beskriv';
 import { addFloor, addRoom, floorList, renameRoom as renameRoomLayout } from './layout';
 import { RadioPlayer, STATIONS } from './radio';
 import { SpotifyClient, SpotifyError, type SpotifyPlaylist } from './spotify';
+import { PanelSpotify, PANEL_PLAYER_NAME, isIos } from './spotify-player';
 import { LarmClient, LarmError, type LarmEvent } from './larm';
 import { getLapp, lappFor, playLapp, setLapp } from './rostlapp';
 import { wakeTone, chime, notify, siren } from './sound';
@@ -287,6 +288,7 @@ export class LocalBackend extends Backend {
   private defaBusy = false;
   private spotify: SpotifyClient;
   private radio!: RadioPlayer;
+  private panelSpotify!: PanelSpotify;
   private music: MusicInfo = { available: true, configured: false, connected: false, user: '', redirect: '', error: '', now: null, devices: [] };
   private musicPolledAt = 0;
   private musicCheckedAt = 0;
@@ -346,6 +348,7 @@ export class LocalBackend extends Backend {
   constructor(private fetcher: typeof fetch = (...a) => fetch(...a)) {
     super();
     this.radio = new RadioPlayer(() => this.refreshState(), fetcher);
+    this.panelSpotify = new PanelSpotify(() => this.refreshState(), fetcher);
     this.st = new SmartThingsClient(fetcher);
     this.kia = new KiaClient(fetcher);
     this.resa = new ResaClient(fetcher);
@@ -764,7 +767,12 @@ export class LocalBackend extends Backend {
       devices,
       smartthings: { ...this.stInfo },
       defa: { ...this.defaInfo, connectors: Object.keys(this.defaStatus).length },
-      music: { ...this.music, sleeping: this.sleepingSpeakers(), tvs: this.wakeableTvs() },
+      music: {
+        ...this.music,
+        sleeping: this.sleepingSpeakers(),
+        tvs: this.wakeableTvs(),
+        panel: { state: this.panelSpotify.state, error: this.panelSpotify.error, deviceId: this.panelSpotify.deviceId, buttonsVolume: isIos() },
+      },
       radio: this.radio.state,
       security: {
         checks: codeSet
@@ -1062,6 +1070,8 @@ export class LocalBackend extends Backend {
         }
       }
       if (!this.music.connected) return;
+      // Ladda Spotifys spelare i förväg, så att den kan starta direkt i ett tryck.
+      if (typeof document !== 'undefined' && document.head) void this.panelSpotify.preload();
       try {
         this.music.now = await this.spotify.now();
         this.music.fetchedAt = Date.now();
@@ -1099,6 +1109,8 @@ export class LocalBackend extends Backend {
   /** Tv-apparater som kan väckas med Spotify, när ingen tv syns i Spotify just nu. */
   private wakeableTvs() {
     if (!this.music.connected || this.music.devices.some((d) => d.type === 'TV' || d.type === 'CastVideo')) return [];
+    // Utan svar från SmartThings (betald plan sedan 15/12) går tv:n inte att väcka härifrån.
+    if (!this.stInfo.configured || this.stInfo.error) return [];
     return this.stTvs.map((t) => ({ stId: t.id, name: t.label }));
   }
 
@@ -1136,7 +1148,7 @@ export class LocalBackend extends Backend {
 
   private sleepingSpeakers() {
     const awake = new Set(this.music.devices.map((d) => d.name));
-    return (this.p.musicSeen ?? []).filter((d) => !awake.has(d.name)).map((d) => ({ id: d.id, name: d.name, type: d.type, active: false, volume: null }));
+    return (this.p.musicSeen ?? []).filter((d) => !awake.has(d.name) && d.name !== PANEL_PLAYER_NAME).map((d) => ({ id: d.id, name: d.name, type: d.type, active: false, volume: null }));
   }
 
   /** Spela något bestämt: en lista, ett album, en artist eller några låtar, från en viss låt. */
@@ -3144,6 +3156,22 @@ export class LocalBackend extends Backend {
       }
     },
     musicWakeTv: (stId) => this.wakeTv(stId),
+    musicPanelStart: async () => {
+      // Startas i trycket: radion tystnar, spelaren låses upp innan något väntas in.
+      this.radio.stop();
+      const r = await this.panelSpotify.start(0.7);
+      if ('error' in r) return r.error;
+      try {
+        await this.spotify.transfer(r.id, true);
+      } catch (err) {
+        // Inget att flytta (inget har spelats på kontot): panelen är ändå vald.
+        if (!(err instanceof SpotifyError && err.status === 404)) return (err as Error).message;
+      }
+      this.log('Spotify spelar i panelen.', 'Musik, i panelen');
+      this.devicesAt = 0;
+      window.setTimeout(() => void this.pollMusic(), 1500);
+      return '';
+    },
     spotifyApi: () => this.spotify,
     radioPlay: (id) => {
       const st = STATIONS.find((s) => s.id === id);

@@ -89,6 +89,7 @@ export class ChKopplingar extends View {
       .wrap { flex-grow: 1; display: flex; gap: 24px; min-height: 0; }
       main { flex-grow: 1; display: flex; flex-direction: column; gap: 14px; min-width: 0; overflow: auto; }
       .health { border: 1px solid #4a3a32; gap: 2px; }
+      .note { font-size: 15px; line-height: 1.45; color: var(--text2); background: rgba(217, 119, 87, 0.1); border: 1px solid rgba(217, 119, 87, 0.35); border-radius: 12px; padding: 12px 14px; }
       .cats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
       .cat {
         min-height: 62px; padding: 8px 14px; border-radius: 14px; min-width: 0; background: var(--surface); display: flex; flex-direction: column;
@@ -286,6 +287,8 @@ export class ChKopplingar extends View {
       return html`<section class="tile"><h2>SmartThings</h2><span class="txt">SmartThings går via panelens server och fungerar på den publicerade panelen, inte i utvecklingsläget.</span></section>`;
     return html`<section class="tile">
       <h2>SmartThings</h2>
+      <div class="note"><b>Samsung tar betalt sedan 15 december 2026.</b> Allt som läser eller styr SmartThings utifrån, även den här panelen och Home Assistant, kräver nu Samsungs Developer Plan (4,99 USD i månaden). Planen säljs inte i Sverige än, men avstängningen gäller ändå. Utan plan svarar SmartThings inte panelen.
+        <br />Gratisvägen är lokal: med Home Assistant hemma pratar tillägget LocalThings direkt med tvätten och torken, och tv:n styrs i hemnätet. Det är nästa steg i byggplanen. Under tiden fungerar SmartThings-appen som vanligt.</div>
       ${st.configured
         ? html`<span class="txt">${st.kind === 'oauth' ? 'Inloggat. Förnyas automatiskt.' : `Inloggat med personlig token${st.expires ? `, gäller till ungefär ${new Date(st.expires).toLocaleString('sv-SE', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}. Samsung låter nya token gälla i 24 timmar.`}</span>
             ${st.error ? html`<span class="err">${st.error}</span>` : nothing}
@@ -293,7 +296,7 @@ export class ChKopplingar extends View {
               <button class="btn2 small" @click=${() => this.actions.refreshSmartThings?.()}>Hämta enheter nu</button>
               <button class="btn2 small danger" @click=${() => this.actions.disconnectSmartThings?.()}>Koppla från</button>
             </div>
-            ${st.kind === 'pat' ? this.permanent() : nothing}`
+            ${st.kind === 'pat' && !st.error ? this.permanent() : nothing}`
         : html`<ch-par what="smartthings" @poll=${() => this.actions.recheck?.('smartthings')}></ch-par><span class="txt">Tv:n, tvättmaskinen och torktumlaren finns i SmartThings. Allt där kommer in i Hemmet av sig självt. ${st.oauth ? 'Logga in med ditt Samsung-konto, eller' : ''} Skapa en personlig token på account.smartthings.com/tokens (kryssa i Devices: läsa och styra) och klistra in den här.</span>
             ${st.oauth ? html`<a class="btn1" href="/st/oauth/start">Logga in med SmartThings</a>` : nothing}
             <label>Personlig token<input type="password" autocomplete="off" .value=${this.token} @input=${(ev: Event) => (this.token = (ev.target as HTMLInputElement).value)} /></label>

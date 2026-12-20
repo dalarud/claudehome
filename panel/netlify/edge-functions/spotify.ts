@@ -10,6 +10,7 @@
 //   GET    /spotify/login             → skickar vidare till Spotifys inloggning
 //   GET    /spotify/callback          → Spotify skickar tillbaka hit, nycklar sparas
 //   DELETE /spotify/login             → logga ut
+//   GET    /spotify/token             → { token, expires } till panelens egen spelare (Web Playback SDK)
 //   *      /spotify/api/<sökväg>      → api.spotify.com/v1/<sökväg> (me/…, search, artists, albums, playlists, tracks)
 //
 // Behörigheterna utökades i december 2026 (spara låtar, spellistor, favoritartister).
@@ -31,6 +32,10 @@ const SCOPES = [
   'user-library-read',
   'user-library-modify',
   'user-top-read',
+  // Panelen som egen Spotify-högtalare (Web Playback SDK).
+  'streaming',
+  'user-read-email',
+  'user-read-private',
 ].join(' ');
 
 type Tokens = { access: string; refresh: string; expires: number; user?: string; scope?: string };
@@ -119,6 +124,14 @@ export default async (req: Request) => {
     const id = await clientId();
     const t = id ? await access() : null;
     return json({ configured: !!id, connected: !!t, redirect, user: t?.user ?? '', relogin: !!t && missingScopes(t.scope).length > 0 });
+  }
+
+  if (path === 'token' && req.method === 'GET') {
+    // Spelaren i panelen behöver nyckeln i webbläsaren. Den gäller en timme och ligger bakom kodspärren.
+    const t = await access();
+    if (!t) return json({ error: 'Spotify är inte kopplat.' }, 401);
+    if (missingScopes(t.scope).includes('streaming')) return json({ error: 'Logga in igen för att panelen ska få spela själv.' }, 403);
+    return json({ token: t.access, expires: t.expires });
   }
 
   if (path === 'config' && req.method === 'POST') {

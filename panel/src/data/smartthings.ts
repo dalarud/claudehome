@@ -27,8 +27,8 @@ export class SmartThingsError extends Error {
 
 export function stFriendly(err: unknown): string {
   if (err instanceof SmartThingsError) {
-    if (err.status === 401) return 'SmartThings är inte inloggat, eller inloggningen har gått ut.';
-    if (err.status === 403) return 'SmartThings nekade. Har token behörighet att läsa och styra enheter?';
+    if (err.status === 401) return 'SmartThings svarar inte panelen. Sedan 15 december kräver Samsung en betald plan för det, annars har inloggningen gått ut.';
+    if (err.status === 403) return 'SmartThings nekade. Sedan 15 december kräver Samsung en betald plan; annars saknar token behörighet.';
     if (err.status === 404) return 'Panelens SmartThings-koppling finns inte här (fungerar på den publicerade panelen).';
     if (err.status === 409 || err.status === 422) return 'Maskinen tog inte emot kommandot. Är fjärrstyrning påslagen på den?';
     if (err.status === 429) return 'För många anrop till SmartThings just nu.';
