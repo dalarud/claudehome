@@ -26,6 +26,21 @@ self.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Respo
 
 type In = { typ: 'ladda'; modell: string } | { typ: 'tolka'; id: number; ljud: Float32Array };
 
+// Biblioteket frågar först efter filstorleken med "Range: bytes=0-0". I Safari före iPadOS 17 kräver
+// det en förfrågan i förväg (CORS), och då vägrar Safari följa Hugging Face-omdirigeringen ("Load failed").
+// Utan Range blir det en vanlig hämtning som Safari följer; biblioteket avbryter den direkt efter rubrikerna.
+env.fetch = async (input: string | URL, init?: RequestInit) => {
+  const h = new Headers(init?.headers);
+  if (!h.has('Range')) return self.fetch(input, init);
+  try {
+    return await egenFetch(input, init);
+  } catch (e) {
+    h.delete('Range');
+    logg(`utan Range: ${String(input).replace(/^https?:\/\//, '').slice(0, 80)} (${e instanceof Error ? e.message : e})`);
+    return self.fetch(input, { ...init, headers: h });
+  }
+};
+
 let asr: AutomaticSpeechRecognitionPipeline | null = null;
 let laddar: Promise<void> | null = null;
 
