@@ -52,7 +52,7 @@ import { getLapp, lappFor, playLapp, setLapp } from './rostlapp';
 import { wakeTone, chime, notify, siren } from './sound';
 import { fetchSpotPrices, fetchWeather, pruneCache, staleWeather, weatherWord, ymd, type Weather } from './sources';
 import { Backend, emptyConversation } from './store';
-import { dagensRad, prisFakta, prisRader, spotAt, cheapestWindow, windowText, totalOre, type Tariff } from './fakta';
+import { dagensRad, prisFakta, prisRader, prisetStammer, spotAt, cheapestWindow, windowText, totalOre, type Tariff } from './fakta';
 import { handelser, type HandelseLage } from './handelser';
 import { vanor, VANE_KINDS } from './vanor';
 import {
@@ -61,6 +61,8 @@ import {
 } from './rutiner';
 
 const STORE = 'claude-home-local';
+/** Höj när morgonbeskedet skrivs på ett nytt sätt, så att dagens skrivs om. */
+const BRIEF_V = 2;
 const UNDO_HOURS = 3;
 
 /** Knappen som tar tillbaka en annan, för Ångra på det rutiner gör. */
@@ -141,7 +143,7 @@ interface Persisted {
   lights: Record<string, number>;
   scene: string | null;
   alarm: AlarmMode;
-  brief: { day: string; text: string; proposal: string; answered: '' | 'ja' | 'nej' };
+  brief: { day: string; v?: number; text: string; proposal: string; answered: '' | 'ja' | 'nej' };
   lessonIndex: number;
   roomTargets?: Record<string, number>;
   devices?: Device[];
@@ -747,7 +749,7 @@ export class LocalBackend extends Backend {
         : undefined,
       alarm,
       alarmEvent: this.state?.alarmEvent ?? null,
-      brief: this.p.brief.day === ymd(now) || this.p.brief.text
+      brief: this.p.brief.day === ymd(now)
         ? { text: this.p.brief.text || this.fallbackBrief(now), proposal: this.p.brief.proposal, answered: this.p.brief.answered }
         : { text: this.fallbackBrief(now), proposal: '', answered: '' },
       // Inga påhittade lampor eller hemlägen: de kommer när riktiga lampor kopplas.
@@ -1553,11 +1555,12 @@ export class LocalBackend extends Backend {
     return { vat: 1.25, extraOrePerKwh: this.cfg.extraOrePerKwh };
   }
 
-  private context(now: Date): string {
+  /** `morgon`: läget för morgonbeskedet, som står kvar hela dagen (inget pris "nu"). */
+  private context(now: Date, morgon = false): string {
     const s = this.state;
     const pf = prisFakta(now, this.today, this.tomorrow, this.tariff());
-    const pris = prisRader(pf, this.today, this.tomorrow);
-    const rad = dagensRad(pf);
+    const pris = prisRader(pf, this.today, this.tomorrow, morgon);
+    const rad = dagensRad(pf, morgon);
     if (rad) pris.push(`PANELENS RÅD I DAG: ${rad}`);
     const ute = this.weather?.hourly ?? [];
     const h = now.getHours();
@@ -1588,7 +1591,9 @@ export class LocalBackend extends Backend {
   private async ensureBrief(): Promise<void> {
     const now = new Date();
     const today = ymd(now);
-    if (this.p.brief.day === today || this.briefBusy) return;
+    if ((this.p.brief.day === today && this.p.brief.v === BRIEF_V) || this.briefBusy) return;
+    // Ett morgonbesked skrivs på morgonen, inte vid midnatt: det står kvar hela dagen.
+    if (now.getHours() < 5) return;
     if (!this.cfg.apiKey || !this.today) {
       if (this.p.brief.day !== today) {
         this.p.brief = { day: '', text: '', proposal: '', answered: '' };
@@ -1598,13 +1603,17 @@ export class LocalBackend extends Backend {
     }
     this.briefBusy = true;
     try {
-      const b = await new ClaudeClient(this.cfg.apiKey, BRIEF_MODEL).brief(this.context(now));
+      const b = await new ClaudeClient(this.cfg.apiKey, BRIEF_MODEL).brief(this.context(now, true));
+      // Ett pris i texten som inte finns i elpriserna betyder att Claude räknat själv: använd panelens egen text.
+      const ok = prisetStammer(b.text, this.today, this.tomorrow, prisFakta(now, this.today, this.tomorrow, this.tariff()));
       this.mut((p) => {
-        p.brief = { day: today, text: b.text, proposal: b.proposal, answered: '' };
-        this.log('Morgonbeskedet skrevs.', 'Claude');
+        p.brief = ok
+          ? { day: today, v: BRIEF_V, text: b.text, proposal: b.proposal, answered: '' }
+          : { day: today, v: BRIEF_V, text: '', proposal: '', answered: '' };
+        this.log(ok ? 'Morgonbeskedet skrevs.' : 'Morgonbeskedet från Claude hade ett elpris som inte stämde, så panelen skrev sitt eget.', ok ? 'Claude' : 'Panelen');
       });
     } catch (err) {
-      this.p.brief = { day: today, text: this.fallbackBrief(now) + ' (' + friendlyError(err) + ')', proposal: '', answered: '' };
+      this.p.brief = { day: today, v: BRIEF_V, text: this.fallbackBrief(now) + ' (' + friendlyError(err) + ')', proposal: '', answered: '' };
       this.refreshState();
     } finally {
       this.briefBusy = false;

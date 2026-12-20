@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cheapestWindow, prisFakta, prisRader, spotAt, windowText } from './fakta';
+import { cheapestWindow, dagensRad, prisFakta, prisRader, prisetStammer, spotAt, windowText } from './fakta';
 import { trimHistory } from './claude';
 
 const day = (f: (h: number) => number) => Array.from({ length: 24 }, (_, h) => f(h));
@@ -52,5 +52,24 @@ describe('samtalshistoriken', () => {
     const t = trimHistory(h, 4);
     expect(t[0]).toEqual({ role: 'user', content: 'fråga 2' });
     expect(trimHistory(h, 10)).toHaveLength(6);
+  });
+
+  it('morgonbeskedet får inget pris "nu", bara sådant som gäller hela dagen', () => {
+    const today = day((h) => (h < 6 ? 70 : h >= 17 && h < 20 ? 300 : 152));
+    const f = prisFakta(new Date(2026, 11, 20, 6, 5), today, null, T);
+    const rader = prisRader(f, today, null, true).join('\n');
+    expect(rader).not.toMatch(/ELPRIS NU/);
+    expect(rader).toMatch(/ELPRISET I DAG/);
+    expect(rader).toMatch(/17–18 \(300 öre\)/);
+    const rad = dagensRad(f, true);
+    if (rad) expect(rad).not.toMatch(/i stället för nu/);
+  });
+
+  it('ett pris i texten som inte finns bland timpriserna avslöjas', () => {
+    const today = day((h) => (h < 6 ? 70 : 152));
+    const f = prisFakta(new Date(2026, 11, 20, 8), today, null, T);
+    expect(prisetStammer('Elen kostar 152 öre i dag, billigast 00–01 (70 öre).', today, null, f)).toBe(true);
+    expect(prisetStammer('Elen kostar 95 öre just nu.', today, null, f)).toBe(false);
+    expect(prisetStammer('God morgon! Ingen siffra här.', today, null, f)).toBe(true);
   });
 });

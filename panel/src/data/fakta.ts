@@ -151,11 +151,18 @@ export function prisFakta(now: Date, today: number[] | null, tomorrow: number[] 
 
 const slotText = (s: Slot) => `${pad(s.hour)}–${pad((s.hour + 1) % 24)} (${r0(s.ore)} öre)`;
 
-/** Raderna Claude får om elpriset. Allt är färdigräknat. */
-export function prisRader(f: PrisFakta, today: number[] | null, tomorrow: number[] | null): string[] {
+/**
+ * Raderna Claude får om elpriset. Allt är färdigräknat.
+ * `morgon`: för morgonbeskedet, som står kvar hela dagen. Då finns inget pris "nu" att citera,
+ * bara sådant som är sant hela dagen (medel, billigast, dyrast med klockslag).
+ */
+export function prisRader(f: PrisFakta, today: number[] | null, tomorrow: number[] | null, morgon = false): string[] {
   if (f.nu === null) return ['Elpriset: inte hämtat än. Säg det om någon frågar; gissa aldrig.'];
   const out = [
-    `ELPRIS NU (kl. ${pad(f.hour)}–${pad((f.hour + 1) % 24)}): ${f.nu} öre/kWh spotpris exkl. moms. Det är samma tal som grafen och rubriken i panelen visar. ` +
+    morgon
+      ? `ELPRISET I DAG (morgonbeskedet står kvar på skärmen hela dagen, så nämn inget pris "nu" eller "just nu"): ` +
+        `dagens medel ${f.dagMedel} öre/kWh spotpris exkl. moms. Nämn priser bara med klockslag, t.ex. "dyrast 17–18 (210 öre)".`
+      : `ELPRIS NU (kl. ${pad(f.hour)}–${pad((f.hour + 1) % 24)}): ${f.nu} öre/kWh spotpris exkl. moms. Det är samma tal som grafen och rubriken i panelen visar. ` +
       `Med moms, nätavgift, skatt och påslag blir det ungefär ${kr(f.nuTotal!)}/kWh. Nivå just nu: ${f.klass}. Dagens medel ${f.dagMedel} öre.`,
     `Resten av i dag: billigast ${f.min ? slotText(f.min) : '–'}, dyrast ${f.max ? slotText(f.max) : '–'}.`,
     `Bästa start (inom ett dygn, räknat av panelen): ${f.laster.map((l) => `${l.namn.toLowerCase()} ${l.text}${l.sparKr >= 0.1 ? `, sparar ca ${kr(l.sparKr * 100)} mot att starta nu` : ''}`).join('; ')}.`,
@@ -169,10 +176,26 @@ export function prisRader(f: PrisFakta, today: number[] | null, tomorrow: number
 }
 
 /** Panelens råd för dagen: det enskilt mest lönsamma att flytta, eller null. */
-export function dagensRad(f: PrisFakta): string | null {
+export function dagensRad(f: PrisFakta, morgon = false): string | null {
   const best = [...f.laster].sort((a, b) => b.sparKr - a.sparKr)[0];
-  if (best && best.sparKr >= 0.5) return `${best.namn} ${best.text} i stället för nu: sparar ungefär ${kr(best.sparKr * 100)}.`;
+  const mot = morgon ? `kl. ${pad(f.hour)}` : 'nu';
+  if (best && best.sparKr >= 0.5) return `${best.namn} ${best.text} i stället för ${mot}: sparar ungefär ${kr(best.sparKr * 100)}.`;
   if (f.max && f.dagMedel !== null && f.max.ore >= f.dagMedel * 1.5 && f.max.ore >= 150)
     return `Undvik att köra tvätt och disk ${pad(f.max.hour)}–${pad((f.max.hour + 1) % 24)}, då kostar elen ${r0(f.max.ore)} öre.`;
   return null;
+}
+
+/**
+ * Stämmer alla "NN öre" i en text med ett pris som finns (en timme i dag eller i morgon,
+ * eller ett medel)? Annars har Claude räknat eller gissat, och texten används inte.
+ */
+export function prisetStammer(text: string, today: number[] | null, tomorrow: number[] | null, f: PrisFakta): boolean {
+  const kanda = [...(today ?? []), ...(tomorrow ?? [])].map(r0);
+  if (f.dagMedel !== null) kanda.push(f.dagMedel);
+  if (f.imorgon) kanda.push(f.imorgon.medel);
+  for (const m of text.matchAll(/(\d+)(?:[,.]\d+)?\s*öre/g)) {
+    const v = Number(m[1]);
+    if (!kanda.some((k) => Math.abs(k - v) <= 1)) return false;
+  }
+  return true;
 }
