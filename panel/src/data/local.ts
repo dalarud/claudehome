@@ -17,12 +17,12 @@
 //
 // Allt sparas i webbläsarens localStorage på den här enheten.
 
-import type { BetaMessageParam, BetaToolResultBlockParam } from '@anthropic-ai/sdk/resources/beta/messages/messages';
+import type { BetaContentBlock, BetaMessageParam, BetaToolResultBlockParam } from '@anthropic-ai/sdk/resources/beta/messages/messages';
 import {
   buildPlan, changeText, codes as planCodes, DEFAULT_HOUSE, DEFAULT_ROOMS, DEFAULT_SETTINGS as PLAN_SETTINGS, describeRule,
   estimate, fmtNum, getMode, lowText, MODES, planAria, planText, type Estimate, type Plan,
 } from '../heat/heatplan';
-import { ClaudeClient, describeCall, friendlyError, READ_ONLY, trimHistory, type ToolCall } from './claude';
+import { ClaudeClient, describeCall, friendlyError, READ_ONLY, textOf, type ToolCall } from './claude';
 import {
   brandOf, commandFromKey, kiaCommand, readKia, type KiaVehicle, cycleMeter, DEFAULT_ROOM, defaCommand, findDevice, importable, kindFromCapabilities, KINDS, readDefa, readSmartThings,
   seedDevices, serviceLeft, serviceLine, shortcutUrl, stCapabilities, VIA_LABEL, type DefaConnector, type Device, type DeviceReading,
@@ -273,6 +273,8 @@ export class LocalBackend extends Backend {
   private historyHour = -1;
   private lastBatch: string[] = [];
   private briefBusy = false;
+  /** Sammanfattning som följer med in i ett nytt samtal när det gamla blev långt. */
+  private carry = '';
   private alarmTimer?: number;
   private drill = false;
   private unsubSettings?: () => void;
@@ -1475,6 +1477,8 @@ export class LocalBackend extends Backend {
     const day = ymd(now);
     const said = this.p.noticeSaid?.day === day ? this.p.noticeSaid : { day, ids: [] as string[] };
     if (said.ids.length >= 4) return;
+    // Tyst läge: inga notiser på natten.
+    if (this.regler().tyst && (now.getHours() >= 22 || now.getHours() < 7)) return;
     const lage: HandelseLage = {
       now,
       today: this.today,
@@ -1491,7 +1495,8 @@ export class LocalBackend extends Backend {
     if (this.cfg.apiKey) {
       try {
         const t = await new ClaudeClient(this.cfg.apiKey, BRIEF_MODEL).short(ev.fakta, `Säg det här till familjen på panelens startsida, vänligt och konkret. Använd siffrorna som de står.`);
-        if (t) {
+        // Claudes mening används bara om priserna i den finns på riktigt.
+        if (t && prisetStammer(t, this.today, this.tomorrow, lage.pris)) {
           text = t;
           who = 'Claude';
         }
@@ -2531,7 +2536,15 @@ export class LocalBackend extends Backend {
       this.pending = [];
       this.autoResults = [];
     }
-    this.history = trimHistory(this.history, 16);
+    // Historiken får bara växa (API:t nekar en ändrad början när svaren har tankeblock).
+    // Blir samtalet långt börjar vi om, med den senaste frågan och svaret som sammanfattning.
+    if (this.history.length > 16) {
+      const q = [...this.history].reverse().find((m) => m.role === 'user' && typeof m.content === 'string');
+      const a = [...this.history].reverse().find((m) => m.role === 'assistant');
+      const svar = a && Array.isArray(a.content) ? textOf(a.content as BetaContentBlock[]) : '';
+      this.carry = q ? `(Tidigare i samtalet frågade familjen: "${String(q.content).slice(0, 200)}" och du svarade: "${svar.slice(0, 300)}".)\n` : '';
+      this.history = [];
+    }
   }
 
   // ---- larmet ------------------------------------------------------------------
@@ -2684,12 +2697,15 @@ export class LocalBackend extends Backend {
     toggleMedia: () => {},
     answerBrief: (yes) => {
       const proposal = this.p.brief.proposal;
+      // Morgonbeskedet står kvar; svaret läggs efter det.
+      const orig = this.p.brief.text;
+      const efter = (t: string) => `${orig} ${t}`.trim();
       this.mut((p) => {
         p.brief = {
           ...p.brief,
           answered: yes ? 'ja' : 'nej',
           proposal: '',
-          text: yes ? (proposal ? 'Bra, jag ordnar det.' : 'Bra.') : 'Okej, jag låter det vara.',
+          text: yes ? efter(proposal && this.cfg.apiKey ? 'Jag ordnar det …' : 'Bra.') : orig,
         };
         this.log(`Morgonbeskedets förslag: ${proposal || '–'}. Svar: ${yes ? 'ja' : 'nej'}.`, `${this.cfg.name}, i panelen`);
       });
@@ -2699,10 +2715,10 @@ export class LocalBackend extends Backend {
           const history: BetaMessageParam[] = [{ role: 'user', content: `Familjen sa ja till ditt förslag: "${proposal}". Gör det nu med verktygen om det går, och svara sedan med en mening om vad som gjordes.` }];
           try {
             const client = new ClaudeClient(this.cfg.apiKey, this.cfg.model);
-            for (let round = 0; round < 3; round++) {
+            for (let round = 0; round < 4; round++) {
               const { text, calls } = await client.step(this.context(new Date()), history);
               if (!calls.length) {
-                this.mut((p) => (p.brief.text = text || 'Klart.'));
+                this.mut((p) => (p.brief.text = efter(text || 'Klart.')));
                 return;
               }
               const results: BetaToolResultBlockParam[] = [];
@@ -2713,8 +2729,9 @@ export class LocalBackend extends Backend {
               this.save();
               history.push({ role: 'user', content: results });
             }
+            this.mut((p) => (p.brief.text = efter('Klart – se Dagboken.')));
           } catch (err) {
-            this.mut((p) => (p.brief.text = friendlyError(err)));
+            this.mut((p) => (p.brief.text = efter(`Det gick inte: ${friendlyError(err)}`)));
           }
         })();
       }
@@ -2823,7 +2840,8 @@ export class LocalBackend extends Backend {
       const last = this.history[this.history.length - 1];
       // Efter obesvarade frågor står svaren redan i en user-tur: lägg frågan i samma tur.
       if (last?.role === 'user' && Array.isArray(last.content)) last.content = [...(last.content as BetaToolResultBlockParam[]), { type: 'text' as const, text }] as unknown as typeof last.content;
-      else this.history.push({ role: 'user', content: text });
+      else this.history.push({ role: 'user', content: this.carry + text });
+      this.carry = '';
       void this.converse();
     },
     confirmConversation: (yes) => void this.confirm(yes),

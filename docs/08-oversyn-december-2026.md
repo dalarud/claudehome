@@ -141,6 +141,11 @@ Fas A och B är byggda och publicerade. Kvar att prova på riktigt:
 - **Frågebanken** (`panel/src/data/fragebank.test.ts`) körs bara med en API-nyckel i miljön:
   `ANTHROPIC_API_KEY=… npx vitest run src/data/fragebank.test.ts`.
 
+Alla Claude-flöden provas automatiskt mot ett låtsas-API som nekar samma saker som det riktiga
+(`panel/src/data/claude-flows.test.ts`): frågor med läs- och skrivverktyg, ja, nej och Ångra, en ny
+fråga mitt i en ja/nej-fråga, långa samtal, API-fel, morgonbeskedet och dess förslag, notiser,
+vanor, rutiner av egna ord, "Varför?" och reseråd. Inget av det kostar något eller rör huset.
+
 Var koden finns:
 
 | Del | Fil |

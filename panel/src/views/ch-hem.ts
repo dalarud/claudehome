@@ -324,7 +324,7 @@ export class ChHem extends View {
             ${asking
               ? html`<div class="actions">
                   <button class="btn1" @click=${() => a.answerBrief(true)}>Ja, gör det</button>
-                  <a class="btn2" href="#/dagboken">Varför?</a>
+                  <button class="btn2" @click=${() => a.answerBrief(false)}>Nej tack</button>
                 </div>`
               : nothing}
             ${edit}
