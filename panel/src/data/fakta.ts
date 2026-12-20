@@ -167,3 +167,12 @@ export function prisRader(f: PrisFakta, today: number[] | null, tomorrow: number
   if (tomorrow?.length) out.push(`Timpriser i morgon: ${tomorrow.slice(0, 24).map((p, i) => `${pad(i)}=${r0(p)}`).join(' ')}.`);
   return out;
 }
+
+/** Panelens råd för dagen: det enskilt mest lönsamma att flytta, eller null. */
+export function dagensRad(f: PrisFakta): string | null {
+  const best = [...f.laster].sort((a, b) => b.sparKr - a.sparKr)[0];
+  if (best && best.sparKr >= 0.5) return `${best.namn} ${best.text} i stället för nu: sparar ungefär ${kr(best.sparKr * 100)}.`;
+  if (f.max && f.dagMedel !== null && f.max.ore >= f.dagMedel * 1.5 && f.max.ore >= 150)
+    return `Undvik att köra tvätt och disk ${pad(f.max.hour)}–${pad((f.max.hour + 1) % 24)}, då kostar elen ${r0(f.max.ore)} öre.`;
+  return null;
+}

@@ -52,7 +52,9 @@ import { getLapp, lappFor, playLapp, setLapp } from './rostlapp';
 import { wakeTone, chime, notify, siren } from './sound';
 import { fetchSpotPrices, fetchWeather, pruneCache, staleWeather, weatherWord, ymd, type Weather } from './sources';
 import { Backend, emptyConversation } from './store';
-import { prisFakta, prisRader, spotAt, cheapestWindow, windowText, totalOre, type Tariff } from './fakta';
+import { dagensRad, prisFakta, prisRader, spotAt, cheapestWindow, windowText, totalOre, type Tariff } from './fakta';
+import { handelser, type HandelseLage } from './handelser';
+import { vanor, VANE_KINDS } from './vanor';
 import {
   CLAUDE_GOR_INTE, DEFAULT_REGLER, describeRutin, FASTA_REGLER, forslag as findForslag, mallar as findMallar, rutinDelar, rutinFromInput,
   tidsNyckel, villkorOk, type Atgard, type EnhetLage, type Forslag, type Regler, type Rutin, type RutinUtkast,
@@ -162,6 +164,10 @@ interface Persisted {
   regler?: Regler;
   /** Förslag-id → visa inte igen före (ms). */
   forslagSvar?: Record<string, number>;
+  /** När tvätt, tork och disk startats (för vanor), senaste 60 dagarna. */
+  starts?: { enhet: string; t: number }[];
+  /** Händelser som redan sagts i dag (visas via notice). */
+  noticeSaid?: { day: string; ids: string[] };
   /** Rutin-id → senaste tillfälle som körts (se tidsNyckel). */
   rutinFired?: Record<string, string>;
   /** Väntande körningar ("30 min efter att tvätten blev klar"). */
@@ -189,12 +195,6 @@ const SCENES: Record<string, Record<string, number>> = {
   Film: { kok: 0, vardagsrum: 30 },
   'God natt': { kok: 0, vardagsrum: 0, sovrum: 0, barnens_rum: 0, kallare: 0, ute: 0 },
 };
-
-const LESSONS = [
-  { text: 'Elen är billigast mitt i natten de flesta dagar. Ska jag påminna om att starta disken då?', yes: 'Ja, påminn' },
-  { text: 'Vill du att jag säger till när morgondagens elpriser har kommit, runt 13?', yes: 'Ja, säg till' },
-  { text: 'Inget nytt just nu. Jag säger till när jag ser ett mönster.', yes: 'Okej' },
-];
 
 const PERMISSIONS: Permission[] = [
   { id: 'p0', name: 'Köra maskiner när elen är billig', on: true },
@@ -502,6 +502,7 @@ export class LocalBackend extends Backend {
     if (now.getMinutes() !== this.lastMinute) {
       this.lastMinute = now.getMinutes();
       void this.rutinTick(now);
+      if (now.getMinutes() % 5 === 0) void this.noticeTick(now);
       if (now.getHours() !== this.lastHour) {
         this.lastHour = now.getHours();
         void this.fetchAll();
@@ -797,7 +798,7 @@ export class LocalBackend extends Backend {
       timers: this.timers(now),
       shopping: this.p.shopping,
       journal: this.journal(now),
-      lesson: LESSONS[Math.min(this.p.lessonIndex, LESSONS.length - 1)],
+      lesson: this.lessonNu(now),
       permissions: this.p.permissions,
       health: {
         title: issues.length === 0 ? 'Allt fungerar i fristående läge.' : issues.length === 1 ? 'En sak behöver dig.' : `${issues.length} saker behöver dig.`,
@@ -1295,7 +1296,13 @@ export class LocalBackend extends Backend {
     for (const d of linked) {
       const r = d.via === 'defa' || d.via === 'kia' ? this.reading(d, now) : readSmartThings(d.kind, this.stStatus[d.stId!] ?? null, now);
       const was = running[d.id];
-      if (was === false && r.running) void this.rutinEvent('startar', d.name);
+      if (was === false && r.running) {
+        void this.rutinEvent('startar', d.name);
+        if (VANE_KINDS.has(d.kind)) {
+          const cut = Date.now() - 60 * 86_400_000;
+          this.p.starts = [...(this.p.starts ?? []).filter((x) => x.t >= cut), { enhet: d.name, t: Date.now() }];
+        }
+      }
       if (was && !r.running && r.state !== 'Pausad') {
         void this.rutinEvent('klar', d.name);
         const text = d.kind === 'laddare' || d.kind === 'bil' ? `${d.name}: laddningen är klar.` : `${d.name} är klar.`;
@@ -1448,12 +1455,90 @@ export class LocalBackend extends Backend {
   }
 
   // ---- morgonbeskedet ------------------------------------------------------
+  /** Vanan som visas under "Claude har märkt" i Dagboken. */
+  private vanaNu(now: Date): Forslag | null {
+    const snooze = this.p.forslagSvar ?? {};
+    return vanor(this.p.starts ?? [], now, this.p.rutiner ?? []).find((f) => !(snooze[f.id] > now.getTime())) ?? null;
+  }
+
+  private lessonNu(now: Date): { text: string; yes: string } | null {
+    const f = this.vanaNu(now);
+    return f ? { text: `${f.sag} ${f.forslag}`, yes: f.ja } : null;
+  }
+
+  /** Säg något på Hem när panelen ser något värt det. Högst fyra om dagen, Claude formulerar. */
+  private noticeBusy = false;
+  private async noticeTick(now: Date): Promise<void> {
+    if (this.noticeBusy || !this.today) return;
+    const day = ymd(now);
+    const said = this.p.noticeSaid?.day === day ? this.p.noticeSaid : { day, ids: [] as string[] };
+    if (said.ids.length >= 4) return;
+    const lage: HandelseLage = {
+      now,
+      today: this.today,
+      tomorrow: this.tomorrow,
+      pris: prisFakta(now, this.today, this.tomorrow, this.tariff()),
+      ute: this.weather?.hourly ?? null,
+      igang: this.deviceViews(now).filter((d) => d.running).map((d) => d.name),
+    };
+    const ev = handelser(lage).find((e) => !said.ids.includes(e.id));
+    if (!ev) return;
+    this.noticeBusy = true;
+    let text = ev.text;
+    let who = 'Panelen';
+    if (this.cfg.apiKey) {
+      try {
+        const t = await new ClaudeClient(this.cfg.apiKey, BRIEF_MODEL).short(ev.fakta, `Säg det här till familjen på panelens startsida, vänligt och konkret. Använd siffrorna som de står.`);
+        if (t) {
+          text = t;
+          who = 'Claude';
+        }
+      } catch {
+        /* den färdiga texten räcker */
+      }
+    }
+    this.noticeBusy = false;
+    this.mut((p) => {
+      p.noticeSaid = { day, ids: [...said.ids, ev.id] };
+      p.notice = { text, at: Date.now(), who };
+    });
+  }
+
+  /** Varför? i Dagboken: en förklaring av en post utifrån det panelen vet. */
+  private async explainEntry(eid: string): Promise<string> {
+    const list = this.p.journal;
+    const i = list.findIndex((e) => e.id === eid);
+    if (i < 0) return 'Hittar inte posten.';
+    const e = list[i];
+    const near = list.slice(Math.max(0, i - 4), i + 3).filter((x) => x.id !== eid);
+    const t = (x: StoredEntry) => hhmm(new Date(x.at));
+    const base = /Värmeplanen/.test(e.who)
+      ? 'Värmeplanen gör små, tillfälliga ändringar efter elpriset och familjens regler. Pumpen ändras inte medan styrningen kör i skuggläge.'
+      : /rutin/i.test(e.who) || /Rutinen/.test(e.text)
+        ? 'Det här gjorde en rutin som familjen har sparat. Rutiner finns under Claude › Rutiner.'
+        : `Det här loggades av ${e.who}.`;
+    if (!this.cfg.apiKey) return base;
+    try {
+      const fakta = [
+        `Posten: kl ${t(e)} "${e.text}" (av: ${e.who}).`,
+        `Poster runt den: ${near.map((x) => `${t(x)} ${x.text} (${x.who})`).join(' | ') || 'inga'}.`,
+        `Läget nu:`,
+        this.context(new Date()),
+      ].join('\n');
+      return (await new ClaudeClient(this.cfg.apiKey, BRIEF_MODEL).short(fakta, 'Förklara för familjen varför det här hände och om de behöver göra något.', 400)) || base;
+    } catch (err) {
+      return `${base} (${friendlyError(err)})`;
+    }
+  }
+
   private fallbackBrief(now: Date): string {
     const h = now.getHours();
     const hello = h < 10 ? 'God morgon' : h < 18 ? 'Hej' : 'God kväll';
     const parts = [`${hello}, ${this.cfg.name}.`];
     if (this.plan && this.nowEst) parts.push(planText(this.plan, this.nowEst, this.cfg.baseSetpoint).split('. ').slice(0, 2).join('. ').replace(/\.?$/, '.'));
     else parts.push('Jag hämtar dagens elpriser.');
+    const rad = dagensRad(prisFakta(now, this.today, this.tomorrow, this.tariff()));
+    if (rad) parts.push(rad);
     const ev = this.calendar(now).today;
     if (ev.length) parts.push(`I dag: ${ev.map((e) => `${e.title} ${e.time}`).join(', ')}.`);
     return parts.join(' ');
@@ -1470,7 +1555,14 @@ export class LocalBackend extends Backend {
 
   private context(now: Date): string {
     const s = this.state;
-    const pris = prisRader(prisFakta(now, this.today, this.tomorrow, this.tariff()), this.today, this.tomorrow);
+    const pf = prisFakta(now, this.today, this.tomorrow, this.tariff());
+    const pris = prisRader(pf, this.today, this.tomorrow);
+    const rad = dagensRad(pf);
+    if (rad) pris.push(`PANELENS RÅD I DAG: ${rad}`);
+    const ute = this.weather?.hourly ?? [];
+    const h = now.getHours();
+    const next12 = ute.slice(h, h + 12).filter((x) => typeof x === 'number');
+    if (next12.length) pris.push(`Väder närmaste 12 timmarna: ${Math.round(Math.min(...next12))}° till ${Math.round(Math.max(...next12))}°.`);
     return [
       `Tid: ${now.toLocaleString('sv-SE', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}`,
       `Namn: ${this.cfg.name}. Ort: ${this.cfg.place}.`,
@@ -2180,7 +2272,10 @@ export class LocalBackend extends Backend {
 
   private forslagNu(now: Date): Forslag[] {
     const snooze = this.p.forslagSvar ?? {};
-    return findForslag({ now, today: this.today, tomorrow: this.tomorrow, enheter: this.enhetLage(now), rutiner: this.p.rutiner ?? [], personer: this.peopleViews(now), ute: this.weather?.now ?? null }).filter(
+    return [
+      ...findForslag({ now, today: this.today, tomorrow: this.tomorrow, enheter: this.enhetLage(now), rutiner: this.p.rutiner ?? [], personer: this.peopleViews(now), ute: this.weather?.now ?? null }),
+      ...vanor(this.p.starts ?? [], now, this.p.rutiner ?? []),
+    ].filter(
       (f) => !(snooze[f.id] > now.getTime()),
     );
   }
@@ -2641,7 +2736,11 @@ export class LocalBackend extends Backend {
       this.log(`Behörighet ${x.on ? 'på' : 'av'}: ${x.name}.`, 'I panelen');
       this.recompute();
     },
-    answerLesson: () => this.mut((p) => (p.lessonIndex = Math.min(p.lessonIndex + 1, LESSONS.length - 1))),
+    answerLesson: (yes) => {
+      const f = this.vanaNu(new Date());
+      if (f) void this.actions.answerForslag?.(f.id, yes ? 'ja' : 'aldrig');
+    },
+    explainEntry: (eid) => this.explainEntry(eid),
     toggleShop: (sid) => this.mut((p) => (p.shopping = p.shopping.map((i) => (i.id === sid ? { ...i, done: !i.done } : i)))),
     toggleTimer: (tid) =>
       this.mut((p) => {

@@ -305,6 +305,7 @@ export class ClaudeClient {
           content:
             'Skriv dagens morgonbesked till familjen. Max tre meningar, börja med en hälsning med namnet. ' +
             'Ta med det viktigaste: kalla rum, elpriset i dag och vad värmeplanen gör, kalendern. ' +
+            'Finns PANELENS RÅD I DAG i läget: ta med det med samma siffror. Räkna aldrig själv på priser. ' +
             'Svara med exakt två rader:\nBESKED: <texten>\nFÖRSLAG: <ett konkret förslag som kan besvaras med ja/nej, eller "inget">',
         },
       ],
@@ -312,6 +313,12 @@ export class ClaudeClient {
       1024,
     );
     return parseBrief(textOf(res.content));
+  }
+
+  /** En eller två meningar till familjen, bara från givna fakta (händelser, Varför? i Dagboken). */
+  async short(fakta: string, uppgift: string, maxTokens = 300): Promise<string> {
+    const res = await this.create('Fakta från panelen (det enda du vet om saken):\n' + fakta, [{ role: 'user', content: uppgift + ' Svara med högst två korta meningar, utan hälsning. Hitta inte på något som inte står i fakta.' }], undefined, maxTokens);
+    return textOf(res.content);
   }
 
   /** Ett kort råd inför en bilresa, byggt bara på fakta som panelen räknat fram. */

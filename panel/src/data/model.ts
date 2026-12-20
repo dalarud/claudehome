@@ -485,6 +485,8 @@ export interface Actions {
   undo(entryId: string): void;
   togglePermission(id: string): void;
   answerLesson(yes: boolean): void;
+  /** Varför? i Dagboken: en förklaring av posten (Claude om nyckel finns). */
+  explainEntry?(entryId: string): Promise<string>;
   toggleShop(id: string): void;
   toggleTimer(id: string): void;
   setAlarm(mode: AlarmMode, code: string): Promise<boolean>;

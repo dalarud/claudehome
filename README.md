@@ -12,6 +12,7 @@ Hemmahubb för huset i Norrahammar: väggpanel, smart bergvärme mot spotpris oc
 | **AppDaemon-app** som kör styrningen varje timme | `ha/appdaemon/` | Klar |
 | **Panelen** – alla vyer från designen, fristående läge (iPad utan HA), demoläge och HA-läge | `panel/` | Klar |
 | **Fristående läge** – riktiga elpriser och väder, värmeplanen i skuggläge, dagbok, listor, timers, larmkod och Claude med egen nyckel; installerbar webbapp | `panel/` | Klar, fungerar utan HA och pump |
+| **Claude under huven** – färdigräknat elpris (samma tal som grafen), billigaste fönster för maskinerna, händelser och vanor som blir förslag, "Varför?" i Dagboken. Sonnet för samtalet, Haiku för korta texter | `panel/src/data/fakta.ts` m.fl., se `docs/08-oversyn-december-2026.md` | Klar |
 | Thermia Modbus-register för skrivning | `ha/packages/thermia_modbus.yaml.example` | **Ej verifierat** – fas 1/2 på plats |
 
 ## Snabbstart
@@ -32,7 +33,7 @@ Installation i huset: `ha/README.md` och `panel/README.md`.
 ## Innehåll
 - `CLAUDE.md` – bakgrund och regler för arbetet (läses automatiskt av Claude Code)
 - `PLAN.md` – byggordning i faser
-- `docs/` – huset, hårdvara, Modbus, värmestyrningens spec, designsystem, kostnad för Claude, programvarans uppbyggnad
+- `docs/` – huset, hårdvara, Modbus, värmestyrningens spec, designsystem, kostnad för Claude, programvarans uppbyggnad, översynen i december 2026
 - `design/` – de 11 skärmarna från designen (1280×800) + generatorskript
 - `heatplan/` – värmestyrningen (Python, inga beroenden)
 - `tests/` – tester för värmestyrningen

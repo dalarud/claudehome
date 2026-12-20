@@ -15,6 +15,8 @@ export class ChDagbok extends View {
       .e { min-height: 64px; display: flex; gap: 22px; align-items: center; border-top: 1px solid var(--divider); padding: 8px 0; flex-shrink: 0; }
       .e .t { width: 56px; flex-shrink: 0; font-size: 16px; color: var(--text3); font-variant-numeric: tabular-nums; }
       .e .txt { flex-grow: 1; display: flex; flex-direction: column; gap: 3px; }
+      .e .why { font-size: 17px; line-height: 1.45; margin-top: 6px; color: var(--text); }
+      .e .btns { display: flex; gap: 8px; flex-shrink: 0; }
       aside { width: 380px; flex-shrink: 0; display: flex; flex-direction: column; gap: 24px; }
       .perm {
         min-height: 58px; padding: 0; border: none; border-top: 1px solid var(--divider); background: transparent;
@@ -26,10 +28,37 @@ export class ChDagbok extends View {
     `,
   ];
 
+  /** Svar på "Varför?" per post. */
+  private why = new Map<string, string>();
+  private seen = -1;
+
   updated() {
-    // Senaste posten längst ner ska synas.
+    // Senaste posten längst ner ska synas – men bara när en ny post har kommit.
+    const n = this.state?.journal.length ?? 0;
+    if (n === this.seen) return;
+    this.seen = n;
     const l = this.renderRoot.querySelector('.list');
     if (l) l.scrollTop = l.scrollHeight;
+  }
+
+  private async explain(id: string) {
+    const f = this.actions.explainEntry;
+    if (!f) return;
+    if (this.why.has(id)) {
+      this.why.delete(id);
+      this.requestUpdate();
+      return;
+    }
+    this.why.set(id, '…');
+    this.requestUpdate();
+    let text: string;
+    try {
+      text = await f(id);
+    } catch {
+      text = 'Det gick inte att ta fram en förklaring just nu.';
+    }
+    if (this.why.has(id)) this.why.set(id, text);
+    this.requestUpdate();
   }
 
   render() {
@@ -45,8 +74,18 @@ export class ChDagbok extends View {
             ${s.journal.map(
               (e) => html`<div class="e">
                 <span class="t">${e.t}</span>
-                <span class="txt"><span style="font-size:18px;line-height:1.4">${e.text}</span><span class="muted">${e.who}</span></span>
-                ${e.canUndo ? html`<button class="btn2" @click=${() => a.undo(e.id)}>Ångra</button>` : null}
+                <span class="txt"
+                  ><span style="font-size:18px;line-height:1.4">${e.text}</span><span class="muted">${e.who}</span>
+                  ${this.why.has(e.id) ? html`<span class="why serif">${this.why.get(e.id)}</span>` : null}</span
+                >
+                <span class="btns">
+                  ${a.explainEntry
+                    ? html`<button class="btn2" aria-expanded=${this.why.has(e.id) ? 'true' : 'false'} @click=${() => this.explain(e.id)}>
+                        ${this.why.has(e.id) ? 'Dölj' : 'Varför?'}
+                      </button>`
+                    : null}
+                  ${e.canUndo ? html`<button class="btn2" @click=${() => a.undo(e.id)}>Ångra</button>` : null}
+                </span>
               </div>`,
             )}
           </div>

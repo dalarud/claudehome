@@ -130,6 +130,28 @@ Principen är oförändrad: algoritmerna beslutar och Claude förklarar. Familje
 | B1–B7 | AI under huven | mellan–stor | A1 |
 | C1–C5 | Home Assistant | stor | köp av HA Green, beslut om koppling |
 
+### Status 20 december 2026
+
+Fas A och B är byggda och publicerade. Kvar att prova på riktigt:
+
+- **Spotify i panelen** behöver en ny Spotify-inloggning (Kopplingar › Spotify) för behörigheten
+  `streaming`, och ett prov på er iPad. På iPad ställs volymen med paddans knappar.
+- **Radion** följer nu SR:s omdirigeringar på servern. P4 Jönköping pekar just nu på SR:s
+  reservsida (`sverigesradio.se/reserv`), så den kanalen spelar inte förrän SR rättar det.
+- **Frågebanken** (`panel/src/data/fragebank.test.ts`) körs bara med en API-nyckel i miljön:
+  `ANTHROPIC_API_KEY=… npx vitest run src/data/fragebank.test.ts`.
+
+Var koden finns:
+
+| Del | Fil |
+| --- | --- |
+| Faktalagret (elpris nu, billigaste fönster, dagens råd) | `panel/src/data/fakta.ts` |
+| Händelser (dyr topp, morgondagen, kall natt) | `panel/src/data/handelser.ts` |
+| Vanor → rutinförslag | `panel/src/data/vanor.ts` |
+| "Varför?" i Dagboken | `explainEntry` i `panel/src/data/local.ts`, knappen i `ch-dagbok.ts` |
+| Radions slutadresser | `panel/netlify/edge-functions/radio.ts` (`/radio/adresser`) |
+| Spotify i panelen | `panel/src/data/spotify-player.ts`, `/spotify/token` |
+
 ## Källor
 
 - Spotify Web Playback SDK: https://developer.spotify.com/documentation/web-playback-sdk
