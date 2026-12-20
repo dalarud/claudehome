@@ -84,6 +84,7 @@ export class ChHemmet extends View {
       .dev[aria-pressed='true'] { border-color: var(--text3); background: var(--surface2); }
       .dev.warn { box-shadow: inset 0 0 0 1px #6a3b2c; }
       .dev .name { font-size: 17px; line-height: 1.25; }
+      .name.lang { font-size: 15px; -webkit-hyphens: auto; hyphens: auto; }
       .clamp2 { display: block; overflow: hidden; line-height: 1.3; max-height: 2.6em; overflow-wrap: break-word; word-break: break-word; }
       .dev .hd .name { flex: 1 1 auto; min-width: 0; }
       .dev { width: 100%; align-items: stretch; }
@@ -273,7 +274,7 @@ export class ChHemmet extends View {
     const sub = [rest.join(' · '), d.note].filter(Boolean).join(' · ');
     return html`<button class="dev ${d.warn || d.serviceDue ? 'warn' : ''}" aria-pressed=${this.selected === d.id ? 'true' : 'false'}
       @click=${() => { this.selected = d.id; this.edit = null; this.shape = false; }}>
-      <span class="hd"><span class="ico ${d.active ? 'on' : d.warn ? 'warn' : ''}">${kindIcon(d.kind, 22)}</span><span class="name clamp2">${d.name}</span></span>
+      <span class="hd"><span class="ico ${d.active ? 'on' : d.warn ? 'warn' : ''}">${kindIcon(d.kind, 22)}</span><span class="name clamp2 ${d.name.split(' ').some((w) => w.length > 13) ? 'lang' : ''}">${d.name}</span></span>
       <span class="st one ${d.active ? 'on' : head ? '' : 'soft'}">${head || (d.via === 'genvag' ? 'Kortkommandon' : d.kindLabel)}</span>
       ${d.meter && (d.running || !sub)
         ? html`<span class="meter">${d.meter.value !== null ? html`<span class="bar"><i style="width:${Math.round(d.meter.value * 100)}%"></i></span>` : nothing}<span class="lbl one">${d.meter.label}</span></span>`

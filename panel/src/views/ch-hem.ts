@@ -69,6 +69,7 @@ export class ChHem extends View {
       .cl { display: inline-flex; align-items: center; gap: 8px; }
       .say { font-family: var(--serif); font-size: 21px; line-height: 1.4; }
       .say.small { font-size: 17px; }
+      .say.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 7; overflow: hidden; }
       .nm2 { font-size: 17px; margin-bottom: 4px; }
       .saw { font-size: 15px; color: var(--text3); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; margin-bottom: 6px; flex-shrink: 0; }
     `,
@@ -130,7 +131,7 @@ export class ChHem extends View {
     if (n)
       return html`<section class="tile" aria-label="Claude märker">
         ${head(html`<span class="muted">${n.t}</span>`)}
-        <span class="say">${n.text}</span>
+        <span class="say clamp ${n.text.length > 70 ? 'small' : ''}">${n.text}</span>
         <span class="muted">${n.who}</span>
         <div class="grow"></div>
         <button class="btn2" @click=${() => this.actions.dismissNotice?.()}>Okej</button>

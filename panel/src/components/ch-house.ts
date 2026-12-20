@@ -43,7 +43,7 @@ export class ChHouse extends LitElement {
       .ute .room { background: transparent; border: 1px dashed var(--line); }
       .ute .room.on { border-color: rgba(143, 209, 168, 0.6); }
       .top { display: flex; flex-direction: column; gap: 0; min-width: 0; }
-      .name { font-size: 15px; line-height: 1.2; color: var(--text2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; }
+      .name { font-size: 15px; line-height: 1.2; color: var(--text2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: break-word; -webkit-hyphens: auto; hyphens: auto; }
       .temp { font-size: 20px; font-weight: 300; font-variant-numeric: tabular-nums; white-space: nowrap; }
       .temp small { font-size: 12px; color: var(--text3); margin-left: 2px; }
       .icons { display: flex; gap: 5px; flex-wrap: wrap; margin-top: auto; }

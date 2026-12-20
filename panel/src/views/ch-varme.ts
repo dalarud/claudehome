@@ -139,7 +139,7 @@ export class ChVarme extends View {
             ${h.rooms.map(
               (r) => html`<div class="rr">
                 <span style="display:flex;flex-direction:column;gap:2px"><span style="font-size:17px">${r.name}</span><span class="muted">${r.rule}</span></span>
-                <span class="v ${r.warm ? 'warm' : ''}">${r.now}</span>
+                <span class="v ${r.warm ? 'warm' : ''}" style=${/^\d|^-/.test(r.now) ? '' : 'font-size:16px;color:var(--text3)'}>${r.now}</span>
               </div>`,
             )}
           </section>

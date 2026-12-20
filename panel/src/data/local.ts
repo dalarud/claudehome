@@ -1828,11 +1828,14 @@ export class LocalBackend extends Backend {
         };
       }
       case 'lagg_till_inkop': {
-        const names = ((i.saker as string[]) ?? []).map((x) => String(x).trim()).filter(Boolean).map((x) => x[0].toUpperCase() + x.slice(1));
+        const alla = ((i.saker as string[]) ?? []).map((x) => String(x).trim()).filter(Boolean).map((x) => x[0].toUpperCase() + x.slice(1));
+        const finns = (n: string) => this.p.shopping.some((x) => !x.done && x.name.toLowerCase() === n.toLowerCase());
+        const names = [...new Set(alla)].filter((n) => !finns(n));
+        if (!names.length) return { ok: true, result: `${alla.join(', ')} står redan på inköpslistan.` };
         const items = names.map((name) => ({ id: id(), name, done: false }));
         this.p.shopping.push(...items);
         const entry = this.log(`${names.join(', ')} lades på inköpslistan.`, who, { kind: 'shop', ids: items.map((x) => x.id) });
-        return { ok: true, result: 'Tillagt.', entry };
+        return { ok: true, result: names.length < alla.length ? `Tillagt. ${alla.filter((n) => !names.includes(n)).join(', ')} stod redan där.` : 'Tillagt.', entry };
       }
       case 'starta_timer': {
         const min = Math.max(0.1, Math.min(600, Number(i.minuter) || 0));
@@ -3227,7 +3230,7 @@ export class LocalBackend extends Backend {
     addShop: (name) =>
       this.mut((p) => {
         const n = name.trim();
-        if (n) p.shopping.push({ id: id(), name: n[0].toUpperCase() + n.slice(1), done: false });
+        if (n && !p.shopping.some((x) => !x.done && x.name.toLowerCase() === n.toLowerCase())) p.shopping.push({ id: id(), name: n[0].toUpperCase() + n.slice(1), done: false });
       }),
     clearDoneShop: () => this.mut((p) => (p.shopping = p.shopping.filter((x) => !x.done))),
     addEvent: (date, time, title) =>

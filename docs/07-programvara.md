@@ -70,6 +70,33 @@ orsak och Ångra. Husets regler hålls av koden och inte av prompten: rutiner ha
 åtgärder för larm, lås eller värme. Vyn visar ordagrant vad som skickas till Claude. När
 Home Assistant tar över blir rutinerna HA-automationer med samma format.
 
+**Rösten: ”Hej Claude”** (`panel/src/voice/`, `panel/src/components/ch-rost.ts`). Slås på
+under Inställningar › Claude. iPaden lyssnar själv: en enkel röstdetektor (`tal.ts`) klipper
+ut det som sägs och KB:s svenska Whisper (KBLab/kb-whisper-tiny eller -base, ”snabb” eller
+”noggrann”) gör om det till text i en egen tråd (`stt-worker.ts`, transformers.js). Modellen
+laddas ner en gång (120–200 MB) och sparas i webbläsaren; motorn (onnxruntime-web) hämtas från
+jsDelivr, eftersom den är för stor för Cloudflare-workern. WebGPU används när iPaden har det,
+annars processorn (ett par sekunder per mening). Inget ljud lämnar iPaden. Bara orden efter
+väckningsordet (`ord.ts`: ”hej Claude”, även när det hörs som ”Klaude” eller ”Claudia”) går
+till Claude, märkta så att svaret blir kort nog att läsas upp. Rutan visar det som hördes,
+Claudes svar och stegen. Ja och nej går att trycka eller säga, och svaret läses upp med
+iPadens svenska röst; mikrofonen är dövad under tiden. Flera saker i en mening blir flera
+steg som godkänns med ett ja. Det som ska hända senare blir en rutin, även bara för en gång
+(`engang`), t.ex. ”när barnens speltid är slut” (`speltid_slut`, panelen räknar ned speltiden
+sekund för sekund). Verktyget `speltid` ger eller tar tid i PS Family. Enheter som styrs med
+kortkommandon (tv:n i spelrummet) kan inte köras utan ett tryck på iPaden. Där visar panelen
+i stället en stor knapp och säger till. Mikrofonen i headern visar läget, och ett tryck på den
+lyssnar direkt, utan väckningsordet. iPaden frågar om mikrofonen. Efter en omladdning startar
+den vid första trycket, eftersom Safari kräver det.
+
+**Veckan** (`panel/src/data/vecka.ts`). Söndag kväll efter 19 räknar panelen ihop de senaste
+sju dagarna ur Dagboken och lagringen: rutiner som körts, saker Claude gjort efter ja, det som
+ångrats, speltid, maskinstarter, värmeplanens beräknade besparing (skuggläge) och kopplingar
+som behöver något. Claude (Haiku) skriver tre–fyra meningar av det, annars används en enkel
+text. Den hamnar på Hem, i Dagboken (”Veckan”) och som push till telefonerna, en gång per
+ISO-vecka (`veckaSagd`, synkas mellan skärmarna). Claude-vyn visar den senaste och kan göra en
+direkt utan att skicka den.
+
 **Bilen och familjen.** Två Edge Functions till, båda bakom kodspärren och med data i
 Netlify Blobs: `kia.ts` (`/kia`) loggar in mot Kia Connect som Kia-appen och hämtar bilens
 läge högst var femte minut. Den kan förvärma, ladda och låsa men aldrig låsa upp. `plats.ts`
