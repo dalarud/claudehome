@@ -53,3 +53,10 @@ describe('i köksvyn', () => {
     expect(timerNamn('Koka i 10 min.', 2)).toBe('Koka');
   });
 });
+
+describe('rubriker i ingredienslistan', () => {
+  it('räknas inte som varor i stegen', () => {
+    const ingr = ['# Topping', '50 g smör'].map(tolkaIngrediens);
+    expect(ingredienserISteg('Toppingen: bryn smöret.', ingr)).toEqual([1]);
+  });
+});

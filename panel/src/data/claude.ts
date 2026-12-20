@@ -36,6 +36,57 @@ Följ familjens önskemål under "Husets önskemål" i läget. Är du osäker p�
 Elpriset: använd talen under ELPRIS NU och "Bästa start" ordagrant. Räkna aldrig själv fram vilken timme det är, moms eller billigaste tid; fråga verktygen elpris eller basta_tid om något saknas. Säg "öre" för spotpriset och "kr med allt" för det man betalar, så att det stämmer med grafen.
 Äldre svar i samtalet kan vara inaktuella. Läget just nu gäller alltid före något som sagts tidigare.`;
 
+/** Recept som Claude gjort enklare (samma form som panelens Recept, utan källa och bild). */
+export type KureratRecept = {
+  namn: string;
+  portioner?: number;
+  portionText?: string;
+  minuter?: number;
+  ingredienser: string[];
+  steg: { rubrik?: string; text: string }[];
+  tips?: string;
+};
+
+export const RECEPT_UPPGIFT = `Gör om receptet så att det blir lätt att laga efter på en skärm i köket, ett steg i taget. Regler:
+- Ta bara med själva receptet. Hoppa över inledning, berättelser, reklam och kommentarer.
+- Ingredienser: en per rad, mängd först, precis som i receptet ("2,5 dl mjölk", "1/2 paket jäst"). Ändra aldrig en mängd. Har receptet delar (t.ex. deg och topping) skriver du delens namn som en egen rad som börjar med "# ".
+- Steg: ett moment per steg, högst två korta meningar, uppmanande form ("Smält smöret."). Dela långa steg. Behåll alla mängder, temperaturer och tider exakt, och skriv tider med siffror och ordet minuter eller timmar ("40 minuter"). Säg vilken ugnsvärme och plåt när det behövs. Lägg till rubrik när en ny del börjar (samma namn som i ingredienserna).
+- Hitta aldrig på något som inte står i receptet. Är något oklart, skriv som receptet.
+- tips: högst en mening från receptet som är bra att veta i förväg (t.ex. att degen ska jäsa länge), annars utelämna.
+Svara bara med JSON, utan kodblock:
+{"namn": "...", "portioner": 16, "portionText": "16 bullar", "minuter": 120, "ingredienser": ["..."], "steg": [{"rubrik": "Degen", "text": "..."}, {"text": "..."}], "tips": "..."}
+portioner och minuter (total tid, om receptet anger den eller den går att lägga ihop ur stegen) utelämnas om de inte framgår.`;
+
+/** Claudes svar som recept, eller null om det inte går att läsa. */
+export function tolkaKureratRecept(t: string): KureratRecept | null {
+  const m = t.match(/\{[\s\S]*\}/);
+  if (!m) return null;
+  try {
+    const j = JSON.parse(m[0]) as Record<string, unknown>;
+    const ingr = Array.isArray(j.ingredienser) ? j.ingredienser.map((x) => String(x).trim()).filter(Boolean).slice(0, 80) : [];
+    const steg = Array.isArray(j.steg)
+      ? j.steg
+          .map((x) => (typeof x === 'string' ? { text: x } : (x as { rubrik?: unknown; text?: unknown })))
+          .map((x) => ({ ...(x.rubrik ? { rubrik: String(x.rubrik).trim() } : {}), text: String(x.text ?? '').trim() }))
+          .filter((x) => x.text)
+          .slice(0, 60)
+      : [];
+    if (!ingr.length || !steg.length) return null;
+    const tal = (v: unknown) => (typeof v === 'number' && v > 0 && v < 10_000 ? Math.round(v) : undefined);
+    return {
+      namn: String(j.namn ?? '').trim() || 'Recept',
+      portioner: tal(j.portioner),
+      portionText: j.portionText ? String(j.portionText) : undefined,
+      minuter: tal(j.minuter),
+      ingredienser: ingr,
+      steg,
+      tips: j.tips ? String(j.tips).slice(0, 300) : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** Verktyg som bara läser. De körs direkt, utan att familjen behöver svara ja. */
 export const READ_ONLY = new Set(['elpris', 'basta_tid', 'svtplay', 'recept']);
 
@@ -396,6 +447,19 @@ export class ClaudeClient {
     return textOf(res.content);
   }
 
+  /**
+   * Gör ett recept pedagogiskt: ett moment per steg, korta meningar, exakta mängder och tider.
+   * `kalla` är receptet (JSON) eller sidans text. Svarar med receptet som JSON, eller null.
+   */
+  async recept(kalla: string): Promise<KureratRecept | null> {
+    const res = await this.create(
+      'Receptet som familjen skickat till köket (från en webbsida):\n' + kalla.slice(0, 24_000),
+      [{ role: 'user', content: RECEPT_UPPGIFT }],
+      undefined,
+      4000,
+    );
+    return tolkaKureratRecept(textOf(res.content));
+  }
   /** Ett kort råd inför en bilresa, byggt bara på fakta som panelen räknat fram. */
   async trip(facts: string): Promise<string> {
     const res = await this.create(

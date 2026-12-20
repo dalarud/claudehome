@@ -10,7 +10,7 @@
 // ändå när telefonen skickar med receptdatan från sidan den har öppen (ldjson eller html).
 
 import { getStore } from '@netlify/blobs';
-import { lasRecept, lasSida, receptUrJson, ren, type Skickat } from '../lib/recept.ts';
+import { lasRecept, lasSida, receptUrJson, receptUrText, ren, sidRader, textRader, type Recept, type Skickat } from '../lib/recept.ts';
 
 export type { Skickat };
 
@@ -73,13 +73,25 @@ export async function taEmot(b: Record<string, unknown>, fran?: string): Promise
     const r = receptUrJson(ld.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).slice(0, 20), kalla);
     if (r) return { ...bas, typ: 'recept', titel: r.namn, recept: r };
   }
+  // Sidans synliga text från telefonen (innerText), för sajter som stoppar servern.
+  const sidtext = typeof b.sidtext === 'string' ? b.sidtext.slice(0, 60_000) : '';
   // 2. Hela sidan från telefonen, 3. annars hämtar servern den.
   const html = typeof b.html === 'string' && b.html.length > 50 ? b.html.slice(0, 3_000_000) : url ? await hamta(url) : null;
   if (html) {
     const r = lasRecept(html, kalla);
     if (r) return { ...bas, typ: 'recept', titel: r.namn, recept: r };
     const s = lasSida(html, kalla);
+    // Bloggar utan schema.org: läs receptet ur texten (sidans rader, eller det telefonen såg).
+    const rt = receptUrText(sidtext ? textRader(sidtext) : sidRader(html), s.titel, kalla, s.bild);
+    if (rt) return { ...bas, typ: 'recept', titel: rt.namn, recept: rt, sida: s };
     if (s.text || !text) return { ...bas, typ: 'sida', titel: ren(b.titel) || s.titel, sida: s, ...(text && text !== adress ? { text } : {}) };
+  }
+  if (sidtext) {
+    const titel = ren(b.titel) || url?.hostname || 'Från telefonen';
+    const rt = receptUrText(textRader(sidtext), titel, kalla);
+    const sida = { titel, text: textRader(sidtext).join('\n').slice(0, 20_000), kalla };
+    if (rt) return { ...bas, typ: 'recept', titel: rt.namn, recept: rt, sida };
+    return { ...bas, typ: 'sida', titel, sida };
   }
   if (url) {
     const titel = ren(b.titel) || text.replace(adress, '').trim() || url.hostname.replace(/^www\./, '');
@@ -104,6 +116,16 @@ export default async (req: Request): Promise<Response> => {
     const b = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const sak = await sparaSkickat(b, typeof b.fran === 'string' ? b.fran.slice(0, 40) : undefined);
     return typeof sak === 'string' ? json({ error: sak }, 400) : json({ ok: true, sak });
+  }
+  if (req.method === 'PUT' && parts[0]) {
+    // Panelen har låtit Claude göra receptet enklare: spara det (och originalet).
+    const b = (await req.json().catch(() => ({}))) as { recept?: Recept; original?: Recept };
+    const lista2 = await lista();
+    const sak = lista2.find((x) => x.id === parts[0]);
+    if (!sak || !b.recept || !Array.isArray(b.recept.steg) || !Array.isArray(b.recept.ingredienser)) return json({ error: 'Finns inte.' }, 404);
+    Object.assign(sak, { typ: 'recept', titel: String(b.recept.namn || sak.titel).slice(0, 200), recept: b.recept, kurerad: true, ...(b.original ? { original: b.original } : {}) });
+    await store().setJSON('saker', lista2);
+    return json({ ok: true, sak });
   }
   if (req.method === 'DELETE' && parts[0]) {
     await store().setJSON('saker', (await lista()).filter((x) => x.id !== parts[0]));

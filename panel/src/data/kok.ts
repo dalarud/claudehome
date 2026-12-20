@@ -18,7 +18,7 @@ export type KokLage = {
   vy: 'oversikt' | 'steg';
 };
 
-type Data = { saker: Skickat[]; sett: string[]; lage: KokLage | null };
+type Data = { saker: Skickat[]; sett: string[]; lage: KokLage | null; provat?: string[]; visaOriginal?: string };
 
 const NYCKEL = 'ch-kok';
 let data: Data = las();
@@ -27,7 +27,7 @@ const lyssnare = new Set<() => void>();
 function las(): Data {
   try {
     const d = JSON.parse(localStorage.getItem(NYCKEL) ?? '');
-    if (d && Array.isArray(d.saker)) return { saker: d.saker, sett: d.sett ?? [], lage: d.lage ?? null };
+    if (d && Array.isArray(d.saker)) return { saker: d.saker, sett: d.sett ?? [], lage: d.lage ?? null, provat: d.provat ?? [] };
   } catch {
     /* inget sparat */
   }
@@ -50,7 +50,11 @@ export function kokLyssna(f: () => void): () => void {
 
 export const kokSaker = (): Skickat[] => data.saker;
 export const kokLage = (): KokLage | null => data.lage;
-export const kokAktuell = (): Skickat | null => (data.lage ? (data.saker.find((x) => x.id === data.lage!.id) ?? null) : null);
+export const kokAktuell = (): Skickat | null => {
+  const x = data.lage ? (data.saker.find((s) => s.id === data.lage!.id) ?? null) : null;
+  // "Visa originalet": samma sak men med receptet som det stod på sidan.
+  return x && x.original && data.visaOriginal === x.id ? { ...x, recept: x.original } : x;
+};
 
 /** Receptet färdigt för vyn: ingredienser för valt antal portioner, steg med timrar och ingredienser. */
 export type ReceptVy = {
@@ -59,6 +63,8 @@ export type ReceptVy = {
   ingr: Ingrediens[];
   rader: string[];
   delar: { mangd: string; namn: string }[];
+  /** Rader som är rubriker i listan ("Topping"), inte varor. */
+  rubrik: boolean[];
   steg: { rubrik?: string; text: string; timrar: Timer[]; ingr: number[] }[];
 };
 
@@ -69,8 +75,9 @@ export function receptVy(r: Recept, portioner?: number): ReceptVy {
     r,
     faktor,
     ingr,
-    rader: ingr.map((i) => skala(i, faktor)),
-    delar: ingr.map((i) => skalaDelar(i, faktor)),
+    rader: ingr.map((i) => (i.rad.startsWith('#') ? i.rad.replace(/^#+\s*/, '') + ':' : skala(i, faktor))),
+    delar: ingr.map((i) => (i.rad.startsWith('#') ? { mangd: '', namn: i.rad.replace(/^#+\s*/, '') } : skalaDelar(i, faktor))),
+    rubrik: ingr.map((i) => i.rad.startsWith('#')),
     steg: r.steg.map((s) => ({ ...s, timrar: timrarISteg(s.text), ingr: ingredienserISteg(s.text, ingr) })),
   };
 }
@@ -156,10 +163,81 @@ export async function kokHamta(): Promise<void> {
     window.dispatchEvent(new CustomEvent('ch-poke'));
     window.dispatchEvent(new CustomEvent('ch-skickat', { detail: ny }));
     location.hash = '#/kok';
+    void kureraNasta();
     return;
   }
   spara();
+  void kureraNasta();
 }
+
+// ---- Claude gör receptet pedagogiskt -------------------------------------------
+
+type Kurator = (kalla: string) => Promise<Omit<Recept, 'kalla' | 'bild'> | null>;
+let kurator: Kurator | null = null;
+let kurerar = '';
+
+/** Sätts av panelen när Claude finns (nyckel i inställningarna). */
+export function kokSattKurator(k: Kurator | null): void {
+  kurator = k;
+  if (k) void kureraNasta();
+}
+
+/** Id för det som Claude arbetar med just nu (visas i köket). */
+export const kokKurerar = (): string => kurerar;
+
+const MANGDRAD = /^(ca\.?\s+)?(\d|[½¼¾⅓⅔]|en\s|ett\s)[^\n]{0,40}\b(dl|msk|tsk|krm|g|kg|st|paket|ml|cl|l|nypa)\b/im;
+/** Ser sidans text ut som ett recept (minst tre rader med mängder)? */
+export function liknarRecept(text: string): boolean {
+  return text.split('\n').filter((r) => MANGDRAD.test(r.trim())).length >= 3;
+}
+
+function behoverKurering(x: Skickat): boolean {
+  if (x.kurerad || x.kureringFel || data.provat?.includes(x.id)) return false;
+  if (Date.now() - x.at > 7 * 86_400_000) return false;
+  return x.typ === 'recept' || (x.typ === 'sida' && liknarRecept(x.sida?.text ?? ''));
+}
+
+async function kureraNasta(): Promise<void> {
+  if (!kurator || kurerar) return;
+  const x = data.saker.find(behoverKurering);
+  if (!x) return;
+  kurerar = x.id;
+  for (const f of lyssnare) f();
+  try {
+    const kalla = x.recept
+      ? JSON.stringify({ namn: x.recept.namn, portioner: x.recept.portionText ?? x.recept.portioner, tid_minuter: x.recept.minuter, ingredienser: x.recept.ingredienser, steg: x.recept.steg }) +
+        (x.sida?.text ? `\n\nSidans text, om något saknas ovan:\n${x.sida.text.slice(0, 12_000)}` : '')
+      : `Sidans titel: ${x.titel}\n\n${x.sida?.text ?? x.text ?? ''}`;
+    const k = await kurator(kalla);
+    data.provat = [...(data.provat ?? []), x.id].slice(-50);
+    if (!k) return;
+    const recept: Recept = { ...k, bild: x.recept?.bild ?? x.sida?.bild, kalla: x.recept?.kalla ?? x.url ?? '' };
+    const res = await fetch(`/skicka/${encodeURIComponent(x.id)}`, {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ recept, ...(x.recept ? { original: x.recept } : {}) }),
+    }).catch(() => null);
+    const j = res?.ok ? ((await res.json().catch(() => null)) as { sak?: Skickat } | null) : null;
+    const ny: Skickat = j?.sak ?? { ...x, typ: 'recept', titel: recept.namn, recept, kurerad: true, ...(x.recept ? { original: x.recept } : {}) };
+    data.saker = data.saker.map((s) => (s.id === x.id ? ny : s));
+    // Ändrade Claude antalet portioner och ingen har rört dem: följ med.
+    if (data.lage?.id === x.id && recept.portioner && data.lage.portioner === (x.recept?.portioner ?? 4)) data.lage.portioner = recept.portioner;
+  } catch {
+    data.provat = [...(data.provat ?? []), x.id].slice(-50);
+  } finally {
+    kurerar = '';
+    spara();
+    void kureraNasta();
+  }
+}
+
+/** Visa originalet eller Claudes enklare version. */
+export function kokVisaOriginal(id: string, original: boolean): void {
+  data.visaOriginal = original ? id : '';
+  spara();
+}
+export const kokVisarOriginal = (id: string): boolean => data.visaOriginal === id;
 
 export function kokStarta(): void {
   if (igang) return;

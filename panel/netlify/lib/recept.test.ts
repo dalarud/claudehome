@@ -68,3 +68,39 @@ describe('Skicka till hemmet', () => {
     expect(typeof (await taEmot({}))).toBe('string');
   });
 });
+
+describe('recept ur vanlig text (bloggar)', () => {
+  it('hittar listan, portionerna och stegen efter "Såhär gör du"', async () => {
+    const { receptUrText, textRader } = await import('./recept');
+    const text = `Vet ni vilket mitt mest lästa recept var? Det här är en lång inledning om bullar och jul som inte hör till receptet.
+Saffransbullar med brynt apelsinsmör
+16 stycken
+1/2 paket jäst
+2,5 dl mjölk
+100 g smör
+7 dl vetemjöl
+1 ägg
+strösocker
+Topping
+50 g smör
+apelsin, zesten
+Såhär gör du
+Smula ner jästen i en bunke. Smält smöret tillsammans med den kalla mjölken.
+Låt maskinen arbeta ca 10 minuter. Låt jäsa under bakduk 40 minuter.
+Grädda bullarna i ugnen ca 8 minuter.
+Relaterade
+Mitt favoritställe i hela världen`;
+    const r = receptUrText(textRader(text), 'Sidans titel', 'https://x.se/')!;
+    expect(r.namn).toBe('Saffransbullar med brynt apelsinsmör');
+    expect(r.portioner).toBe(16);
+    expect(r.ingredienser).toContain('# Topping');
+    expect(r.ingredienser).toContain('strösocker');
+    expect(r.ingredienser[0]).toBe('1/2 paket jäst');
+    expect(r.ingredienser.at(-1)).toBe('apelsin, zesten');
+    expect(r.steg.map((s) => s.text)).toEqual([
+      'Smula ner jästen i en bunke. Smält smöret tillsammans med den kalla mjölken.',
+      'Låt maskinen arbeta ca 10 minuter. Låt jäsa under bakduk 40 minuter.',
+      'Grädda bullarna i ugnen ca 8 minuter.',
+    ]);
+  });
+});

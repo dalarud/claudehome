@@ -10,6 +10,8 @@ export type Recept = {
   portionText?: string;
   minuter?: number;
   ingredienser: string[];
+  /** Bra att veta i förväg (från Claude). */
+  tips?: string;
   steg: ReceptSteg[];
   kalla: string;
 };
@@ -26,6 +28,11 @@ export type Skickat = {
   recept?: Recept;
   sida?: Sida;
   text?: string;
+  /** Claude har gjort receptet enklare; originalet finns kvar. */
+  kurerad?: boolean;
+  original?: Recept;
+  /** Claude försökte men det gick inte (visas inte igen). */
+  kureringFel?: string;
 };
 
 const ENT: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', aring: 'å', auml: 'ä', ouml: 'ö', Aring: 'Å', Auml: 'Ä', Ouml: 'Ö', eacute: 'é', frac12: '½', frac14: '¼', frac34: '¾', deg: '°', ndash: '–', mdash: '—', hellip: '…' };
@@ -155,12 +162,99 @@ export function receptUrJson(block: string[], kalla: string, html = ''): Recept 
 }
 
 /** En vanlig sida: rubrik, bild och de första styckena. */
+/** Sidans synliga text som rader (rubriker, stycken, listpunkter), utan meny, sidfot och kommentarer. */
+export function sidRader(html: string): string[] {
+  let k = html.replace(/<(script|style|nav|header|footer|aside|noscript|svg|form|iframe|template)\b[\s\S]*?<\/\1>/gi, ' ');
+  const art = k.match(/<article\b[\s\S]*?<\/article>/i)?.[0] ?? k.match(/<main\b[\s\S]*?<\/main>/i)?.[0];
+  if (art) k = art;
+  k = k.replace(/<(div|section)[^>]+(comment|related|share|sharedaddy|jp-relatedposts|newsletter|cookie)[^>]*>[\s\S]*$/i, ' ');
+  const text = k.replace(/<\/?(p|li|h[1-6]|br|tr|ul|ol|div|section|blockquote|figcaption)\b[^>]*>/gi, '\n').replace(/<[^>]+>/g, ' ');
+  return textRader(avkoda(text));
+}
+
+/** Text (t.ex. sidans innerText från telefonen) som rensade rader. */
+export function textRader(text: string): string[] {
+  return text
+    .split(/\n/)
+    .map((r) => r.replace(/[\t ]+/g, ' ').replace(/^\s*[•·▪◦\-–*]\s*/, '').trim())
+    .filter((r) => r.length > 0 && r.length < 2000);
+}
+
+/** En vanlig sida: rubrik, bild och texten rad för rad. */
 export function lasSida(html: string, kalla: string): Sida {
   const titel = meta(html, 'og:title') ?? ren(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]) ?? kalla;
-  const kropp = html.replace(/<(script|style|nav|header|footer|aside|noscript)[\s\S]*?<\/\1>/gi, ' ');
-  const stycken = [...kropp.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)].map((m) => ren(m[1])).filter((s) => s.length > 40);
-  const text = (stycken.join('\n\n') || meta(html, 'og:description') || meta(html, 'description') || '').slice(0, 4000);
+  const rader = sidRader(html);
+  const text = (rader.join('\n') || meta(html, 'og:description') || meta(html, 'description') || '').slice(0, 20_000);
   return { titel: titel || kalla, bild: absolut(meta(html, 'og:image'), kalla), text, kalla };
+}
+
+const MANGD = /^(ca\.?\s+|cirka\s+|ungefär\s+)?(\d|[½¼¾⅓⅔⅛]|en\s|ett\s|två\s|tre\s|fyra\s|fem\s|sex\s|några\s|lite\s|1\/2|en\s+nypa)/i;
+const STEG_RUBRIK = /^(så\s*här\s*gör\s*du|gör\s*så\s*här|gör\s*så|instruktioner?|tillvägagångssätt|tillagning|gör\s*så\s*här:?|så\s*gör\s*du|beskrivning|metod)\s*:?$/i;
+const INGR_RUBRIK = /^(ingredienser|du\s*behöver|det\s*här\s*behöver\s*du)\s*:?$/i;
+const SLUT = /^(relaterade?|dela( detta)?|kommentarer?|\d+ kommentar|läs (även|också|mer)|share|inläggsnavigering|taggar|kategori(er)?|gilla|publicerad)\b/i;
+const PORTION = /^(?:ca\.?\s+|räcker till\s+|till\s+)?(\d+)(?:\s*[-–]\s*\d+)?\s*(st|st\.|stycken|port|port\.|portioner|personer|pers|bitar|bullar|kakor|bullar|muffins)\s*$/i;
+
+const arIngr = (r: string) => MANGD.test(r) && !PORTION.test(r);
+
+/**
+ * Ett recept ur vanlig text (bloggar utan schema.org): en lista där de flesta rader
+ * börjar med en mängd, och stegen efter "Så här gör du" eller efter listan.
+ */
+export function receptUrText(rader: string[], titel: string, kalla: string, bild?: string): Recept | null {
+  // Hitta det längsta blocket av korta rader där minst hälften börjar med en mängd.
+  let bast: { fran: number; till: number; n: number } | null = null;
+  for (let i = 0; i < rader.length; i++) {
+    if (!arIngr(rader[i]) || rader[i].length > 80) continue;
+    let j = i;
+    let n = 0;
+    let utan = 0;
+    while (j < rader.length && rader[j].length <= 80 && !STEG_RUBRIK.test(rader[j])) {
+      if (arIngr(rader[j])) {
+        n++;
+        utan = 0;
+      } else if (++utan > 3) break;
+      j++;
+    }
+    // Slutar listan vid stegrubriken hör raderna utan mängd före den till listan ("strösocker").
+    const till = j < rader.length && STEG_RUBRIK.test(rader[j]) ? j : j - utan;
+    if (n >= 3 && (!bast || n > bast.n)) bast = { fran: i, till, n };
+    i = Math.max(i, till - 1);
+  }
+  if (!bast) return null;
+  // En kort rad med stor bokstav utan mängd ("Topping", "Fyllning:") är en rubrik i listan.
+  const rubrik = (r: string) => !MANGD.test(r) && /^[A-ZÅÄÖ]/.test(r) && r.split(' ').length <= 3 && r.length <= 30;
+  const ingredienser = rader.slice(bast.fran, bast.till).map((r) => (rubrik(r) ? `# ${r.replace(/:$/, '')}` : r));
+  // Portioner och namn står ofta strax före listan.
+  let portioner: number | undefined;
+  let portionText: string | undefined;
+  let namn = '';
+  for (let k = bast.fran - 1; k >= Math.max(0, bast.fran - 4); k--) {
+    const r = rader[k];
+    const m = r.match(PORTION);
+    if (m && !portioner) {
+      portioner = Number(m[1]);
+      portionText = r;
+    } else if (!INGR_RUBRIK.test(r) && r.length < 90 && !namn) namn = r;
+  }
+  // Stegen: efter en "Så här gör du"-rubrik, annars direkt efter listan.
+  let start = rader.findIndex((r, i) => i >= bast!.till && STEG_RUBRIK.test(r));
+  start = start < 0 ? bast.till : start + 1;
+  const steg: ReceptSteg[] = [];
+  for (let i = start; i < rader.length && steg.length < 40; i++) {
+    const r = rader[i];
+    if (SLUT.test(r)) break;
+    if (r.length < 12) {
+      if (steg.length && /^[A-ZÅÄÖ]/.test(r) && r.split(' ').length <= 4) steg.push({ rubrik: r.replace(/:$/, ''), text: '' });
+      continue;
+    }
+    const text = r.replace(/^\d{1,2}[.)]\s*/, '');
+    const sista = steg.at(-1);
+    if (sista && !sista.text) sista.text = text;
+    else steg.push({ text });
+  }
+  const s = steg.filter((x) => x.text);
+  if (!s.length) return null;
+  return { namn: namn || titel, bild, portioner, portionText, ingredienser: ingredienser.slice(0, 80), steg: s, kalla };
 }
 
 function absolut(u: string | undefined, bas: string): string | undefined {

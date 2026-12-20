@@ -122,6 +122,7 @@ export function ingredienserISteg(steg: string, ingr: Ingrediens[]): number[] {
   const t = steg.toLowerCase();
   const sett = new Set<string>();
   return ingr.flatMap((i, n) => {
+    if (i.rad.startsWith('#')) return [];
     const namn = i.namn.toLowerCase().split(/[,(]/)[0].trim();
     if (sett.has(namn) || !nyckelord(i.namn).some((k) => ordStart(t, k))) return [];
     sett.add(namn);

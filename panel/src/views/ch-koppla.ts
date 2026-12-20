@@ -16,7 +16,8 @@ export function bokmarke(adress: string): string {
     "javascript:(function(){var f=document.createElement('form');f.method='POST';f.acceptCharset='utf-8';f.action=" +
     JSON.stringify(adress).replace(/"/g, "'") +
     ";var i=document.createElement('input');i.type='hidden';i.name='data';var l=[].slice.call(document.querySelectorAll('script[type=\"application/ld+json\"]')).map(function(s){return s.textContent});" +
-    "i.value=JSON.stringify({url:location.href,titel:document.title,ldjson:l});f.appendChild(i);document.body.appendChild(f);f.submit()})()"
+    "var r=l.some(function(x){return /Recipe/.test(x)});var e=document.querySelector('article')||document.querySelector('main')||document.body;" +
+    "i.value=JSON.stringify({url:location.href,titel:document.title,ldjson:l,sidtext:r?'':e.innerText.slice(0,40000)});f.appendChild(i);document.body.appendChild(f);f.submit()})()"
   );
 }
 

@@ -59,3 +59,13 @@ describe('Claude från webbläsaren', () => {
     expect(friendlyError(err)).toBe('Claude ville inte svara på det.');
   });
 });
+
+describe('Claude gör recept enklare', () => {
+  it('läser svaret som JSON och tål text runt omkring', async () => {
+    const { tolkaKureratRecept } = await import('./claude');
+    const r = tolkaKureratRecept('Här är receptet:\n{"namn":"Saffransbullar","portioner":16,"ingredienser":["# Degen","2,5 dl mjölk"],"steg":[{"rubrik":"Degen","text":"Smält smöret."},"Låt jäsa 40 minuter."],"tips":"Degen jäser två gånger."}');
+    expect(r).toMatchObject({ namn: 'Saffransbullar', portioner: 16, ingredienser: ['# Degen', '2,5 dl mjölk'], steg: [{ rubrik: 'Degen', text: 'Smält smöret.' }, { text: 'Låt jäsa 40 minuter.' }] });
+    expect(tolkaKureratRecept('{"namn":"x","ingredienser":[],"steg":[]}')).toBeNull();
+    expect(tolkaKureratRecept('inget json')).toBeNull();
+  });
+});

@@ -15,11 +15,12 @@ export type GenvagNamn = 'synka' | 'handla' | 'plats' | 'skicka';
 export const GENVAG_NAMN: GenvagNamn[] = ['synka', 'handla', 'plats', 'skicka'];
 export const GENVAG_TITEL: Record<GenvagNamn, string> = { synka: 'Synka hemmet', handla: 'Handla', plats: 'Dela plats', skicka: 'Till hemmet' };
 
-/** Körs på Safari-sidan: receptdatan (schema.org) och adressen; hela sidan bara om receptdatan saknas. */
+/** Körs på Safari-sidan: receptdatan (schema.org) och adressen; sidans synliga text bara om receptdatan saknas. */
 export const SKICKA_JS =
   "var l=[].slice.call(document.querySelectorAll('script[type=\"application/ld+json\"]')).map(function(s){return s.textContent});" +
   "var r=l.some(function(x){return /Recipe/.test(x)});" +
-  "completion(JSON.stringify({url:location.href,titel:document.title,ldjson:l,html:r?'':document.documentElement.outerHTML.slice(0,1500000)}));";
+  "var e=document.querySelector('article')||document.querySelector('main')||document.body;" +
+  "completion(JSON.stringify({url:location.href,titel:document.title,ldjson:l,sidtext:r?'':e.innerText.slice(0,40000)}));";
 
 type P = string | number | boolean | P[] | { [k: string]: P };
 

@@ -1,7 +1,7 @@
 import { css, html, nothing } from 'lit';
 import { shared, tokens } from '../styles';
 import { View } from './base';
-import { kokAktuell, kokAndra, kokLage, kokLyssna, kokOppna, kokSaker, kokStang, kokTaBort, receptVy, type ReceptVy, type Skickat } from '../data/kok';
+import { kokAktuell, kokAndra, kokKurerar, kokLage, kokLyssna, kokOppna, kokSaker, kokStang, kokTaBort, kokVisaOriginal, kokVisarOriginal, liknarRecept, receptVy, type ReceptVy, type Skickat } from '../data/kok';
 import { inkopsnamn, tidText, timerNamn, type Timer } from '../data/recept';
 
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -74,7 +74,7 @@ export class ChKok extends View {
 
   private handla(v: ReceptVy, plockat: number[]) {
     if (!this.actions.addShop) return;
-    const saknas = v.ingr.filter((_, i) => !plockat.includes(i));
+    const saknas = v.ingr.filter((_, i) => !plockat.includes(i) && !v.rubrik[i]);
     const finns = new Set(this.state.shopping.filter((x) => !x.done).map((x) => x.name.toLowerCase()));
     let n = 0;
     for (const i of saknas) {
@@ -92,15 +92,15 @@ export class ChKok extends View {
     shared,
     css`
       .body { display: flex; gap: 16px; min-height: 0; }
-      h1 { font-size: 30px; line-height: 1.2; }
-      .vanster { width: 380px; flex-shrink: 0; gap: 14px; }
-      .bild { width: 100%; height: 210px; border-radius: 16px; object-fit: cover; background: var(--surface2); }
-      .fakta { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 17px; color: var(--text2); }
+      h1 { font-size: 28px; line-height: 1.2; }
+      .vanster { width: 380px; flex-shrink: 0; gap: 12px; overflow: auto; }
+      .bild { width: 100%; height: 140px; flex-shrink: 0; border-radius: 16px; object-fit: cover; background: var(--surface2); }
+      .fakta { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 16px; color: var(--text2); }
       .port { display: flex; align-items: center; gap: 10px; }
       .rund { width: 52px; height: 52px; border-radius: 26px; border: 1px solid var(--line); background: transparent; color: var(--text); font-size: 24px; cursor: pointer; }
       .rund:disabled { opacity: 0.4; }
       .pv { font-size: 22px; min-width: 120px; text-align: center; font-variant-numeric: tabular-nums; }
-      .stor { min-height: 72px; font-size: 20px; border-radius: 18px; }
+      .stor { min-height: 68px; font-size: 20px; border-radius: 18px; flex-shrink: 0; }
       .hoger { flex-grow: 1; min-width: 0; }
       .ingr { overflow: auto; min-height: 0; flex-grow: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 0 22px; align-content: start; }
       .rad {
@@ -186,6 +186,15 @@ export class ChKok extends View {
           </div>`}`;
   }
 
+  /** Claude gör receptet enklare, eller har gjort det (då kan man se originalet). */
+  private claudeRad(x: Skickat) {
+    if (kokKurerar() === x.id) return html`<span class="muted" style="color:var(--accent-text)">✳ Claude gör receptet enklare, ett moment per steg …</span>`;
+    if (!x.original) return x.kurerad ? html`<span class="muted">✳ Claude har läst ut receptet ur sidan.</span>` : nothing;
+    const orig = kokVisarOriginal(x.id);
+    return html`<span class="ctl" style="gap:8px"><span class="muted">${orig ? 'Originalet från sidan.' : '✳ Förenklat av Claude.'}</span>
+      <button class="btn2" style="min-height:44px;padding:0 14px;font-size:15px" @click=${() => kokVisaOriginal(x.id, !orig)}>${orig ? 'Visa Claudes version' : 'Visa originalet'}</button></span>`;
+  }
+
   private bild(x: Skickat) {
     const b = x.recept?.bild ?? x.sida?.bild;
     return b ? html`<img src=${b} alt="" loading="lazy" referrerpolicy="no-referrer" />` : html`<span class="tom">${x.typ === 'recept' ? '🍲' : x.typ === 'text' ? '📝' : '🔗'}</span>`;
@@ -203,6 +212,11 @@ export class ChKok extends View {
         <button class="btn2" @click=${() => { kokStang(); this.lista = true; }}>Stäng</button>
       </section>
       <section class="tile hoger">
+        ${kokKurerar() === x.id
+          ? html`<span style="font-size:20px;color:var(--accent-text)">✳ Claude läser ut receptet ur sidan och gör det enkelt att följa …</span>`
+          : liknarRecept(x.sida?.text ?? '') && !x.kurerad
+            ? html`<span class="muted">Det här ser ut som ett recept. Med Claude påslaget i panelen (Inställningar) görs det om till steg med timrar.</span>`
+            : nothing}
         ${text ? html`<div class="text">${text}</div>` : html`<span class="muted">Sidan gick inte att läsa härifrån. ${x.url ? html`Adressen: ${x.url}` : nothing}</span>`}
       </section>
     </div>`;
@@ -211,7 +225,8 @@ export class ChKok extends View {
   private oversikt(x: Skickat, v: ReceptVy) {
     const l = kokLage()!;
     const r = v.r;
-    const framme = l.plockat.filter((i) => i < v.ingr.length).length;
+    const varor = v.rubrik.filter((r) => !r).length;
+    const framme = l.plockat.filter((i) => i < v.ingr.length && !v.rubrik[i]).length;
     const timrar = v.steg.reduce((n, s) => n + s.timrar.length, 0);
     const p = l.portioner;
     const satt = (n: number) => kokAndra((x) => (x.portioner = Math.max(1, Math.min(40, n))));
@@ -222,7 +237,7 @@ export class ChKok extends View {
         <div class="fakta">
           ${r.minuter ? html`<span>⏱ ${tidText(r.minuter * 60)}</span>` : nothing}
           <span>${v.steg.length} steg</span>
-          ${timrar ? html`<span>${timrar} ${timrar === 1 ? 'timer' : 'timrar'} i stegen</span>` : nothing}
+          ${timrar ? html`<span>${timrar} ${timrar === 1 ? 'timer' : 'timrar'}</span>` : nothing}
         </div>
         ${r.portioner
           ? html`<div class="port">
@@ -233,6 +248,8 @@ export class ChKok extends View {
             ${p !== r.portioner ? html`<span class="muted">Mängderna är omräknade från ${r.portioner}. Tider och ugnstemperatur är som i receptet.</span>` : nothing}`
           : html`<span class="muted">${r.portionText ?? ''}</span>`}
         <span class="muted">${[vard(r.kalla), x.fran ? `skickat av ${x.fran}` : ''].filter(Boolean).join(' · ')}</span>
+        ${this.claudeRad(x)}
+        ${r.tips ? html`<div class="claude-line"><span class="serif" style="font-size:17px;line-height:1.4;color:var(--text2)">${r.tips}</span></div>` : nothing}
         <div class="grow"></div>
         <button class="btn1 stor" ?disabled=${!v.steg.length} @click=${() => this.steg(l.steg || 0)}>${l.steg ? `Fortsätt på steg ${l.steg + 1}` : 'Börja laga →'}</button>
         <div class="ctl">
@@ -243,8 +260,8 @@ export class ChKok extends View {
       <section class="tile hoger" style="gap:12px">
         <div class="ctl" style="justify-content:space-between">
           <span style="display:flex;flex-direction:column;gap:2px"><span style="font-size:24px">Det här behöver du</span>
-            <span class="muted">Tryck på det du har plockat fram. ${framme} av ${v.ingr.length} framme.</span></span>
-          ${this.actions.addShop && framme < v.ingr.length
+            <span class="muted">Tryck på det du har plockat fram. ${framme} av ${varor} framme.</span></span>
+          ${this.actions.addShop && framme < varor
             ? html`<button class="btn2" @click=${() => this.handla(v, l.plockat)}>Lägg resten på inköpslistan</button>`
             : nothing}
         </div>
@@ -252,6 +269,7 @@ export class ChKok extends View {
         <div class="ingr">
           ${v.ingr.map((_, i) => {
             const d = v.delar[i];
+            if (v.rubrik[i]) return html`<span class="rubrik" style="grid-column:1/-1;padding:16px 2px 6px">${d.namn}</span>`;
             const pa = l.plockat.includes(i);
             return html`<button class="rad" role="checkbox" aria-checked=${pa ? 'true' : 'false'}
                 @click=${() => kokAndra((x) => (x.plockat = pa ? x.plockat.filter((n) => n !== i) : [...x.plockat, i]))}>

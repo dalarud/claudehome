@@ -508,9 +508,13 @@ export class LocalBackend extends Backend {
   async start(): Promise<void> {
     this.weather = staleWeather(this.cfg.lat, this.cfg.lon);
     pruneCache();
+    // Köket: Claude gör recept från telefonen enklare att följa (billig modell, ett anrop per recept).
+    const kurator = () => kokMod.kokSattKurator(this.cfg.apiKey ? (kalla) => new ClaudeClient(this.cfg.apiKey, BRIEF_MODEL).recept(kalla) : null);
+    kurator();
     this.unsubSettings = onSettings((c) => {
       const keyChanged = c.apiKey !== this.cfg.apiKey;
       this.cfg = c;
+      if (keyChanged) kurator();
       this.recompute();
       if (keyChanged && c.apiKey && !this.p.brief.answered) {
         this.p.brief.day = '';
