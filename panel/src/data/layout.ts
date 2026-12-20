@@ -227,6 +227,20 @@ export function saveLayout(patch: Partial<Layout>): Layout {
   return current;
 }
 
+/** Upplägget från servern (en annan skärm ändrade det). Går genom samma inläsning som det sparade. */
+export function adoptLayout(l: Layout): Layout {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(l));
+  } catch {
+    /* fullt */
+  }
+  current = null;
+  const next = getLayout();
+  applyTheme(next);
+  for (const fn of listeners) fn(next);
+  return next;
+}
+
 export function resetLayout(): Layout {
   current = null;
   try {

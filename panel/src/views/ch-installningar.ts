@@ -4,6 +4,7 @@ import { back } from '../icons';
 import { shared, tokens } from '../styles';
 import { View } from './base';
 import { wakeState } from '../data/wake';
+import { aktivSync, type Kopia, type SyncStatus } from '../data/sync';
 
 const MODES: { key: PanelMode; label: string; sub: string }[] = [
   { key: 'local', label: 'Fristående', sub: 'Riktiga elpriser och väder, ingen pump' },
@@ -22,7 +23,25 @@ export class ChInstallningar extends View {
     codeNew: { state: true },
     confirmWipe: { state: true },
     busy: { state: true },
+    sync: { state: true },
+    kopior: { state: true },
+    aterstall: { state: true },
   };
+  sync: SyncStatus | null = aktivSync()?.status ?? null;
+  kopior: Kopia[] | null = null;
+  /** Kopian som väntar på ett ja. */
+  aterstall = '';
+  private unsubSync?: () => void;
+
+  connectedCallback() {
+    super.connectedCallback();
+    this.unsubSync = aktivSync()?.onStatus((st) => (this.sync = { ...st }));
+  }
+
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    this.unsubSync?.();
+  }
   cfg: LocalSettings = loadSettings();
   msg: Record<string, string> = {};
   keyDraft = '';
@@ -129,6 +148,70 @@ export class ChInstallningar extends View {
     this.msg = { ...this.msg, notify: r === 'granted' ? 'Notiser är på.' : '!Notiser nekades.' };
   }
 
+  private async visaKopior() {
+    const sy = aktivSync();
+    if (!sy) return;
+    this.msg = { ...this.msg, data: 'Hämtar …' };
+    try {
+      this.kopior = await sy.kopior();
+      this.msg = { ...this.msg, data: this.kopior.length ? '' : 'Inga kopior än. Den första sparas i dag.' };
+    } catch (e) {
+      this.msg = { ...this.msg, data: '!' + (e instanceof Error ? e.message : 'Kunde inte hämta kopiorna.') };
+    }
+  }
+
+  private async gorAterstall(id: string) {
+    const sy = aktivSync();
+    if (!sy) return;
+    this.aterstall = '';
+    try {
+      await sy.aterstall(id);
+      this.msg = { ...this.msg, data: 'Återställt. Alla skärmar tar det läget inom en halv minut. Läget innan sparades som en kopia.' };
+      this.kopior = await sy.kopior();
+    } catch (e) {
+      this.msg = { ...this.msg, data: '!' + (e instanceof Error ? e.message : 'Kunde inte återställa.') };
+    }
+  }
+
+  private syncLine(): string {
+    const st = this.sync;
+    if (!st) return 'Det här läget sparar inte på servern.';
+    const nar = st.at ? new Date(st.at).toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' }) : '';
+    switch (st.lage) {
+      case 'ok':
+      case 'skickar':
+        return `Dagboken, enheterna, rummen, rutinerna och reglerna sparas på servern och delas av alla skärmar. Senast avstämt ${nar}.`;
+      case 'av':
+        return 'Ingen server här (utvecklingsläge): allt sparas bara på den här enheten.';
+      case 'utan-nat':
+        return `Servern svarar inte just nu (${st.fel}). Ändringar sparas här och skickas när den svarar${nar ? `; senast avstämt ${nar}` : ''}.`;
+      default:
+        return 'Kontaktar servern …';
+    }
+  }
+
+  private dataSection() {
+    const fmt = (t: number) => new Date(t).toLocaleString('sv-SE', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    return html`<h2 style="margin-top:8px">Sparat på servern</h2>
+      <span class="txt">${this.syncLine()}</span>
+      ${this.sync && this.sync.lage !== 'av'
+        ? this.kopior
+          ? html`<div class="choices">
+              ${this.kopior.map((k) =>
+                this.aterstall === k.id
+                  ? html`<div class="row2"><span class="txt">Återställa ${fmt(k.at)} på alla skärmar?</span>
+                      <button class="btn2 danger" @click=${() => this.gorAterstall(k.id)}>Ja</button>
+                      <button class="btn2" @click=${() => (this.aterstall = '')}>Avbryt</button></div>`
+                  : html`<button class="choice" @click=${() => (this.aterstall = k.id)}>
+                      ${fmt(k.at)}<span class="sub">${k.text} · ${k.rader} rader i Dagboken</span>
+                    </button>`,
+              )}
+            </div>`
+          : html`<button class="btn2" @click=${() => this.visaKopior()}>Säkerhetskopior</button>`
+        : ''}
+      ${this.m('data')}`;
+  }
+
   private m(key: string) {
     const t = this.msg[key];
     if (!t) return html`<span class="msg"></span>`;
@@ -150,7 +233,7 @@ export class ChInstallningar extends View {
       <div class="top">
         <a class="back" href="#/kopplingar">${back}Kopplingar</a>
         <h1>Inställningar</h1>
-        <span class="muted">Sparas bara på den här enheten</span>
+        <span class="muted">Gäller den här enheten</span>
       </div>
       <div class="cols">
         <section class="tile">
@@ -246,9 +329,10 @@ export class ChInstallningar extends View {
           ${this.m('rest')}
           <h2 style="margin-top:8px">Skärmen</h2>
           <span class="txt">${this.wakeLine()} Ställ också in på iPaden: <b>Inställningar → Skärm och ljusstyrka → Automatisk låsning: Aldrig</b>. Låt laddaren sitta i.</span>
+          ${this.dataSection()}
           <div class="grow"></div>
           ${this.confirmWipe
-            ? html`<div class="row2"><span class="txt">Radera inställningar, nyckel, dagbok och listor?</span>
+            ? html`<div class="row2"><span class="txt">${this.sync && this.sync.lage !== 'av' ? 'Radera inställningar och nyckel på den här enheten? Det som sparats på servern finns kvar.' : 'Radera inställningar, nyckel, dagbok och listor?'}</span>
                 <button class="btn2 danger" @click=${() => { wipeLocalData(); location.reload(); }}>Ja, radera</button>
                 <button class="btn2" @click=${() => (this.confirmWipe = false)}>Avbryt</button></div>`
             : html`<button class="btn2 danger" @click=${() => (this.confirmWipe = true)}>Rensa all data på enheten</button>`}

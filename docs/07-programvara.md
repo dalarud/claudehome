@@ -27,7 +27,7 @@ Open-Meteo (väder) ──────┤
                          ▼
    Panelen i webbläsaren: src/heat/heatplan.ts (samma algoritm, TypeScript)
      ├─ plan varje timme, skuggläge (ingen pump)  ├─ dagbok, listor, timers, larmkod
-     └─ Claude direkt (egen API-nyckel, verktyg med ja-steg)   → localStorage på enheten
+     └─ Claude direkt (egen API-nyckel, verktyg med ja-steg)   → localStorage + servern (/data)
 ```
 
 Panelen kan köras på en iPad utan HA och utan pump. Planen räknas på riktiga priser och väder men skickas ingenstans. Python- och TypeScript-planeraren hålls identiska av ett paritetstest: `tools/gen_parity_fixtures.py` skriver Python-svaren till `panel/src/heat/parity.json` och `npm test` jämför. Se `panel/README.md`.
@@ -39,7 +39,19 @@ Genvägar-app, eftersom de saknar öppna API:er för webben. Elbilsladdaren (DEF
 en egen Edge Function mot DEFA:s moln med sms-inloggning. Allt som finns i SmartThings och
 DEFA läggs in i vyn Hemmet automatiskt; inloggningarna görs under Kopplingar.
 Hem ritar huset som en bild med våningar och rum, och hur Hem ser ut och är upplagt
-ändras under Anpassa (`#/anpassa`). Upplägget sparas lokalt i webbläsaren.
+ändras under Anpassa (`#/anpassa`).
+
+**Läget sparas på servern.** Dagboken, behörigheter, enheter, rutiner, regler, upplägget med
+våningar och rum och resten av panelens sparade läge ligger på servern (`/data`,
+`panel/netlify/edge-functions/data.ts`), inte bara i surfplattans webbläsare. Alla
+väggpaneler delar samma läge; varje skärm har kvar en kopia i webbläsaren och klarar sig
+utan nät. Synken (`panel/src/data/sync.ts`) skickar bara nycklar som ändrats och hämtar
+var 30:e sekund. Den som skriver sist vinner per nyckel, utom Dagboken som slås ihop rad
+för rad (`panel/netlify/lib/data.ts`). En skärm som aldrig synkat tar serverns läge, tar
+med sina egna dagboksrader och sparar först sitt eget läge som kopia. Servern sparar en
+kopia per dag i 14 dagar; de kan återställas under Inställningar → Sparat på servern
+(läget innan sparas också). API-nyckeln, larmkodens hash och skärmens egna inställningar
+(vila, natt, modell) stannar på varje skärm.
 
 **Claude-hubben.** Claude föreslår, familjen bestämmer, och det som körs är regler utan AI.
 Förslagen visar alltid vad panelen såg. Rutiner (när – om – gör) skrivs av Claude utifrån

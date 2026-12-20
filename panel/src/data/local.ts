@@ -17,6 +17,7 @@
 //
 // Allt sparas i webbläsarens localStorage på den här enheten.
 
+import { DataSync, setAktivSync } from './sync';
 import type { BetaContentBlock, BetaMessageParam, BetaToolResultBlockParam } from '@anthropic-ai/sdk/resources/beta/messages/messages';
 import {
   buildPlan, changeText, codes as planCodes, DEFAULT_HOUSE, DEFAULT_ROOMS, DEFAULT_SETTINGS as PLAN_SETTINGS, describeRule,
@@ -43,7 +44,7 @@ import type {
 import { SmartThingsClient, SmartThingsError, stFriendly } from './smartthings';
 import { checkCode, hashCode, BRIEF_MODEL, isNightAt, loadSettings, onSettings, saveSettings, type LocalSettings } from './settings';
 import { describePlan, type HomePlan } from './beskriv';
-import { addFloor, addRoom, floorList, getLayout, renameRoom as renameRoomLayout } from './layout';
+import { addFloor, addRoom, adoptLayout, floorList, getLayout, onLayout, renameRoom as renameRoomLayout, type Layout } from './layout';
 import { RadioPlayer, STATIONS } from './radio';
 import { SpotifyClient, SpotifyError, type SpotifyPlaylist } from './spotify';
 import { PanelSpotify, PANEL_PLAYER_NAME, isIos } from './spotify-player';
@@ -285,6 +286,8 @@ export class LocalBackend extends Backend {
   private dayEst: Estimate | null = null;
   private nowEst: Estimate | null = null;
   private secTimer?: number;
+  private sync: DataSync;
+  private unsubLayout?: () => void;
   private lastHour = -1;
   private lastMinute = -1;
   private history: BetaMessageParam[] = [];
@@ -389,6 +392,14 @@ export class LocalBackend extends Backend {
     const now = new Date();
     this.p = this.load(now);
     this.state = this.compose(now);
+    this.sync = new DataSync(
+      {
+        read: () => ({ ...this.p, _layout: getLayout() }),
+        adopt: (v) => this.adoptServer(v),
+        name: () => (typeof location !== 'undefined' && /mobil/.test(location.hash) ? 'En telefon' : 'Väggpanelen'),
+      },
+      fetcher,
+    );
   }
 
   // ---- lagring ---------------------------------------------------------
@@ -421,7 +432,28 @@ export class LocalBackend extends Backend {
     } catch {
       /* fullt */
     }
+    this.sync?.changed();
     this.queueShop();
+  }
+
+  /** Serverns läge (från en annan skärm eller en återställd kopia) läggs in här. */
+  private adoptServer(values: Record<string, unknown>): void {
+    const p = this.p as unknown as Record<string, unknown>;
+    for (const [k, v] of Object.entries(values)) {
+      if (k === '_layout') {
+        if (v && typeof v === 'object') adoptLayout(v as Layout);
+      } else if (v === undefined) delete p[k];
+      else p[k] = v;
+    }
+    // Nycklar som måste finnas (en tom eller äldre server saknar dem).
+    const base = fresh(new Date()) as unknown as Record<string, unknown>;
+    for (const k of Object.keys(base)) if (p[k] === undefined) p[k] = base[k];
+    try {
+      localStorage.setItem(STORE, JSON.stringify(this.p));
+    } catch {
+      /* fullt */
+    }
+    this.refreshState();
   }
 
   /** Ändra sparat läge, spara och rita om. */
@@ -457,6 +489,10 @@ export class LocalBackend extends Backend {
     });
     this.secTimer = window.setInterval(() => this.everySecond(), 1000);
     document.addEventListener('visibilitychange', this.onVisible);
+    // Läget delas med servern: väggpanelen och telefonerna ser samma Dagbok, enheter och rum.
+    setAktivSync(this.sync);
+    this.unsubLayout = onLayout(() => this.sync.changed());
+    void this.sync.start();
     // Speltiden ändrad någonstans på panelen: in i Dagboken direkt.
     window.addEventListener?.('ch-ps', () => void this.pollPs());
     await this.fetchAll();
@@ -479,10 +515,16 @@ export class LocalBackend extends Backend {
     window.clearTimeout(this.alarmTimer);
     document.removeEventListener('visibilitychange', this.onVisible);
     this.unsubSettings?.();
+    this.unsubLayout?.();
+    this.sync.stop();
+    setAktivSync(null);
   }
 
   private onVisible = () => {
-    if (document.visibilityState === 'visible') void this.fetchAll();
+    if (document.visibilityState === 'visible') {
+      void this.fetchAll();
+      void this.sync.pull();
+    } else void this.sync.flush();
   };
 
   private everySecond(): void {
