@@ -7,6 +7,9 @@ HA-paketet, AppDaemon-appen och panelen. Det som återstår är det som bara kan
 hårdvara, inkoppling och verifiering mot den riktiga pumpen. Punkter märkta *(kod klar)* har
 färdig programvara men behöver göras på plats.
 
+**Översyn december 2026:** SmartThings-API:t kostar pengar sedan 15/12 och Dreame kräver Home
+Assistant. Fixar för AI, radio och Spotify samt ny ordning: `docs/08-oversyn-december-2026.md`.
+
 ## Fas 0 – Hårdvara och grund
 - [ ] Köp enligt `docs/02-hardvara.md`.
 - [ ] Installera Home Assistant Green vid routern, skapa konto, uppdatera.
