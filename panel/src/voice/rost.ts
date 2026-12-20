@@ -5,6 +5,7 @@
 
 import { RATE, Tal, till16k } from './tal';
 import { jaNej, vackning } from './ord';
+import { vakna } from '../data/wake';
 
 export type RostLage = 'av' | 'laddar' | 'lyssnar' | 'hor' | 'tolkar' | 'vantar' | 'pratar' | 'fel';
 
@@ -77,6 +78,8 @@ export class Rost {
       const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new Ctx();
       await this.ctx.resume();
+      // Mikrofonen byter iPadens ljudläge och kan pausa videon som håller skärmen tänd.
+      window.setTimeout(vakna, 500);
       const src = this.ctx.createMediaStreamSource(this.strom);
       this.nod = this.ctx.createScriptProcessor(4096, 1, 1);
       const rate = this.ctx.sampleRate;
@@ -141,6 +144,7 @@ export class Rost {
     this.tal.nollstall();
     const fore = this.status.lage;
     u.onend = u.onerror = () => {
+      window.setTimeout(vakna, 300);
       this.pratarTill = Date.now() + 400;
       if (this.status.lage === 'pratar') this.satt({ lage: fore === 'pratar' ? 'lyssnar' : this.ctx ? 'lyssnar' : 'av' });
     };

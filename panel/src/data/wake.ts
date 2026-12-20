@@ -71,10 +71,14 @@ function makeVideo(): HTMLVideoElement {
     void v.play().catch(() => undefined);
   });
   v.addEventListener('pause', () => {
-    // Pausad utifrån (t.ex. musik i en annan app tog ljudet): fortsätt utan ljud, så att vi inte stör den.
+    // Pausad utifrån: musik i en annan app, mikrofonen (rösten) eller uppläsningen tog ljudet.
+    // Fortsätt utan ljud, så att vi inte stör, och starta om direkt i stället för om 20 s.
     if (!v.muted) quiet = true;
     st.video = 'av';
     emit();
+    window.setTimeout(() => {
+      if (document.visibilityState === 'visible' && v.paused) void keep();
+    }, 1500);
   });
   v.style.cssText = 'position:fixed;left:0;bottom:0;width:4px;height:4px;opacity:0.02;pointer-events:none;z-index:0';
   document.body.appendChild(v);
@@ -118,6 +122,14 @@ async function keep(gesture = false): Promise<void> {
   const locked = await tryLock();
   if (v) await v;
   else if (!locked) await tryVideo(gesture);
+}
+
+/** Något tog nyss ljudet (mikrofonen startade, uppläsningen slutade): se till att skärmen hålls tänd. */
+export function vakna(): void {
+  if (typeof document === 'undefined' || !started) return;
+  // Det var panelen själv som tog ljudet, inte musik i en annan app: får försöka med ljudspåret igen.
+  quiet = false;
+  void keep();
 }
 
 let started = false;

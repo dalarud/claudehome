@@ -88,7 +88,7 @@ export class ChRost extends LitElement {
     this.unsubs = [];
     this.rost?.stop();
     this.rost = null;
-    window.removeEventListener('pointerdown', this.forstaTryck);
+    for (const t of ['touchend', 'click']) window.removeEventListener(t, this.forstaTryck);
     window.removeEventListener('ch-mic-tryck', this.onMicTryck);
     window.clearTimeout(this.closeTimer);
   }
@@ -100,7 +100,7 @@ export class ChRost extends LitElement {
     if (!c.rost) {
       this.rost?.stop();
       this.rost = null;
-      window.removeEventListener('pointerdown', this.forstaTryck);
+      for (const t of ['touchend', 'click']) window.removeEventListener(t, this.forstaTryck);
       this.status = { lage: 'av', hort: '', info: '', laddat: 0 };
       sattMicLage({ lage: 'ingen', info: '', laddat: 0 });
       return;
@@ -114,12 +114,12 @@ export class ChRost extends LitElement {
       // Efter omladdning: vänta på första trycket någonstans.
       this.status = { lage: 'av', hort: '', info: 'Tryck någonstans för att starta mikrofonen.', laddat: 0 };
       sattMicLage({ lage: 'vantar-tryck', info: this.status.info, laddat: 0 });
-      window.addEventListener('pointerdown', this.forstaTryck);
+      for (const t of ['touchend', 'click']) window.addEventListener(t, this.forstaTryck);
     } else this.starta();
   }
 
   private forstaTryck = () => {
-    window.removeEventListener('pointerdown', this.forstaTryck);
+    for (const t of ['touchend', 'click']) window.removeEventListener(t, this.forstaTryck);
     if (this.cfg.rost && !this.rost) this.starta();
   };
 
