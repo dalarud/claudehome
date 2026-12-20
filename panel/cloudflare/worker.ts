@@ -16,6 +16,7 @@ import hem, { hemTick } from '../netlify/edge-functions/hem';
 import resa from '../netlify/edge-functions/resa';
 import claude from '../netlify/edge-functions/claude';
 import ps from '../netlify/edge-functions/ps';
+import radio from '../netlify/edge-functions/radio';
 
 interface Env {
   HOME: DurableObjectNamespace<HomeStore>;
@@ -41,6 +42,7 @@ const API: [RegExp, Handler][] = [
   [/^\/resa(\/|$)/, resa as Handler],
   [/^\/claude(\/|$)/, claude as Handler],
   [/^\/ps(\/|$)/, ps as Handler],
+  [/^\/radio(\/|$)/, radio as Handler],
 ];
 /** Sådant som hämtas utan kaka (hemskärmsikonen, telefonernas Genvägar med egen nyckel). */
 const OPEN = /^\/(manifest\.webmanifest$|icons\/|plats\/rapport\/|hem\/g\/)/;

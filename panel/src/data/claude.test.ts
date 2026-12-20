@@ -34,9 +34,9 @@ describe('Claude från webbläsaren', () => {
     expect(s.headers.authorization).toBe('Bearer sk-ant-test');
     expect(s.headers['anthropic-dangerous-direct-browser-access']).toBe('true');
     expect(s.body.model).toBe('claude-haiku-5-5');
-    expect(s.body.output_config).toEqual({ effort: 'low' });
+    expect(s.body.output_config).toEqual({ effort: 'medium' });
     expect(s.body.fallbacks).toBeUndefined();
-    expect((s.body.tools as unknown[]).length).toBe(11);
+    expect((s.body.tools as unknown[]).length).toBe(13);
   });
 
   it('Sonnet och Opus får reservmodell vid avböjda svar', async () => {

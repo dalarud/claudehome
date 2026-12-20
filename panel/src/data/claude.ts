@@ -27,9 +27,46 @@ Panelen kör i fristående läge: lamporna är simulerade tills Home Assistant �
 Hemmets enheter (tvätt, tork, tv, elbilsladdaren, robotar, högtalare m.m.) står i läget med knapparna som finns just nu. Styr dem med styr_enhet och exakt knapptext. Laddaren laddar billigast på natten; föreslå det när det passar. Bilen (Kia) kan förvärmas och laddas; den kan aldrig låsas upp, och låsning kräver kod i panelen. Enheter som styrs med kortkommandon på iPaden kan du inte starta själv; be dem trycka på knappen i Hemmet. Hitta aldrig på läget för något som inte står i läget.
 Använd verktygen när någon ber dig göra något som de täcker. Familjen får se stegen och säga ja innan något görs.
 Det som ska hända återkommande blir en rutin (skapa_rutin). Rutinen körs sedan av panelen utan dig, så skriv den enkelt och förklara den med en mening.
-Följ familjens önskemål under "Husets önskemål" i läget. Är du osäker på vad de menar, fråga hellre en gång till än gissa.`;
+Följ familjens önskemål under "Husets önskemål" i läget. Är du osäker på vad de menar, fråga hellre en gång till än gissa.
+Elpriset: använd talen under ELPRIS NU och "Bästa start" ordagrant. Räkna aldrig själv fram vilken timme det är, moms eller billigaste tid; fråga verktygen elpris eller basta_tid om något saknas. Säg "öre" för spotpriset och "kr med allt" för det man betalar, så att det stämmer med grafen.
+Äldre svar i samtalet kan vara inaktuella. Läget just nu gäller alltid före något som sagts tidigare.`;
+
+/** Verktyg som bara läser. De körs direkt, utan att familjen behöver svara ja. */
+export const READ_ONLY = new Set(['elpris', 'basta_tid']);
 
 export const TOOLS: BetaToolUnion[] = [
+  {
+    name: 'elpris',
+    description:
+      'Läs elpriset för vissa timmar, färdigräknat av panelen (spot exkl. moms och vad det blir med moms och påslag). Använd när någon frågar om en viss tid. Priset just nu står redan i läget. Körs direkt.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        dag: { type: 'string', enum: ['idag', 'imorgon'] },
+        fran: { type: 'integer', description: 'Första timmen, 0–23' },
+        till: { type: 'integer', description: 'Sista timmen, 0–23 (samma som fran för en timme)' },
+      },
+      required: ['dag', 'fran', 'till'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'basta_tid',
+    description:
+      'Hitta billigaste tiden att köra något som tar ett antal timmar (tvätt, disk, laddning), räknat av panelen från elpriset. Körs direkt.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        timmar: { type: 'integer', description: 'Hur länge det går, 1–8 timmar' },
+        inom_timmar: { type: 'integer', description: 'Måste starta inom så många timmar från nu (standard 24)' },
+        tidigast: { type: 'integer', description: 'Tidigaste starttimme på dygnet, 0–23 (valfritt)' },
+        senast: { type: 'integer', description: 'Senaste starttimme på dygnet, 0–23 (valfritt)' },
+        kwh: { type: 'number', description: 'Ungefärlig energi, för att räkna ut besparingen (valfritt)' },
+      },
+      required: ['timmar'],
+      additionalProperties: false,
+    },
+  },
   {
     name: 'lagg_till_inkop',
     description: 'Lägg till en eller flera saker på familjens inköpslista.',
@@ -232,18 +269,19 @@ export class ClaudeClient {
     this.client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true, maxRetries: 1, timeout: 60_000, ...(fetchImpl ? { fetch: fetchImpl } : {}) });
   }
 
-  private async create(system: string, messages: BetaMessageParam[], tools?: BetaToolUnion[], maxTokens = 2048): Promise<BetaMessage> {
+  private async create(system: string, messages: BetaMessageParam[], tools?: BetaToolUnion[], maxTokens = 2048, effort: 'low' | 'medium' = 'low'): Promise<BetaMessage> {
     const haiku = this.model.startsWith('claude-haiku');
     const res = await this.client.beta.messages.create({
       model: this.model,
       max_tokens: maxTokens,
+      // Verktygen och de fasta instruktionerna cachas; läget efter dem ändras varje gång.
       system: [
-        { type: 'text', text: SYSTEM },
+        { type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } },
         { type: 'text', text: system },
       ],
       messages,
       ...(tools ? { tools } : {}),
-      output_config: { effort: 'low' },
+      output_config: { effort },
       // Sonnet och Opus: låt API:t ta en reservmodell om en förfrågan avböjs.
       ...(haiku ? {} : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const }),
     });
@@ -292,12 +330,24 @@ export class ClaudeClient {
    * familjen ska godkänna. `history` uppdateras på plats.
    */
   async step(context: string, history: BetaMessageParam[]): Promise<{ text: string; calls: ToolCall[] }> {
-    const res = await this.create('Läget just nu:\n' + context, history, TOOLS);
+    // Samtalet: lite mer eftertanke, så att siffror och verktyg blir rätt.
+    const res = await this.create('Läget just nu:\n' + context, history, TOOLS, 2048, 'medium');
     history.push({ role: 'assistant', content: res.content as BetaContentBlock[] });
     const calls: ToolCall[] = [];
     for (const b of res.content) if (b.type === 'tool_use') calls.push({ id: b.id, name: b.name, input: b.input as Record<string, unknown> });
     return { text: textOf(res.content), calls };
   }
+}
+
+/**
+ * Håll samtalet kort: högst `max` meddelanden, och alltid med början i en vanlig fråga
+ * (aldrig mitt i ett verktygsanrop, som API:t då skulle neka).
+ */
+export function trimHistory(h: BetaMessageParam[], max: number): BetaMessageParam[] {
+  if (h.length <= max) return h;
+  const tail = h.slice(h.length - max);
+  const start = tail.findIndex((m) => m.role === 'user' && typeof m.content === 'string');
+  return start < 0 ? [] : tail.slice(start);
 }
 
 export function textOf(content: BetaContentBlock[]): string {

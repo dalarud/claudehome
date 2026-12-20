@@ -22,7 +22,7 @@ import {
   buildPlan, changeText, codes as planCodes, DEFAULT_HOUSE, DEFAULT_ROOMS, DEFAULT_SETTINGS as PLAN_SETTINGS, describeRule,
   estimate, fmtNum, getMode, lowText, MODES, planAria, planText, type Estimate, type Plan,
 } from '../heat/heatplan';
-import { ClaudeClient, describeCall, friendlyError, type ToolCall } from './claude';
+import { ClaudeClient, describeCall, friendlyError, READ_ONLY, trimHistory, type ToolCall } from './claude';
 import {
   brandOf, commandFromKey, kiaCommand, readKia, type KiaVehicle, cycleMeter, DEFAULT_ROOM, defaCommand, findDevice, importable, kindFromCapabilities, KINDS, readDefa, readSmartThings,
   seedDevices, serviceLeft, serviceLine, shortcutUrl, stCapabilities, VIA_LABEL, type DefaConnector, type Device, type DeviceReading,
@@ -41,7 +41,7 @@ import type {
   DefaInfo, SmartThingsInfo, SourceStatus, KiaInfo, PersonView,
 } from './model';
 import { SmartThingsClient, SmartThingsError, stFriendly } from './smartthings';
-import { checkCode, hashCode, isNightAt, loadSettings, onSettings, saveSettings, type LocalSettings } from './settings';
+import { checkCode, hashCode, BRIEF_MODEL, isNightAt, loadSettings, onSettings, saveSettings, type LocalSettings } from './settings';
 import { describePlan, type HomePlan } from './beskriv';
 import { addFloor, addRoom, floorList, renameRoom as renameRoomLayout } from './layout';
 import { RadioPlayer, STATIONS } from './radio';
@@ -51,6 +51,7 @@ import { getLapp, lappFor, playLapp, setLapp } from './rostlapp';
 import { wakeTone, chime, notify, siren } from './sound';
 import { fetchSpotPrices, fetchWeather, pruneCache, staleWeather, weatherWord, ymd, type Weather } from './sources';
 import { Backend, emptyConversation } from './store';
+import { prisFakta, prisRader, spotAt, cheapestWindow, windowText, totalOre, type Tariff } from './fakta';
 import {
   CLAUDE_GOR_INTE, DEFAULT_REGLER, describeRutin, FASTA_REGLER, forslag as findForslag, mallar as findMallar, rutinDelar, rutinFromInput,
   tidsNyckel, villkorOk, type Atgard, type EnhetLage, type Forslag, type Regler, type Rutin, type RutinUtkast,
@@ -204,7 +205,6 @@ const PERMISSIONS: Permission[] = [
 const id = () => Math.random().toString(36).slice(2, 10);
 const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 const pad = (n: number) => String(n).padStart(2, '0');
-const krStr = (ore: number) => fmtNum(ore / 100, 2) + ' kr';
 
 function fresh(now: Date): Persisted {
   return {
@@ -263,6 +263,11 @@ export class LocalBackend extends Backend {
   private lastMinute = -1;
   private history: BetaMessageParam[] = [];
   private pending: ToolCall[] = [];
+  /** Svar från läsverktyg i samma tur som väntande ja/nej-frågor. */
+  private autoResults: BetaToolResultBlockParam[] = [];
+  /** När samtalet senast användes, och vilken timme. Äldre samtal börjar om. */
+  private historyAt = 0;
+  private historyHour = -1;
   private lastBatch: string[] = [];
   private briefBusy = false;
   private alarmTimer?: number;
@@ -281,7 +286,7 @@ export class LocalBackend extends Backend {
   private defaPolledAt = 0;
   private defaBusy = false;
   private spotify: SpotifyClient;
-  private radio = new RadioPlayer(() => this.refreshState());
+  private radio!: RadioPlayer;
   private music: MusicInfo = { available: true, configured: false, connected: false, user: '', redirect: '', error: '', now: null, devices: [] };
   private musicPolledAt = 0;
   private musicCheckedAt = 0;
@@ -340,6 +345,7 @@ export class LocalBackend extends Backend {
 
   constructor(private fetcher: typeof fetch = (...a) => fetch(...a)) {
     super();
+    this.radio = new RadioPlayer(() => this.refreshState(), fetcher);
     this.st = new SmartThingsClient(fetcher);
     this.kia = new KiaClient(fetcher);
     this.resa = new ResaClient(fetcher);
@@ -561,7 +567,7 @@ export class LocalBackend extends Backend {
     const h = now.getHours();
     const mode = getMode(this.p.heatMode);
     const hw = this.permission('p1');
-    const tariff = { vat: 1.25, extraOrePerKwh: this.cfg.extraOrePerKwh };
+    const tariff = this.tariff();
     const base = this.cfg.baseSetpoint;
 
     if (this.p.day !== today) {
@@ -626,7 +632,7 @@ export class LocalBackend extends Backend {
       };
     }
     const tomorrowNote = this.tomorrow
-      ? `Morgondagens priser är hämtade: ${krStr(Math.min(...this.tomorrow))}–${krStr(Math.max(...this.tomorrow))}/kWh.`
+      ? `Morgondagens priser är hämtade: ${Math.round(Math.min(...this.tomorrow))}–${Math.round(Math.max(...this.tomorrow))} öre/kWh.`
       : now.getHours() < 13 ? 'Morgondagens priser kommer runt 13.' : 'Morgondagens priser är inte publicerade än.';
     return {
       mode: mode.key,
@@ -662,7 +668,7 @@ export class LocalBackend extends Backend {
   // ---- sammanställning av HomeState --------------------------------------
   private compose(now: Date): HomeState {
     const heat = this.heat(now);
-    const priceNow = this.today?.[now.getHours()];
+    const priceNow = spotAt(this.today, now.getHours()) ?? undefined;
     const living = this.roomTemp('vardagsrum', now);
     const outdoor = this.weather?.now ?? null;
     const lights = this.p.lights;
@@ -749,7 +755,7 @@ export class LocalBackend extends Backend {
         mainLabel: 'Kök och vardagsrum · beräknat',
         rows: [
           { name: 'Ute', value: outdoor === null ? '–' : deg(outdoor), warm: false },
-          { name: 'Elpriset nu', value: priceNow === undefined ? '–' : krStr(priceNow), warm: (priceNow ?? 0) >= 200 },
+          { name: 'Elpriset nu', value: priceNow === undefined ? '–' : `${priceNow} öre`, warm: (priceNow ?? 0) >= 200 },
         ],
       },
       nowItems: this.nowItems(now),
@@ -1382,9 +1388,9 @@ export class LocalBackend extends Backend {
       const done = d.note.match(/Klar (\d\d:\d\d)/)?.[1];
       items.push(done ? { name: d.name, value: done, note: d.state } : { name: d.name, value: d.state.split(' · ')[0], note: [d.state.split(' · ').slice(1).join(' · '), d.note].filter(Boolean).join(' · ') });
     }
-    const p = this.today?.[now.getHours()];
+    const p = spotAt(this.today, now.getHours());
     const cls = this.plan?.hours[0]?.priceClass;
-    if (p !== undefined) items.push({ name: 'Elpriset', value: krStr(p), note: `Spot exkl. moms · ${cls ?? ''}` });
+    if (p !== null) items.push({ name: 'Elpriset', value: `${p} öre`, note: `Spot exkl. moms · ${cls ?? ''}` });
     const cheap = this.cheapestNight(now);
     if (cheap) items.push({ name: 'Disken', value: cheap, note: 'Billigaste timmen i natt' });
     if (items.length < 4 && this.weather?.now !== undefined && this.weather?.now !== null)
@@ -1441,15 +1447,23 @@ export class LocalBackend extends Backend {
     return parts.join(' ');
   }
 
+  /** Samtalet: familjens val (standard Sonnet). */
+  private chatModel(): string {
+    return this.cfg.model || 'claude-sonnet-5-5';
+  }
+
+  private tariff(): Tariff {
+    return { vat: 1.25, extraOrePerKwh: this.cfg.extraOrePerKwh };
+  }
+
   private context(now: Date): string {
     const s = this.state;
-    const prices = this.today ? this.today.map((p, i) => `${pad(i)}:${Math.round(p)}`).join(' ') : 'saknas';
-    const tmr = this.tomorrow ? this.tomorrow.map((p, i) => `${pad(i)}:${Math.round(p)}`).join(' ') : 'inte publicerade';
+    const pris = prisRader(prisFakta(now, this.today, this.tomorrow, this.tariff()), this.today, this.tomorrow);
     return [
       `Tid: ${now.toLocaleString('sv-SE', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}`,
       `Namn: ${this.cfg.name}. Ort: ${this.cfg.place}.`,
       `Ute: ${s.outdoor === null ? 'okänt' : deg(s.outdoor)} (${weatherWord(this.weather?.code ?? null)}).`,
-      `Spotpris öre/kWh exkl. moms, i dag: ${prices}. I morgon: ${tmr}.`,
+      ...pris,
       `Värmeläge: ${getMode(this.p.heatMode).label}, status ${s.heat.status} (skuggläge, pumpen ej ansluten). Plan: ${s.heat.text}`,
       `Beräknad kostnad i dag ${s.heat.cost ?? '?'} kr, utan styrning ${s.heat.baseline ?? '?'} kr. Inomhus beräknat ${s.homeHeat.main}.`,
       `Kalender i dag: ${s.calendar.today.map((e) => `${e.time} ${e.title}`).join('; ') || 'inget'}. I morgon: ${s.calendar.tomorrow.map((e) => `${e.time} ${e.title}`).join('; ') || 'inget'}.`,
@@ -1480,7 +1494,7 @@ export class LocalBackend extends Backend {
     }
     this.briefBusy = true;
     try {
-      const b = await new ClaudeClient(this.cfg.apiKey, this.cfg.model).brief(this.context(now));
+      const b = await new ClaudeClient(this.cfg.apiKey, BRIEF_MODEL).brief(this.context(now));
       this.mut((p) => {
         p.brief = { day: today, text: b.text, proposal: b.proposal, answered: '' };
         this.log('Morgonbeskedet skrevs.', 'Claude');
@@ -1498,6 +1512,38 @@ export class LocalBackend extends Backend {
     const i = call.input;
     const who = 'Claude · efter ert ja';
     switch (call.name) {
+      case 'elpris': {
+        const list = i.dag === 'imorgon' ? this.tomorrow : this.today;
+        if (!list?.length) return { ok: false, result: i.dag === 'imorgon' ? 'Morgondagens priser är inte publicerade än (kommer runt kl. 13).' : 'Elpriset är inte hämtat än.' };
+        const a = Math.max(0, Math.min(23, Number(i.fran) || 0));
+        const b = Math.max(a, Math.min(23, Number(i.till ?? a) || a));
+        const t = this.tariff();
+        const rows: string[] = [];
+        let sum = 0;
+        for (let h = a; h <= b; h++) {
+          const p = spotAt(list, h);
+          if (p === null) continue;
+          sum += p;
+          rows.push(`${pad(h)}–${pad((h + 1) % 24)}: ${p} öre (${fmtNum(totalOre(t, p) / 100, 2)} kr med allt)`);
+        }
+        const n = rows.length;
+        return { ok: n > 0, result: n ? `${i.dag === 'imorgon' ? 'I morgon' : 'I dag'}: ${rows.join('; ')}.${n > 1 ? ` Medel ${Math.round(sum / n)} öre.` : ''}` : 'Inga priser för de timmarna.' };
+      }
+      case 'basta_tid': {
+        const now = new Date();
+        const timmar = Math.max(1, Math.min(8, Math.round(Number(i.timmar) || 1)));
+        const opt = { withinH: Math.max(1, Math.min(36, Number(i.inom_timmar) || 24)), earliest: i.tidigast === undefined ? undefined : Number(i.tidigast), latest: i.senast === undefined ? undefined : Number(i.senast) };
+        if (opt.earliest === undefined || opt.latest === undefined) opt.earliest = opt.latest = undefined;
+        const w = cheapestWindow(now, this.today, this.tomorrow, timmar, opt);
+        if (!w) return { ok: false, result: 'Det finns inga priser för den tiden än.' };
+        const nu = cheapestWindow(now, this.today, this.tomorrow, timmar, { withinH: 1 });
+        const kwh = Number(i.kwh) || 0;
+        const spar = nu && kwh ? ((nu.avg - w.avg) * this.tariff().vat * kwh) / 100 : null;
+        return {
+          ok: true,
+          result: `Billigast: ${windowText(w, now)}, medel ${Math.round(w.avg)} öre.${nu ? ` Om det startar nu: medel ${Math.round(nu.avg)} öre.` : ''}${spar !== null && spar > 0.05 ? ` Det sparar ungefär ${fmtNum(spar, 1)} kr.` : ''}`,
+        };
+      }
       case 'lagg_till_inkop': {
         const names = ((i.saker as string[]) ?? []).map((x) => String(x).trim()).filter(Boolean).map((x) => x[0].toUpperCase() + x.slice(1));
         const items = names.map((name) => ({ id: id(), name, done: false }));
@@ -1714,7 +1760,9 @@ export class LocalBackend extends Backend {
       const done: string[] = [];
       const fails: string[] = [];
       if (yes) this.setConv({ status: 'thinking' });
-      const results: BetaToolResultBlockParam[] = [];
+      const results: BetaToolResultBlockParam[] = [...this.autoResults];
+      this.autoResults = [];
+      this.historyAt = Date.now();
       for (const c of calls) {
         if (!yes) {
           results.push({ type: 'tool_result', tool_use_id: c.id, content: 'Familjen sa nej. Gör inte detta; fråga vad de vill ändra.' });
@@ -2302,8 +2350,10 @@ export class LocalBackend extends Backend {
     const shop = text.match(/(?:köp|lägg (?:till|på)) (.+?)(?: på (?:inköps)?listan)?\.?$/i);
     if (shop) return [{ id: id(), name: 'lagg_till_inkop', input: { saker: shop[1].split(/,| och /).map((x) => x.trim()).filter(Boolean) } }];
     if (/elpris|kostar elen|elen kostar/.test(t)) {
-      const p = this.today?.[new Date().getHours()];
-      return p === undefined ? 'Jag har inte fått elpriset än.' : `Elen kostar ${krStr(p)}/kWh just nu (spot, exkl. moms och nätavgift). ${this.state.heat.text}`;
+      const f = prisFakta(new Date(), this.today, this.tomorrow, this.tariff());
+      if (f.nu === null) return 'Jag har inte fått elpriset än.';
+      const disk = f.laster.find((l) => l.key === 'disk');
+      return `Spotpriset är ${f.nu} öre/kWh just nu, ungefär ${fmtNum(f.nuTotal! / 100, 2)} kr med moms och nätavgift.${disk ? ` Billigast för disken: ${disk.text}.` : ''}`;
     }
     if (/varm|kall|grader|temperatur/.test(t)) {
       return `Ute är det ${this.state.outdoor === null ? 'okänt' : deg(this.state.outdoor)}. Inne räknar jag med ungefär ${this.state.homeHeat.main}, men det är beräknat: inga givare är anslutna än.`;
@@ -2312,18 +2362,60 @@ export class LocalBackend extends Backend {
   }
 
   private async converse(): Promise<void> {
-    const client = new ClaudeClient(this.cfg.apiKey, this.cfg.model);
+    const client = new ClaudeClient(this.cfg.apiKey, this.chatModel());
     try {
-      const { text, calls } = await client.step(this.context(new Date()), this.history);
-      if (calls.length) {
-        this.pending = calls;
-        this.setConv({ status: 'asking', reply: text, steps: calls.map((c) => this.describe(c)) });
-      } else {
+      // Läsverktyg (elpris, bästa tid) körs direkt; högst några varv.
+      for (let turn = 0; turn < 4; turn++) {
+        const { text, calls } = await client.step(this.context(new Date()), this.history);
+        const reads = calls.filter((c) => READ_ONLY.has(c.name));
+        const writes = calls.filter((c) => !READ_ONLY.has(c.name));
+        const readResults: BetaToolResultBlockParam[] = [];
+        for (const c of reads) {
+          const r = await this.run(c);
+          readResults.push({ type: 'tool_result', tool_use_id: c.id, content: r.result, is_error: !r.ok });
+        }
+        if (writes.length) {
+          this.pending = writes;
+          this.autoResults = readResults;
+          this.setConv({ status: 'asking', reply: text, steps: writes.map((c) => this.describe(c)) });
+          return;
+        }
+        if (reads.length) {
+          this.history.push({ role: 'user', content: readResults });
+          continue;
+        }
         this.setConv({ status: 'done', reply: text || 'Okej.', steps: this.lastBatch.length ? this.state.conversation.steps : [] });
+        return;
       }
+      this.setConv({ status: 'done', reply: 'Jag kom inte fram till något svar. Fråga gärna på ett annat sätt.', steps: [] });
     } catch (err) {
       this.setConv({ status: 'error', reply: friendlyError(err), steps: [] });
+      // Ett fel mitt i ska inte lämna en historik som API:t sedan nekar.
+      this.history = [];
+      this.pending = [];
+      this.autoResults = [];
     }
+  }
+
+  /**
+   * Inför en ny fråga: börja om efter en kvarts tystnad eller vid ny timme (då har läget
+   * ändrats), svara på obesvarade ja/nej-frågor och håll historiken kort.
+   */
+  private prepareHistory(now = new Date()): void {
+    if (Date.now() - this.historyAt > 15 * 60_000 || now.getHours() !== this.historyHour) {
+      this.history = [];
+      this.pending = [];
+      this.autoResults = [];
+    }
+    this.historyAt = Date.now();
+    this.historyHour = now.getHours();
+    if (this.pending.length) {
+      const unanswered: BetaToolResultBlockParam[] = this.pending.map((c) => ({ type: 'tool_result', tool_use_id: c.id, content: 'Familjen svarade inte och frågade något annat. Gör inte detta.' }));
+      this.history.push({ role: 'user', content: [...this.autoResults, ...unanswered] });
+      this.pending = [];
+      this.autoResults = [];
+    }
+    this.history = trimHistory(this.history, 16);
   }
 
   // ---- larmet ------------------------------------------------------------------
@@ -2607,7 +2699,11 @@ export class LocalBackend extends Backend {
         }
         return;
       }
-      this.history.push({ role: 'user', content: text });
+      this.prepareHistory();
+      const last = this.history[this.history.length - 1];
+      // Efter obesvarade frågor står svaren redan i en user-tur: lägg frågan i samma tur.
+      if (last?.role === 'user' && Array.isArray(last.content)) last.content = [...(last.content as BetaToolResultBlockParam[]), { type: 'text' as const, text }] as unknown as typeof last.content;
+      else this.history.push({ role: 'user', content: text });
       void this.converse();
     },
     confirmConversation: (yes) => void this.confirm(yes),
@@ -2624,6 +2720,7 @@ export class LocalBackend extends Backend {
     resetConversation: () => {
       this.history = [];
       this.pending = [];
+      this.autoResults = [];
       this.lastBatch = [];
       this.update({ conversation: emptyConversation('Panelen · fristående läge') });
     },

@@ -4,11 +4,15 @@
 
 export type PanelMode = 'local' | 'ha' | 'demo';
 
+/** Modellen för samtalet. Korta texter (morgonbesked, händelser, Varför?) skrivs alltid av Haiku. */
 export const CLAUDE_MODELS: { id: string; label: string; note: string }[] = [
-  { id: 'claude-haiku-5-5', label: 'Haiku 5.5', note: 'Billigast och snabbast. Räcker för morgonbesked och vardagsfrågor.' },
-  { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', note: 'Mellanläge.' },
-  { id: 'claude-opus-5-5', label: 'Opus 5.5', note: 'Mest kapabel, dyrast per anrop.' },
+  { id: 'claude-haiku-5-5', label: 'Haiku 5.5', note: 'Billigast. Kan ibland ta fel på siffror och verktyg.' },
+  { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', note: 'Rekommenderas. Säkrare med siffror och verktyg, några öre per fråga.' },
+  { id: 'claude-opus-5-5', label: 'Opus 5.5', note: 'Mest kapabel, dyrast per fråga.' },
 ];
+
+/** Korta texter som panelen beställer själv. */
+export const BRIEF_MODEL = 'claude-haiku-5-5';
 
 export interface LocalSettings {
   name: string;
@@ -43,7 +47,7 @@ export interface LocalSettings {
 export const DEFAULT_SETTINGS: LocalSettings = {
   name: 'Erik',
   apiKey: '',
-  model: 'claude-haiku-5-5',
+  model: 'claude-sonnet-5-5',
   alarmCodeHash: '',
   // Ungefärligt för Jönköping Energi 2026 (nät + energiskatt + moms). Ändra i inställningarna.
   extraOrePerKwh: 95,
@@ -85,7 +89,10 @@ export function loadSettings(): LocalSettings {
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) {
-      const saved = JSON.parse(raw) as Partial<LocalSettings> & { restV?: number };
+      const saved = JSON.parse(raw) as Partial<LocalSettings> & { restV?: number; modelV?: number };
+      // Samtalet byter en gång från Haiku till Sonnet, som tar rätt på siffror och verktyg.
+      if (!saved.modelV && saved.model === 'claude-haiku-5-5') saved.model = 'claude-sonnet-5-5';
+      saved.modelV = 2;
       // Vilan kom för snabbt med 3 min som standard: gamla standardvärdet blir 10 min.
       if (!saved.restV && (saved.restAfterMin === 3 || saved.restAfterMin === undefined)) saved.restAfterMin = 10;
       // Och fortfarande för snabbt: allt under 10 min (de gamla valen 1, 3, 5) blir 10 min en gång.

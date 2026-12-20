@@ -1,6 +1,9 @@
 // Panelen som egen högtalare: Sveriges Radio direkt i paddan (vanlig <audio>, ingen
-// inloggning). Spotify kan inte spela i Safari, så det som ska låta i själva panelen
-// är radio och panelens egna ljud. Med AirPlay kan radion skickas vidare till tv:n.
+// inloggning). Med AirPlay kan radion skickas vidare till tv:n.
+//
+// Volymen: iPad låter inte sidan ändra <audio>.volume, så ljudet går genom Web Audio.
+// Det kräver CORS hela vägen, och SR:s mellansteg (live1.sr.se) saknar det. Därför
+// hämtar panelens server slutadresserna (/radio/adresser) och spelaren går direkt dit.
 
 export interface Station {
   id: number;
@@ -77,25 +80,58 @@ export class RadioPlayer {
   private gain: GainNode | null = null;
   private analyser: AnalyserNode | null = null;
   private webAudio = true;
+  /** Elementet går genom Web Audio (true) eller spelar som vanligt (false). */
+  private mode: boolean | null = null;
   private everPlayed = false;
   private watch = 0;
+  private edges: Record<string, string> = {};
+  private edgesAt = 0;
   state: RadioState = { station: null, playing: false, loading: false, error: '', volumeFixed: false, volume: 70, airplay: false, onAir: {} };
 
-  constructor(private onChange: () => void) {
+  constructor(private onChange: () => void, private fetcher: typeof fetch = (...a) => fetch(...a)) {
     try {
       const v = Number(localStorage.getItem('ch-radio-vol'));
       if (v > 0 && v <= 100) this.state.volume = v;
     } catch {
       /* ingen lagring */
     }
+    void this.loadEdges();
   }
 
-  private el(): HTMLAudioElement {
-    if (this.audio) return this.audio;
+  /** Slutadresserna (med CORS) från panelens server. Saknas de spelar radion utan Web Audio. */
+  async loadEdges(): Promise<void> {
+    if (Date.now() - this.edgesAt < 10 * 60_000) return;
+    this.edgesAt = Date.now();
+    try {
+      const r = await this.fetcher('/radio/adresser', { cache: 'no-store' });
+      if (r.ok) this.edges = (await r.json()) as Record<string, string>;
+    } catch {
+      /* ingen server (t.ex. i demo): vanlig uppspelning */
+    }
+  }
+
+  /** Adressen och sättet att spela för en kanal just nu. */
+  private source(st: Station): { url: string; wa: boolean } {
+    const edge = this.edges[String(st.id)];
+    return this.webAudio && edge ? { url: edge, wa: true } : { url: st.url, wa: false };
+  }
+
+  private el(wa = this.mode ?? false): HTMLAudioElement {
+    if (this.audio && this.mode === wa) return this.audio;
+    if (this.audio) {
+      // Ett element som en gång gått genom Web Audio kan inte spela annat: byt element.
+      this.audio.pause();
+      this.audio.removeAttribute('src');
+      this.audio.load();
+      this.audio = null;
+      this.gain = null;
+      this.analyser = null;
+    }
+    this.mode = wa;
     const a = new Audio();
     a.preload = 'none';
     a.setAttribute('x-webkit-airplay', 'allow');
-    if (this.webAudio) a.crossOrigin = 'anonymous';
+    if (wa) a.crossOrigin = 'anonymous';
     a.addEventListener('playing', () => {
       this.set({ playing: true, loading: false, error: '' });
       this.watchSilence();
@@ -104,7 +140,7 @@ export class RadioPlayer {
     a.addEventListener('pause', () => this.set({ playing: false, loading: false }));
     a.addEventListener('error', () => {
       if (!this.state.station) return;
-      if (this.webAudio && a.crossOrigin && !this.everPlayed) {
+      if (this.mode && !this.everPlayed) {
         // Strömmen nekade CORS: spela utan Web Audio i stället (då styr knapparna på paddan volymen).
         this.fallback();
         return;
@@ -115,13 +151,13 @@ export class RadioPlayer {
     if (w.WebKitPlaybackTargetAvailabilityEvent)
       a.addEventListener('webkitplaybacktargetavailabilitychanged', (e) => this.set({ airplay: (e as Event & { availability: string }).availability === 'available' }));
     this.audio = a;
-    this.connect(a);
+    this.connect(a, wa);
     return a;
   }
 
   /** Koppla elementet genom en GainNode. Måste ske i ett tryck första gången (iPad). */
-  private connect(a: HTMLAudioElement) {
-    if (!this.webAudio) {
+  private connect(a: HTMLAudioElement, wa: boolean) {
+    if (!wa) {
       a.volume = 0.5;
       const fixed = a.volume !== 0.5;
       a.volume = fixed ? 1 : this.state.volume / 100;
@@ -144,8 +180,9 @@ export class RadioPlayer {
       this.state = { ...this.state, volumeFixed: false };
     } catch {
       this.webAudio = false;
+      this.mode = false;
       a.removeAttribute('crossorigin');
-      this.connect(a);
+      this.connect(a, false);
     }
   }
 
@@ -180,15 +217,18 @@ export class RadioPlayer {
     this.watch = window.setTimeout(check, 250);
   }
 
+  /** Web Audio gick inte: spela som vanligt. Utan tryck kan iPad neka, då ber vi om ett. */
   private fallback() {
     window.clearTimeout(this.watch);
-    this.analyser = null;
     const st = this.state.station;
     this.webAudio = false;
-    this.audio?.pause();
-    this.audio = null;
-    this.gain = null;
-    if (st) this.play(st);
+    if (!st) return;
+    const a = this.el(false);
+    a.src = st.url;
+    this.set({ loading: true, error: '' });
+    a.play().catch(() =>
+      this.set({ loading: false, playing: false, error: 'Tryck på play igen. Radion använder nu paddans egna volymknappar.' }),
+    );
   }
 
   private set(p: Partial<RadioState>) {
@@ -198,9 +238,11 @@ export class RadioPlayer {
 
   /** Måste anropas direkt i ett tryck (iPad kräver det för ljud). */
   play(st: Station) {
-    const a = this.el();
+    const src = this.source(st);
+    const a = this.el(src.wa);
     void this.ctx?.resume().catch(() => undefined);
-    if (this.state.station?.id !== st.id || a.error || !a.getAttribute('src')) a.src = st.url;
+    if (this.state.station?.id !== st.id || a.error || !a.getAttribute('src')) a.src = src.url;
+    void this.loadEdges();
     this.set({ station: st, loading: true, error: '' });
     a.play().catch(() => this.set({ loading: false, playing: false, error: 'Tryck en gång till för att starta ljudet.' }));
     this.session(st);
@@ -223,9 +265,9 @@ export class RadioPlayer {
 
   setVolume(pct: number) {
     const v = Math.max(0, Math.min(100, Math.round(pct)));
-    const a = this.el();
+    const a = this.audio;
     if (this.gain && this.ctx) this.gain.gain.setTargetAtTime(this.curve(v), this.ctx.currentTime, 0.05);
-    else if (!this.state.volumeFixed) a.volume = v / 100;
+    else if (a && !this.state.volumeFixed) a.volume = v / 100;
     try {
       localStorage.setItem('ch-radio-vol', String(v));
     } catch {

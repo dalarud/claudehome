@@ -238,7 +238,29 @@ describe('fristående läge', () => {
     b.actions.undoConversation();
     expect(b.state.timers.some((t) => t.name === 'Pastan')).toBe(false);
     b.actions.ask('Vad kostar elen nu?');
-    expect(b.state.conversation.reply).toMatch(/1,00 kr\/kWh/);
+    // Samma tal som grafen (100 öre kl. 10), och vad det blir med moms och påslag (100·1,25+95).
+    expect(b.state.conversation.reply).toMatch(/100 öre\/kWh/);
+    expect(b.state.conversation.reply).toMatch(/2,20 kr/);
+    expect(b.state.heat.prices[10]).toBe(100);
+    b.stop();
+  });
+
+  it('Claude får elpriset nu färdigräknat, samma tal som grafen, och bästa tider', async () => {
+    const { b } = await boot();
+    await flush();
+    for (const [h, want] of [[10, 100], [18, 320], [3, 35]] as const) {
+      vi.setSystemTime(new Date(2026, 11, 16, h, 30, 0));
+      const ctx = b.actions.claudeContext!();
+      expect(ctx).toContain(`ELPRIS NU (kl. ${String(h).padStart(2, '0')}–`);
+      expect(ctx).toMatch(new RegExp(`ELPRIS NU \\(kl\\. \\d\\d–\\d\\d\\): ${want} öre/kWh`));
+      expect(b.state.heat.prices[h]).toBe(want);
+    }
+    vi.setSystemTime(new Date(2026, 11, 16, 10, 30, 0));
+    const ctx = b.actions.claudeContext!();
+    // Dyrt 17–20, billigt 00–06: tvätten (07–21) ska inte hamna i toppen.
+    expect(ctx).toMatch(/Bästa start.*tvätten 10–12/);
+    expect(ctx).toContain('Morgondagens priser är inte publicerade än');
+    await flush();
     b.stop();
   });
 
