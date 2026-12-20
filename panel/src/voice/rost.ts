@@ -58,6 +58,9 @@ export class Rost {
   private pratarTill = 0;
   private lyssnare = new Set<(s: RostStatus) => void>();
 
+  private modell: RostModell | null = null;
+  private omforsok = 0;
+
   constructor(private h: RostHandlare) {
     this.tal = new Tal((ljud) => this.yttrande(ljud));
   }
@@ -72,6 +75,8 @@ export class Rost {
   async start(modell: RostModell): Promise<void> {
     if (this.ctx) return;
     diag('röst start', modell);
+    this.modell = modell;
+    this.omforsok = 0;
     this.satt({ lage: 'laddar', info: 'Startar mikrofonen …', laddat: 0 });
     try {
       // Låser upp talsyntesen på iPad (den kräver ett första tal i ett tryck).
@@ -125,7 +130,7 @@ export class Rost {
 
   /** Lyssna efter kommandot direkt, utan "Hej Claude" (tryck på mikrofonen). */
   lyssnaNu(): void {
-    if (!this.worker || this.status.lage === 'laddar') return;
+    if (!this.worker || this.status.lage === 'laddar' || this.status.lage === 'fel') return;
     this.vanta();
   }
 
@@ -186,19 +191,36 @@ export class Rost {
   }
 
   private fran(m: { typ: string; text?: string; fel?: string; andel?: number; mb?: number; ms?: number; enhet?: string }): void {
+    if (m.typ === 'logg') {
+      diag('röst', m.text ?? '');
+      return;
+    }
     if (m.typ === 'laddar') {
       this.satt({ laddat: m.andel ?? 0, info: `Laddar taligenkänningen: ${Math.round((m.andel ?? 0) * 100)} % av ${m.mb} MB` });
       return;
     }
     if (m.typ === 'klar') {
       diag('röst klar', m.enhet ?? '');
+      this.omforsok = 0;
       this.satt({ lage: 'lyssnar', info: 'Säg ”Hej Claude” och sedan vad du vill.', laddat: 1, enhet: m.enhet === 'webgpu' ? 'grafikkretsen' : 'processorn' });
       return;
     }
     if (m.typ === 'fel') {
       diag('röst fel', String(m.fel).slice(0, 120));
       this.upptagen = false;
-      if (this.status.lage === 'laddar') this.satt({ lage: 'fel', info: `Taligenkänningen gick inte att ladda: ${m.fel}` });
+      if (this.status.lage === 'laddar') {
+        this.satt({ lage: 'fel', info: `Taligenkänningen gick inte att ladda: ${m.fel}. Tryck på mikrofonen för att försöka igen.` });
+        // Ett tillfälligt nätfel: försök igen av sig själv några gånger.
+        if (this.omforsok < 3 && this.worker && this.modell) {
+          this.omforsok++;
+          const w = this.worker;
+          window.setTimeout(() => {
+            if (this.worker !== w || this.status.lage !== 'fel') return;
+            this.satt({ lage: 'laddar', info: 'Försöker ladda taligenkänningen igen …' });
+            w.postMessage({ typ: 'ladda', modell: MODELLER[this.modell!].id });
+          }, 20_000 * this.omforsok);
+        }
+      }
       else this.nasta();
       return;
     }

@@ -5,6 +5,25 @@ import { env, pipeline, type AutomaticSpeechRecognitionPipeline } from '@hugging
 
 env.allowLocalModels = false;
 
+const logg = (text: string) => postMessage({ typ: 'logg', text });
+
+// Nätfel på iPaden ("Load failed") säger inte vilken fil det gällde: logga adressen och försök igen.
+const egenFetch = self.fetch.bind(self);
+self.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  for (let forsok = 1; ; forsok++) {
+    try {
+      const r = await egenFetch(input, init);
+      if (!r.ok) logg(`HTTP ${r.status} ${url}`);
+      return r;
+    } catch (e) {
+      logg(`hämtning ${forsok} misslyckades: ${e instanceof Error ? e.message : e} · ${url}`);
+      if (forsok >= 3) throw new Error(`${e instanceof Error ? e.message : e} (${url.replace(/^https?:\/\//, '').slice(0, 90)})`);
+      await new Promise((r) => setTimeout(r, 1500 * forsok));
+    }
+  }
+};
+
 type In = { typ: 'ladda'; modell: string } | { typ: 'tolka'; id: number; ljud: Float32Array };
 
 let asr: AutomaticSpeechRecognitionPipeline | null = null;
@@ -44,6 +63,7 @@ async function ladda(modell: string): Promise<void> {
       filer.clear();
     }
   }
+  logg(`laddar ${modell} på ${asr ? 'grafikkretsen' : 'processorn'}`);
   asr ??= (await pipeline('automatic-speech-recognition', modell, {
     dtype: { encoder_model: 'q8', decoder_model_merged: 'q8' },
     device: 'wasm',
@@ -62,12 +82,14 @@ self.onmessage = async (e: MessageEvent<In>) => {
       postMessage({ typ: 'klar', enhet });
     } else if (m.typ === 'tolka') {
       if (!asr) await laddar;
+      if (!asr) throw new Error('Taligenkänningen är inte laddad.');
       const t = performance.now();
       const r = (await asr!(m.ljud, { language: 'sv', task: 'transcribe' })) as { text: string };
       postMessage({ typ: 'text', id: m.id, text: r.text.trim(), ms: Math.round(performance.now() - t) });
     }
   } catch (err) {
     laddar = null;
+    if (err instanceof Error && err.stack) logg(`stack: ${err.stack.split('\n').slice(0, 3).join(' | ').slice(0, 250)}`);
     postMessage({ typ: 'fel', id: (m as { id?: number }).id, fel: err instanceof Error ? err.message : String(err) });
   }
 };
