@@ -195,7 +195,7 @@ export function demoState(now = new Date()): HomeState {
       { id: 'p0', name: 'Köra maskiner när elen är billig', on: true },
       { id: 'p1', name: 'Ladda varmvatten nattetid', on: true },
       { id: 'p2', name: 'Ändra värmen', on: false },
-      { id: 'p3', name: 'Slå på elelementet', on: false },
+      { id: 'p3', name: 'Påminn om källarfläkten när elen är billig', on: false },
     ],
     health: {
       title: 'Två saker behöver dig. Resten fungerar.',

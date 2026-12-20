@@ -23,6 +23,8 @@ export interface HandelseLage {
   ute: number[] | null;
   /** Maskiner som går nu. */
   igang: string[];
+  /** Familjen vill bli påmind om källarfläkten när elen är billig (den slås bara på för hand). */
+  flakt?: boolean;
 }
 
 /** Högst ett par om dagen; den viktigaste först. */
@@ -75,6 +77,18 @@ export function handelser(l: HandelseLage): Handelse[] {
         id: 'kallt',
         fakta: `Det blir ${Math.round(min)}° ute i natt. Värmeplanen tar hänsyn till det; elpatronen ska undvikas.`,
         text: `Det blir ${Math.round(min)}° i natt. Stäng gärna dörren till källaren och dra för gardinerna.`,
+      });
+    }
+  }
+  // 4. Billig el på dagen: påminn om källarfläkten. Den slås aldrig på automatiskt.
+  if (l.flakt && l.today && p.nu !== null && p.dagMedel !== null && h >= 7 && h <= 20) {
+    const sorted = [...l.today.slice(7, 21)].sort((a, b) => a - b);
+    const billig = sorted[2] ?? sorted[0];
+    if (p.nu <= billig && p.nu <= p.dagMedel * 0.8) {
+      out.push({
+        id: 'flakt',
+        fakta: `Elen är billig nu: ${Math.round(p.nu)} öre/kWh (dagens medel ${p.dagMedel} öre). Källarens värmefläkt (2000 W) slås bara på för hand; den får aldrig slås på automatiskt.`,
+        text: `Elen är billig nu (${Math.round(p.nu)} öre). Vill ni värma källaren är det ett bra läge att slå på fläkten, för hand.`,
       });
     }
   }

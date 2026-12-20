@@ -65,6 +65,22 @@ const STORE = 'claude-home-local';
 const TV_NOTE =
   'LG 50UA73006LA (webOS). Så kopplas den: 1) Lägg till tv:n i appen Hem på iPaden (i tv:ns inställningar för AirPlay och HomeKit visas en kod att skanna). 2) Gör två kortkommandon i Genvägar med åtgärden Styr hem: "Spelrums-tv – Slå på" och "Spelrums-tv – Stäng av". Med Home Assistant blir den en riktig enhet med volym, ingång och läge.';
 
+/** Nyckel för att känna igen samma kalenderhändelse med olika ordalydelse. */
+export function calKey(title: string, time: string): string {
+  const ord = title.toLowerCase().replace(/[^a-zåäö0-9 ]/g, ' ').split(/\s+/).filter((w) => w && !['söndagen', 'söndag', 'i', 'dagen', 'dag'].includes(w));
+  return `${time}|${ord.join(' ')}`;
+}
+
+/**
+ * Går posten att ångra? Speltiden gäller bara samma dag: att ångra gårdagens ändring
+ * skulle sätta dagens gräns till det som gällde i går.
+ */
+export function canUndo(e: { at: number; undo?: { kind: string }; undone?: boolean }, today: string): boolean {
+  if (!e.undo || e.undone) return false;
+  if (e.undo.kind === 'ps' && ymd(new Date(e.at)) !== today) return false;
+  return true;
+}
+
 const BRIEF_V = 2;
 const UNDO_HOURS = 3;
 
@@ -209,7 +225,7 @@ const PERMISSIONS: Permission[] = [
   { id: 'p0', name: 'Köra maskiner när elen är billig', on: true },
   { id: 'p1', name: 'Ladda varmvatten nattetid', on: true },
   { id: 'p2', name: 'Ändra värmen', on: false },
-  { id: 'p3', name: 'Slå på elelementet', on: false },
+  { id: 'p3', name: 'Påminn om källarfläkten när elen är billig', on: false },
 ];
 
 const id = () => Math.random().toString(36).slice(2, 10);
@@ -383,6 +399,9 @@ export class LocalBackend extends Backend {
         const p = JSON.parse(raw) as Persisted;
         if (p.v === 1) {
           const merged = { ...fresh(now), ...p };
+          // Reglaget "Slå på elelementet" styrde ingenting och stred mot regeln att fläkten aldrig
+          // slås på automatiskt. Nu är det en påminnelse, avstängd tills någon slår på den.
+          merged.permissions = merged.permissions.map((x) => (x.id === 'p3' && x.name !== PERMISSIONS[3].name ? { ...x, name: PERMISSIONS[3].name, on: false } : x));
           if (!p.devices) merged.journal.push({ id: id(), at: now.getTime(), text: 'Tvättmaskinen, torktumlaren, robotdammsugaren, robotgräsklipparen och Nest-högtalaren lades in i Hemmet.', who: 'Panelen' });
           return merged;
         }
@@ -1461,12 +1480,20 @@ export class LocalBackend extends Backend {
     const tm = ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1));
     const pick = (d: string): CalEvent[] => {
       const own: (CalEvent & { k: string })[] = this.p.events.filter((e) => e.date === d).map((e) => ({ id: e.id, time: e.time || 'Heldag', title: e.title, k: e.time || '00:00' }));
-      const phone = (this.hemData?.kalender ?? [])
-        .filter((e) => e.date === d && !own.some((o) => o.title.toLowerCase() === e.title.toLowerCase() && o.k === (e.time || '00:00')))
-        .map((e) => {
-          const ps = e.people.map((pid) => this.people.find((x) => x.id === pid)).filter(Boolean) as PlatsPerson[];
-          return { time: e.time || 'Heldag', title: e.title, k: e.time || '00:00', color: ps[0]?.color, who: ps.map((x) => x.name).join(' och ') };
-        });
+      // Telefonernas Genväg skickar heldagar med tiden 00:00: visa dem som heldag.
+      const phoneAll = (this.hemData?.kalender ?? [])
+        .filter((e) => e.date === d)
+        .map((e) => ({ ...e, time: !e.time || e.time === '00:00' ? '' : e.time }));
+      const seen = new Set(own.map((o) => calKey(o.title, o.time === 'Heldag' ? '' : o.time)));
+      const phone: (CalEvent & { k: string })[] = [];
+      for (const e of phoneAll) {
+        // Samma händelse från flera kalendrar (t.ex. "Fjärde söndagen i advent" och "Fjärde advent"): en gång.
+        const key = calKey(e.title, e.time);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const ps = e.people.map((pid) => this.people.find((x) => x.id === pid)).filter(Boolean) as PlatsPerson[];
+        phone.push({ time: e.time || 'Heldag', title: e.title, k: e.time || '00:00', color: ps[0]?.color, who: ps.map((x) => x.name).join(' och ') });
+      }
       // Heldagar först, sedan i tidsordning.
       return [...own, ...phone].sort((a, b) => (a.time === 'Heldag' ? '' : a.k).localeCompare(b.time === 'Heldag' ? '' : b.k)).map(({ k: _k, ...e }) => e);
     };
@@ -1477,10 +1504,11 @@ export class LocalBackend extends Backend {
 
   private journal(now: Date): JournalEntry[] {
     const today = ymd(now);
-    return this.p.journal.slice(-60).map((e) => {
+    // I tidsordning: poster från servern (t.ex. speltiden) kan komma in efteråt med en tidigare tid.
+    return [...this.p.journal].sort((a, b) => a.at - b.at).slice(-60).map((e) => {
       const d = new Date(e.at);
       const t = ymd(d) === today ? hhmm(d) : `${d.getDate()}/${d.getMonth() + 1} ${hhmm(d)}`;
-      return { id: e.id, t, text: e.text, who: e.who + (e.undone ? ' · ångrat' : ''), canUndo: !!e.undo && !e.undone };
+      return { id: e.id, t, text: e.text, who: e.who + (e.undone ? ' · ångrat' : ''), canUndo: canUndo(e, today) };
     });
   }
 
@@ -1512,6 +1540,7 @@ export class LocalBackend extends Backend {
       pris: prisFakta(now, this.today, this.tomorrow, this.tariff()),
       ute: this.weather?.hourly ?? null,
       igang: this.deviceViews(now).filter((d) => d.running).map((d) => d.name),
+      flakt: this.permission('p3'),
     };
     const ev = handelser(lage).find((e) => !said.ids.includes(e.id));
     if (!ev) return;
@@ -1573,7 +1602,7 @@ export class LocalBackend extends Backend {
     const rad = dagensRad(prisFakta(now, this.today, this.tomorrow, this.tariff()));
     if (rad) parts.push(rad);
     const ev = this.calendar(now).today;
-    if (ev.length) parts.push(`I dag: ${ev.map((e) => `${e.title} ${e.time}`).join(', ')}.`);
+    if (ev.length) parts.push(`I dag: ${ev.map((e) => (e.time === 'Heldag' ? e.title : `${e.title} kl ${e.time}`)).join(', ')}.`);
     return parts.join(' ');
   }
 
@@ -2828,7 +2857,7 @@ export class LocalBackend extends Backend {
     },
     undo: (eid) => {
       const e = this.p.journal.find((x) => x.id === eid);
-      if (!e || !this.undoEntry(e)) return;
+      if (!e || !canUndo(e, ymd(new Date())) || !this.undoEntry(e)) return;
       const extra = e.undo?.kind === 'offset' ? ` Värmen går på vanlig inställning de närmaste ${UNDO_HOURS} timmarna.` : '';
       this.log(`Ångrat: ${e.text.replace(/\.$/, '')}.${extra}`, 'Familjen, i panelen');
       this.recompute();

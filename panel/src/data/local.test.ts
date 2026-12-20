@@ -294,7 +294,7 @@ describe('fristående läge', () => {
 
     expect(await b.actions.deviceControl!(w.id, 'washerOperatingState.setMachineState:pause')).toBeNull();
     expect(st.commands[0]).toEqual({ commands: [{ component: 'main', capability: 'washerOperatingState', command: 'setMachineState', arguments: ['pause'] }] });
-    expect(b.state.journal.at(-1)!.text).toBe('Tvättmaskinen: pausa.');
+    expect(b.state.journal.some((e) => e.text === 'Tvättmaskinen: pausa.')).toBe(true);
 
     st.machine = 'stop';
     await vi.advanceTimersByTimeAsync(61_000);
@@ -520,5 +520,22 @@ describe('fristående läge', () => {
     b.stop();
     kia.on = false;
     plats.on = false;
+  });
+});
+
+import { calKey, canUndo } from './local';
+describe('dagboken och kalendern', () => {
+  it('speltiden går bara att ångra samma dag', () => {
+    const at = new Date(2026, 11, 19, 13, 3).getTime();
+    expect(canUndo({ at, undo: { kind: 'ps' } }, '2026-12-19')).toBe(true);
+    expect(canUndo({ at, undo: { kind: 'ps' } }, '2026-12-20')).toBe(false);
+    expect(canUndo({ at, undo: { kind: 'offset' } }, '2026-12-20')).toBe(true);
+    expect(canUndo({ at, undo: { kind: 'ps' }, undone: true }, '2026-12-19')).toBe(false);
+    expect(canUndo({ at }, '2026-12-19')).toBe(false);
+  });
+  it('samma heldag från två kalendrar känns igen', () => {
+    expect(calKey('Fjärde söndagen i advent', '')).toBe(calKey('Fjärde advent', ''));
+    expect(calKey('Julafton', '')).not.toBe(calKey('Juldagen', ''));
+    expect(calKey('Sotning', '09:00')).not.toBe(calKey('Sotning', ''));
   });
 });

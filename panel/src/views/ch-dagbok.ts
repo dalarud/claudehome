@@ -68,7 +68,7 @@ export class ChDagbok extends View {
       ${this.header('dagboken')}
       <div class="wrap">
         <main>
-          <h1 style="font-size:32px;margin:0 0 12px">I dag</h1>
+          <h1 style="font-size:32px;margin:0 0 12px">Senaste</h1>
           <div class="list">
             ${s.journal.length === 0 ? html`<p class="muted">Inget har hänt än i dag.</p>` : null}
             ${s.journal.map(

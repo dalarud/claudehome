@@ -69,3 +69,19 @@ describe('vanor', () => {
     expect(vanor(starts('Tvättmaskinen', 18, 5), now, [r])).toEqual([]);
   });
 });
+
+describe('källarfläkten', () => {
+  const dag = [80, 80, 80, 80, 80, 80, 80, 90, 100, 110, 120, 40, 35, 30, 120, 130, 160, 200, 190, 150, 120, 100, 90, 80];
+  it('påminner när elen är billig på dagen, bara om familjen vill', () => {
+    const now = new Date(2026, 11, 20, 13, 10);
+    expect(handelser({ ...lage(now, dag), flakt: true }).some((e) => e.id === 'flakt')).toBe(true);
+    const e = handelser({ ...lage(now, dag), flakt: true }).find((x) => x.id === 'flakt')!;
+    expect(e.text).toMatch(/för hand/);
+    expect(e.fakta).toMatch(/aldrig slås på automatiskt/);
+    expect(handelser(lage(now, dag)).some((x) => x.id === 'flakt')).toBe(false);
+  });
+  it('inte när elen är dyr eller på natten', () => {
+    expect(handelser({ ...lage(new Date(2026, 11, 20, 17, 10), dag), flakt: true }).some((e) => e.id === 'flakt')).toBe(false);
+    expect(handelser({ ...lage(new Date(2026, 11, 20, 3, 10), dag), flakt: true }).some((e) => e.id === 'flakt')).toBe(false);
+  });
+});

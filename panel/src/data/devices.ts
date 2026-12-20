@@ -92,6 +92,25 @@ export function suggestShortcuts(name: string, kind: DeviceKind): Shortcut[] {
   return KINDS[kind].actions.map((label) => ({ label, name: `${name.trim() || KINDS[kind].label} – ${label}` }));
 }
 
+const TV_APPS: Record<string, string> = {
+  svtplay: 'SVT Play', tv4play: 'TV4 Play', netflix: 'Netflix', youtube: 'YouTube', disneyplus: 'Disney+', disney: 'Disney+',
+  hbomax: 'Max', max: 'Max', viaplay: 'Viaplay', primevideo: 'Prime Video', amazon: 'Prime Video', spotify: 'Spotify',
+  appletv: 'Apple TV', urplay: 'UR Play', skyshowtime: 'SkyShowtime', plex: 'Plex', twitch: 'Twitch',
+};
+
+/**
+ * Samsung-tv:n skickar appens id som kanalnamn (t.ex. "5exPmCT0nz.svtplay" eller
+ * "org.tizen.netflix-app"). Visa appens namn i stället; vanliga kanalnamn lämnas som de är.
+ */
+export function tvAppName(raw: string): string {
+  const m = raw.match(/^(?:[A-Za-z0-9]{10}\.|org\.tizen\.|com\.samsung\.tv\.)([A-Za-z][A-Za-z0-9_-]*?)(?:-app)?$/);
+  if (!m) return raw;
+  const key = m[1].toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (TV_APPS[key]) return TV_APPS[key];
+  const word = m[1].replace(/[-_]/g, ' ');
+  return word.charAt(0).toUpperCase() + word.slice(1);
+}
+
 /**
  * Länken som kör ett kortkommando. Med panelens adress (back) används x-callback, så
  * att paddan kommer tillbaka till Hemmet efteråt, och till en förklaring om genvägen
@@ -315,7 +334,7 @@ export function readSmartThings(kind: DeviceKind, status: StStatus | null, now =
     const on = v('switch', 'switch') !== 'off';
     const ps = String(v('mediaPlayback', 'playbackStatus') ?? '');
     const input = String(v('samsungvd.mediaInputSource', 'inputSource') ?? v('mediaInputSource', 'inputSource') ?? '');
-    const channel = String(v('tvChannel', 'tvChannelName') ?? '').trim();
+    const channel = tvAppName(String(v('tvChannel', 'tvChannelName') ?? '').trim());
     const muted = v('audioMute', 'mute') === 'muted';
     const vol = v('audioVolume', 'volume');
     running = false;
