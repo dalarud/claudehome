@@ -34,6 +34,7 @@ import { DefaClient, DefaError } from './defa';
 import { KiaClient, KiaError } from './kia';
 import { ResaClient } from './resa';
 import { kvarNu, PsClient, psMin, type PsChild } from './ps';
+import { dagsForVeckan, veckoFakta, veckoNyckel } from './vecka';
 import { HemClient, HemError, whenText, type HemServer } from './hem';
 import { ageText, distanceM, PlatsClient, PlatsError, whereIs, type PlatsPerson, type Where } from './plats';
 import { deg } from './format';
@@ -206,6 +207,9 @@ interface Persisted {
   /** Kopplingsvarningar som redan sagts på Hem och i Dagboken (se nastaPush). */
   halsaSagt?: string[];
   notice?: { text: string; at: number; who: string } | null;
+  /** Veckans sammanfattning som redan gjorts (ISO-vecka) och den senaste texten. */
+  veckaSagd?: string;
+  vecka?: { nyckel: string; text: string; at: number };
 }
 
 const ROOMS: { key: string; name: string; lamps: string; rule?: string }[] = [
@@ -2482,6 +2486,47 @@ export class LocalBackend extends Backend {
     }));
   }
 
+  /** Veckans sammanfattning: Dagboken, Hem och telefonerna. Returnerar texten. */
+  private veckanPagar = false;
+  private async veckan(now = new Date(), manuell = false): Promise<string> {
+    if (this.veckanPagar) return this.p.vecka?.text ?? '';
+    this.veckanPagar = true;
+    const nyckel = veckoNyckel(now);
+    if (!manuell) this.p.veckaSagd = nyckel; // en gång, även om Claude inte svarar
+    try {
+      const f = veckoFakta({
+        now,
+        journal: this.p.journal,
+        dailySaved: this.p.dailySaved,
+        starts: this.p.starts ?? [],
+        kopplingar: this.halsa.filter((k) => k.lage !== 'ok').map((k) => k.text.split('. ')[0]),
+        styr: false,
+      });
+      let text = f.enkel;
+      if (this.cfg.apiKey) {
+        try {
+          text = (await new ClaudeClient(this.cfg.apiKey, BRIEF_MODEL).vecka(f.rader.join('\n'))) || f.enkel;
+        } catch {
+          /* den enkla texten räcker */
+        }
+      }
+      this.mut((p) => {
+        p.vecka = { nyckel, text, at: Date.now() };
+        if (!manuell) {
+          p.notice = { text, at: Date.now(), who: 'Veckan' };
+          this.log(text, 'Veckan');
+        }
+      });
+      if (!manuell) {
+        if (this.cfg.sound) chime();
+        void this.larm.event('vecka', text).catch(() => undefined);
+      }
+      return text;
+    } finally {
+      this.veckanPagar = false;
+    }
+  }
+
   /** Ge eller ta speltid (verktyget speltid). Raderna i Dagboken kommer från servern, med Ångra. */
   private async geSpeltid(barn: string, minuter: number, who: string): Promise<{ ok: boolean; result: string; entries?: string[] }> {
     if (!this.psInfo.configured || !this.psKids) await this.pollPs();
@@ -2603,7 +2648,8 @@ export class LocalBackend extends Backend {
       regler: { maskiner: this.regler().maskiner, tyst: this.regler().tyst, onskemal: [...this.regler().onskemal] },
       fasta: FASTA_REGLER,
       gorInte: CLAUDE_GOR_INTE,
-      notice: n && now.getTime() - n.at < 3 * 3600_000 ? { text: n.text, t: hhmm(new Date(n.at)), who: n.who } : null,
+      notice: n && now.getTime() - n.at < (n.who === 'Veckan' ? 14 : 3) * 3600_000 ? { text: n.text, t: hhmm(new Date(n.at)), who: n.who } : null,
+      vecka: this.p.vecka ? { text: this.p.vecka.text, nar: new Date(this.p.vecka.at).toLocaleDateString('sv-SE', { weekday: 'long', day: 'numeric', month: 'short' }) } : null,
     };
   }
 
@@ -2635,6 +2681,7 @@ export class LocalBackend extends Backend {
       }
     }
     if (h === 23) this.prevPrice = this.today?.[23] ?? null;
+    if (dagsForVeckan(now, this.p.veckaSagd)) void this.veckan(now);
     this.save();
   }
 
@@ -3117,6 +3164,7 @@ export class LocalBackend extends Backend {
     fixCheck: (cid) => {
       if (cid === 'code') location.hash = '#/installningar';
     },
+    veckan: () => this.veckan(new Date(), true),
     tryckKlar: (tid, gjort) => {
       const t = this.tryck;
       if (!t || t.id !== tid) return;

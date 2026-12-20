@@ -338,6 +338,17 @@ export class ClaudeClient {
     return textOf(res.content);
   }
 
+  /** Veckans sammanfattning till familjen, bara från panelens siffror. */
+  async vecka(fakta: string): Promise<string> {
+    const res = await this.create(
+      'Veckan i huset, räknat av panelen (det enda du vet):\n' + fakta,
+      [{ role: 'user', content: 'Skriv veckans sammanfattning till familjen på söndagskvällen: tre till fyra korta, vardagliga meningar. Det viktigaste först, gärna något som gick bra, och högst en sak att göra nästa vecka om fakta ger en. Använd siffrorna som de står och hitta inte på något.' }],
+      undefined,
+      500,
+    );
+    return textOf(res.content);
+  }
+
   /** Ett kort råd inför en bilresa, byggt bara på fakta som panelen räknat fram. */
   async trip(facts: string): Promise<string> {
     const res = await this.create(

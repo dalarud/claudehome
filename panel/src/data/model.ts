@@ -313,6 +313,8 @@ export interface ClaudeHub {
   gorInte: string[];
   /** Det senaste en rutin sa, visas på Hem en stund. */
   notice: { text: string; t: string; who: string } | null;
+  /** Senaste veckosammanfattningen. */
+  vecka?: { text: string; nar: string } | null;
 }
 
 export interface PersonView {
@@ -498,6 +500,8 @@ export interface Actions {
   ask(text: string, opts?: { rost?: boolean }): void;
   /** Den stora knappen: `gjort` = någon tryckte (kortkommandot öppnas i samma tryck), annars stängdes den. */
   tryckKlar?(id: string, gjort: boolean): void;
+  /** Veckans sammanfattning nu (visas i Claude-vyn, skickas inte). */
+  veckan?(): Promise<string>;
   confirmConversation(yes: boolean): void;
   undoConversation(): void;
   resetConversation(): void;

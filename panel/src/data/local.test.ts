@@ -396,6 +396,21 @@ describe('fristående läge', () => {
     b.stop();
   });
 
+  it('sammanfattar veckan på söndag kväll, en gång', async () => {
+    vi.setSystemTime(new Date(2026, 11, 20, 18, 58, 30));
+    const { b, calls } = await boot();
+    await vi.advanceTimersByTimeAsync(3 * 60_000);
+    const rows = b.state.journal.filter((e) => e.who === 'Veckan');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].text).toMatch(/^Veckan i huset/);
+    expect(b.state.claude!.notice?.who).toBe('Veckan');
+    expect(b.state.claude!.vecka?.text).toBe(rows[0].text);
+    expect(calls.some((u) => u.includes('/larm/handelse'))).toBe(true);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(b.state.journal.filter((e) => e.who === 'Veckan')).toHaveLength(1);
+    b.stop();
+  });
+
   it('kopplar tvättmaskinen till SmartThings av sig själv när det bara finns en', async () => {
     st.machine = 'run';
     const { b } = await boot();

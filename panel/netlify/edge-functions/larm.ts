@@ -173,13 +173,13 @@ export default async (req: Request) => {
   if (path === '/larm/handelse' && req.method === 'POST') {
     const b = await body();
     const kind = String(b.kind ?? 'info').slice(0, 20);
-    const text = String(b.text ?? '').slice(0, 300);
+    const text = String(b.text ?? '').slice(0, 600);
     const img = typeof b.image === 'string' ? dataUrlToBytes(b.image) : null;
     const ev: Ev = { id: rid(), at: Date.now(), kind, text, image: !!img };
     if (img) await store().set(`img:${ev.id}`, img.buffer as ArrayBuffer);
     const list = await events();
     await store().setJSON('events', [ev, ...list].slice(0, 20));
-    const title = kind === 'rorelse' ? 'Rörelse hemma' : kind === 'larm' ? 'LARM hemma' : kind === 'avstangt' ? 'Larmet stängdes av' : 'Claude Home';
+    const title = kind === 'rorelse' ? 'Rörelse hemma' : kind === 'larm' ? 'LARM hemma' : kind === 'avstangt' ? 'Larmet stängdes av' : kind === 'vecka' ? 'Veckan hemma' : 'Claude Home';
     const sent = await pushAll(origin, { title, body: text, url: `/#/mobil?h=${ev.id}`, tag: ev.id }, kind === 'rorelse' || kind === 'larm');
     return json({ ok: true, id: ev.id, sent });
   }

@@ -246,7 +246,7 @@ export class ChMobil extends LitElement {
   private focusEvent(ev: LarmEvent) {
     const live = (ev.kind === 'rorelse' || ev.kind === 'larm') && !ev.decided && this.data?.mode !== 'disarmed';
     return html`<section class="card ${live ? 'alert' : ''}">
-      <span style="font-size:20px">${ev.kind === 'larm' ? 'Larmet går' : ev.kind === 'rorelse' ? 'Rörelse hemma' : 'Händelse'} · ${time(ev.at)} ${day(ev.at)}</span>
+      <span style="font-size:20px">${ev.kind === 'larm' ? 'Larmet går' : ev.kind === 'rorelse' ? 'Rörelse hemma' : ev.kind === 'vecka' ? 'Veckan' : 'Händelse'} · ${time(ev.at)} ${day(ev.at)}</span>
       ${ev.image ? html`<img src=${this.client.imageUrl(ev.id)} alt="Bild från panelens kamera" />` : nothing}
       <span>${ev.text}</span>
       ${ev.decided ? html`<span class="ok">${ev.decided}.</span>` : nothing}

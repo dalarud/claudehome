@@ -89,6 +89,7 @@ export class ChClaude extends View {
       .wish span { flex-grow: 1; }
       .x { width: 48px; height: 48px; border-radius: 12px; border: none; background: transparent; color: var(--text3); font-size: 20px; cursor: pointer; flex-shrink: 0; }
       .empty { color: var(--text3); font-size: 16px; line-height: 1.45; }
+      .vecka { font-family: var(--serif); font-size: 19px; line-height: 1.5; margin: 0; color: var(--text); }
       .overlay {
         position: absolute; inset: 0; background: rgba(0, 0, 0, 0.6); display: flex; align-items: center; justify-content: center; z-index: 5;
       }
@@ -174,6 +175,18 @@ export class ChClaude extends View {
     this.wish = '';
   }
 
+  veckaBusy = false;
+  private async veckan() {
+    this.veckaBusy = true;
+    this.requestUpdate();
+    try {
+      await this.actions.veckan?.();
+    } finally {
+      this.veckaBusy = false;
+      this.requestUpdate();
+    }
+  }
+
   render() {
     const c = this.state.claude;
     const a = this.actions;
@@ -207,7 +220,12 @@ export class ChClaude extends View {
         </section>
 
         <section class="col" aria-label="Rutiner">
-          <h2>Rutiner</h2>
+          <h2>Veckan</h2>
+          ${c.vecka
+            ? html`<p class="vecka">${c.vecka.text}</p><span class="sub">Skriven ${c.vecka.nar}. Nästa kommer på söndag kväll, på Hem och i telefonerna.</span>`
+            : html`<span class="empty">På söndagskvällen sammanfattar Claude veckan: rutiner, speltid, maskiner och vad värmeplanen sparat. Den hamnar på Hem, i Dagboken och i telefonerna.</span>`}
+          <button class="btn2" style="align-self:flex-start" ?disabled=${this.veckaBusy} @click=${() => this.veckan()}>${this.veckaBusy ? 'Skriver …' : 'Sammanfatta veckan nu'}</button>
+          <h2 style="margin-top:12px">Rutiner</h2>
           ${c.rutiner.length ? c.rutiner.map((r) => this.rutinCard(r)) : html`<span class="empty">Inga rutiner än. Säg ja till ett förslag, välj en färdig nedan eller be Claude.</span>`}
           ${c.mallar.length
             ? html`<h3>Färdiga rutiner för ert hus</h3>
