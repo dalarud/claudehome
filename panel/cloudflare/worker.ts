@@ -20,6 +20,7 @@ import radio from '../netlify/edge-functions/radio';
 import data from '../netlify/edge-functions/data';
 import halsa, { halsaTick, TICK_MS } from '../netlify/edge-functions/halsa';
 import diag from '../netlify/edge-functions/diag';
+import { modell } from './modell';
 
 interface Env {
   HOME: DurableObjectNamespace<HomeStore>;
@@ -116,6 +117,7 @@ export default {
       const r = await gate(req, ctx);
       if (r) return withCookies(r, ctx.setCookies);
     }
+    if (url.pathname.startsWith('/hf/') || url.pathname.startsWith('/ort/')) return (await modell(req, url.pathname)) ?? new Response('Finns inte.', { status: 404 });
     if (API.some(([re]) => re.test(url.pathname))) return stub.fetch(req);
 
     return file(url.pathname);

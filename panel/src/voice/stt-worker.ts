@@ -4,6 +4,17 @@
 import { env, pipeline, type AutomaticSpeechRecognitionPipeline } from '@huggingface/transformers';
 
 env.allowLocalModels = false;
+// Hämta modellen och onnxruntime via panelens egen server (se cloudflare/modell.ts): vissa nät och
+// iPad-filter stoppar huggingface.co och jsDelivr. I fristående läge utan server: direkt som förut.
+const egen = /^https?:/.test(self.location.origin) && !/localhost:5173/.test(self.location.origin);
+if (egen) {
+  env.remoteHost = `${self.location.origin}/hf/`;
+  const w = env.backends.onnx.wasm as { wasmPaths?: unknown } | undefined;
+  if (w && w.wasmPaths && typeof w.wasmPaths === 'object') {
+    const p = w.wasmPaths as Record<string, string>;
+    for (const k of Object.keys(p)) p[k] = p[k].replace('https://cdn.jsdelivr.net/npm/', `${self.location.origin}/ort/`);
+  }
+}
 
 const logg = (text: string) => postMessage({ typ: 'logg', text });
 
