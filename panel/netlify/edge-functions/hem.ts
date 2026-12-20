@@ -56,6 +56,44 @@ async function people(): Promise<Person[]> {
   return ((await getStore({ name: 'plats', consistency: 'strong' }).get('people', { type: 'json' })) as Person[] | null) ?? [];
 }
 
+/** En rad i felsökningsloggen (/diag) om det som kommer från telefonerna; aldrig nyckeln eller innehållet. */
+async function logga(h: string, d: string): Promise<void> {
+  try {
+    const s = getStore({ name: 'diag', consistency: 'strong' });
+    const gamla = ((await s.get('rader', { type: 'json' })) as unknown[] | null) ?? [];
+    await s.setJSON('rader', [...gamla, { t: Date.now(), h, d: d.slice(0, 300), e: 'server' }].slice(-400));
+  } catch {
+    /* loggen får aldrig stoppa något */
+  }
+}
+
+/** Genvägen "Dela till hemmet": tar emot det som delats och lägger det på panelen. */
+async function dela(req: Request, url: URL, namn: string): Promise<Response> {
+  // Genvägen i delningsmenyn skickar det som delats som en fil: ett foto, en länk
+  // (Spotify, Kartor, Safari) eller en text. Allt som inte är en bild läses som text.
+  const ct = req.headers.get('content-type') ?? '';
+  const b: Record<string, unknown> = ct.includes('json') || ct.includes('urlencoded') ? await body(req) : {};
+  const ta = (by: Uint8Array) => {
+    if (bildTyp(by)) b.bildBytes = by;
+    else b.text = [b.text, new TextDecoder().decode(by.slice(0, 200_000)).replace(/[\x00-\x08\x0e-\x1f\ufffd]+/g, ' ')].filter(Boolean).join('\n');
+  };
+  if (ct.includes('multipart')) {
+    const f = await req.formData().catch(() => null);
+    for (const [k, v] of f ?? []) {
+      if (typeof v === 'string') b[k] = v;
+      else ta(new Uint8Array(await v.arrayBuffer()));
+    }
+  } else if (!ct.includes('json') && !ct.includes('urlencoded')) {
+    const by = new Uint8Array(await req.arrayBuffer());
+    if (by.length > MAX_BILD) return json({ error: 'För stort.', text: 'Det var för stort att skicka (högst 12 MB).' }, 413);
+    ta(by);
+  }
+  if (url.searchParams.get('avsikt') === 'kalender' || /datum/i.test(req.headers.get('x-avsikt') ?? '')) b.avsikt = 'kalender';
+  const sak = await sparaSkickat(b, namn);
+  const text = typeof sak === 'string' ? sak : sak.avsikt === 'kalender' ? 'Skickat. Claude letar efter datum, och du godkänner på panelen.' : `”${sak.titel}” visas nu på panelen.`;
+  return json(typeof sak === 'string' ? { error: sak, text } : { ok: true, text }, typeof sak === 'string' ? 400 : 200);
+}
+
 async function body(req: Request): Promise<Record<string, unknown>> {
   const type = req.headers.get('content-type') ?? '';
   try {
@@ -245,29 +283,14 @@ export default async (req: Request) => {
       return new Response(ics(evs, new Date(now)), { headers: { 'content-type': 'text/calendar; charset=utf-8', 'cache-control': 'no-store', 'content-disposition': 'inline; filename="hemmet.ics"' } });
     }
     if (parts[2] === 'dela' && req.method === 'POST') {
-      // Genvägen i delningsmenyn skickar det som delats som en fil: ett foto, en länk
-      // (Spotify, Kartor, Safari) eller en text. Allt som inte är en bild läses som text.
-      const ct = req.headers.get('content-type') ?? '';
-      const b: Record<string, unknown> = ct.includes('json') || ct.includes('urlencoded') ? await body(req) : {};
-      const ta = (by: Uint8Array) => {
-        if (bildTyp(by)) b.bildBytes = by;
-        else b.text = [b.text, new TextDecoder().decode(by.slice(0, 200_000)).replace(/[\x00-\x08\x0e-\x1f\ufffd]+/g, ' ')].filter(Boolean).join('\n');
-      };
-      if (ct.includes('multipart')) {
-        const f = await req.formData().catch(() => null);
-        for (const [k, v] of f ?? []) {
-          if (typeof v === 'string') b[k] = v;
-          else ta(new Uint8Array(await v.arrayBuffer()));
-        }
-      } else if (!ct.includes('json') && !ct.includes('urlencoded')) {
-        const by = new Uint8Array(await req.arrayBuffer());
-        if (by.length > MAX_BILD) return json({ error: 'För stort.', text: 'Det var för stort att skicka (högst 12 MB).' }, 413);
-        ta(by);
+      try {
+        const svar = await dela(req, url, p.name);
+        await logga('dela', `${p.name} · ${req.headers.get('content-type') ?? 'ingen typ'} · avsikt ${req.headers.get('x-avsikt') ?? '–'} · ${svar.status} ${svar.status === 200 ? '' : await svar.clone().text()}`);
+        return svar;
+      } catch (err) {
+        await logga('dela fel', `${p.name} · ${req.headers.get('content-type') ?? 'ingen typ'} · ${(err as Error).message}`);
+        return json({ error: (err as Error).message, text: `Det gick inte att skicka: ${(err as Error).message}` }, 500);
       }
-      if (url.searchParams.get('avsikt') === 'kalender' || /datum/i.test(req.headers.get('x-avsikt') ?? '')) b.avsikt = 'kalender';
-      const sak = await sparaSkickat(b, p.name);
-      const text = typeof sak === 'string' ? sak : sak.avsikt === 'kalender' ? 'Skickat. Claude letar efter datum, och du godkänner på panelen.' : `”${sak.titel}” visas nu på panelen.`;
-      return json(typeof sak === 'string' ? { error: sak, text } : { ok: true, text }, typeof sak === 'string' ? 400 : 200);
     }
     if (parts[2] === 'skicka' && req.method === 'POST') {
       const form = (req.headers.get('content-type') ?? '').includes('form');
