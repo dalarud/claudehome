@@ -6,6 +6,7 @@
 import { RATE, Tal, till16k } from './tal';
 import { jaNej, vackning } from './ord';
 import { vakna } from '../data/wake';
+import { diag } from '../data/diag';
 
 export type RostLage = 'av' | 'laddar' | 'lyssnar' | 'hor' | 'tolkar' | 'vantar' | 'pratar' | 'fel';
 
@@ -70,6 +71,7 @@ export class Rost {
   /** Starta (måste ske i ett tryck: mikrofonen och ljudet låses upp då). */
   async start(modell: RostModell): Promise<void> {
     if (this.ctx) return;
+    diag('röst start', modell);
     this.satt({ lage: 'laddar', info: 'Startar mikrofonen …', laddat: 0 });
     try {
       // Låser upp talsyntesen på iPad (den kräver ett första tal i ett tryck).
@@ -95,6 +97,7 @@ export class Rost {
       src.connect(this.nod);
       this.nod.connect(this.ctx.destination);
     } catch (e) {
+      diag('röst fel', String(e).slice(0, 120));
       this.stop();
       this.satt({ lage: 'fel', info: e instanceof Error && /denied|not allowed/i.test(e.message) ? 'Mikrofonen nekades. Tillåt mikrofonen för panelen i iPadens inställningar.' : `Mikrofonen gick inte att starta (${e instanceof Error ? e.message : e}).` });
       return;
@@ -106,6 +109,7 @@ export class Rost {
   }
 
   stop(): void {
+    if (this.ctx) diag('röst stopp');
     this.nod?.disconnect();
     this.strom?.getTracks().forEach((t) => t.stop());
     void this.ctx?.close().catch(() => undefined);
@@ -143,6 +147,7 @@ export class Rost {
     this.pratarTill = Date.now() + 1500 + text.length * 75;
     this.tal.nollstall();
     const fore = this.status.lage;
+    diag('tal', text.slice(0, 40));
     u.onend = u.onerror = () => {
       window.setTimeout(vakna, 300);
       this.pratarTill = Date.now() + 400;
@@ -186,10 +191,12 @@ export class Rost {
       return;
     }
     if (m.typ === 'klar') {
+      diag('röst klar', m.enhet ?? '');
       this.satt({ lage: 'lyssnar', info: 'Säg ”Hej Claude” och sedan vad du vill.', laddat: 1, enhet: m.enhet === 'webgpu' ? 'grafikkretsen' : 'processorn' });
       return;
     }
     if (m.typ === 'fel') {
+      diag('röst fel', String(m.fel).slice(0, 120));
       this.upptagen = false;
       if (this.status.lage === 'laddar') this.satt({ lage: 'fel', info: `Taligenkänningen gick inte att ladda: ${m.fel}` });
       else this.nasta();

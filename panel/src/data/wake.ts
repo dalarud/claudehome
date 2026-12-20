@@ -11,6 +11,8 @@
 // Ställ också in Automatisk låsning: Aldrig på iPaden (Låg strömförbrukning tvingar
 // annars låsning efter 30 sekunder).
 
+import { diag, startaDiag } from './diag';
+
 type Sentinel = { released: boolean; release(): Promise<void>; addEventListener(t: string, f: () => void): void };
 export type WakeState = { lock: boolean; video: 'av' | 'ljud' | 'tyst'; ios: boolean };
 
@@ -20,6 +22,7 @@ const VIDEO = 'data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDE
 let lock: Sentinel | null = null;
 let video: HTMLVideoElement | null = null;
 let quiet = false;
+let nekat = '';
 const st: WakeState = { lock: false, video: 'av', ios: false };
 const listeners = new Set<(s: WakeState) => void>();
 
@@ -45,13 +48,18 @@ async function tryLock(): Promise<boolean> {
   try {
     lock = await wl.request('screen');
     lock.addEventListener('release', () => {
+      diag('lås släppt', document.visibilityState);
       st.lock = false;
       emit();
     });
     st.lock = true;
+    diag('lås fått');
+    nekat = '';
     emit();
     return true;
-  } catch {
+  } catch (e) {
+    if (String(e) !== nekat) diag('lås nekat', String(e).slice(0, 120));
+    nekat = String(e);
     return false;
   }
 }
@@ -73,6 +81,7 @@ function makeVideo(): HTMLVideoElement {
   v.addEventListener('pause', () => {
     // Pausad utifrån: musik i en annan app, mikrofonen (rösten) eller uppläsningen tog ljudet.
     // Fortsätt utan ljud, så att vi inte stör, och starta om direkt i stället för om 20 s.
+    diag('video paus', `${v.muted ? 'tyst' : 'ljud'} · ${document.visibilityState}`);
     if (!v.muted) quiet = true;
     st.video = 'av';
     emit();
@@ -97,6 +106,7 @@ async function tryVideo(gesture = false): Promise<void> {
     }
     return;
   }
+  const fore = st.video;
   // Med ljud (tyst spår) först: Safari håller inte alltid skärmen tänd för helt ljudlös video.
   try {
     if (quiet) throw new Error('tyst');
@@ -112,6 +122,7 @@ async function tryVideo(gesture = false): Promise<void> {
       st.video = 'av';
     }
   }
+  if (st.video !== fore) diag('video', `${st.video}${gesture ? ' · tryck' : ''}${quiet ? ' · quiet' : ''}`);
   emit();
 }
 
@@ -129,6 +140,7 @@ export function vakna(): void {
   if (typeof document === 'undefined' || !started) return;
   // Det var panelen själv som tog ljudet, inte musik i en annan app: får försöka med ljudspåret igen.
   quiet = false;
+  diag('vakna', `video ${video?.paused ? 'pausad' : 'spelar'}${video?.muted ? ' tyst' : ''}`);
   void keep();
 }
 
@@ -137,6 +149,7 @@ export function keepAwake(): void {
   if (typeof document === 'undefined' || started) return;
   started = true;
   st.ios = isIOS();
+  startaDiag(() => `lås ${st.lock ? 'ja' : 'nej'} · video ${video ? (video.paused ? 'pausad' : video.muted ? 'tyst' : 'ljud') : 'ingen'}${quiet ? ' · quiet' : ''}`);
   const onTap = () => void keep(true);
   for (const ev of ['touchend', 'click', 'keydown']) window.addEventListener(ev, onTap, { capture: true, passive: true });
   document.addEventListener('visibilitychange', () => {

@@ -5,6 +5,7 @@ import { back } from '../icons';
 import { shared, tokens } from '../styles';
 import { View } from './base';
 import { wakeState } from '../data/wake';
+import { diagSenaste } from '../data/diag';
 import { aktivSync, type Kopia, type SyncStatus } from '../data/sync';
 
 const MODES: { key: PanelMode; label: string; sub: string }[] = [
@@ -225,6 +226,13 @@ export class ChInstallningar extends View {
     return how ? `Panelen håller skärmen tänd just nu (${how}).` : 'Panelen håller inte skärmen tänd än: tryck en gång var som helst på skärmen.';
   }
 
+  private skarmLogg() {
+    const r = diagSenaste().filter((x) => x.h !== 'puls').slice(-5).reverse();
+    if (!r.length) return '';
+    const tid = (t: number) => new Date(t).toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' });
+    return html`<span class="txt">Senast: ${r.map((x) => `${tid(x.t)} ${x.h}${x.d && x.h !== 'start' ? ` (${x.d})` : ''}`).join(' · ')}</span>`;
+  }
+
   render() {
     const s = this.state;
     const c = this.cfg;
@@ -350,6 +358,7 @@ export class ChInstallningar extends View {
           ${this.m('rest')}
           <h2 style="margin-top:8px">Skärmen</h2>
           <span class="txt">${this.wakeLine()} Ställ också in på iPaden: <b>Inställningar → Skärm och ljusstyrka → Automatisk låsning: Aldrig</b>. Låt laddaren sitta i.</span>
+          ${this.skarmLogg()}
           ${this.dataSection()}
           <div class="grow"></div>
           ${this.confirmWipe

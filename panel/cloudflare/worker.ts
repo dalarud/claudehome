@@ -19,6 +19,7 @@ import ps, { psTick, vaktPlanerad } from '../netlify/edge-functions/ps';
 import radio from '../netlify/edge-functions/radio';
 import data from '../netlify/edge-functions/data';
 import halsa, { halsaTick, TICK_MS } from '../netlify/edge-functions/halsa';
+import diag from '../netlify/edge-functions/diag';
 
 interface Env {
   HOME: DurableObjectNamespace<HomeStore>;
@@ -47,6 +48,7 @@ const API: [RegExp, Handler][] = [
   [/^\/radio(\/|$)/, radio as Handler],
   [/^\/data(\/|$)/, data as Handler],
   [/^\/halsa(\/|$)/, halsa as Handler],
+  [/^\/diag$/, diag as Handler],
 ];
 /** Sådant som hämtas utan kaka (hemskärmsikonen, telefonernas Genvägar med egen nyckel). */
 const OPEN = /^\/(manifest\.webmanifest$|icons\/|plats\/rapport\/|hem\/g\/)/;
