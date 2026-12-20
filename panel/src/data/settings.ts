@@ -42,6 +42,12 @@ export interface LocalSettings {
   /** Sekunder att ta sig ut efter bortalarm, och att stänga av efter rörelse. */
   exitDelay: number;
   entryDelay: number;
+  /** "Hej Claude": iPaden lyssnar själv efter väckningsordet (taligenkänningen körs i iPaden). */
+  rost: boolean;
+  /** Snabb = KB Whisper tiny, noggrann = KB Whisper base. */
+  rostModell: 'snabb' | 'noggrann';
+  /** Läs upp Claudes svar. */
+  rostSvar: boolean;
 }
 
 export const DEFAULT_SETTINGS: LocalSettings = {
@@ -65,6 +71,9 @@ export const DEFAULT_SETTINGS: LocalSettings = {
   cameraSens: 'normal',
   exitDelay: 45,
   entryDelay: 30,
+  rost: false,
+  rostModell: 'noggrann',
+  rostSvar: true,
 };
 
 /** Är det natt enligt familjens tider? */

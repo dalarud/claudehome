@@ -33,7 +33,7 @@ import {
 import { DefaClient, DefaError } from './defa';
 import { KiaClient, KiaError } from './kia';
 import { ResaClient } from './resa';
-import { PsClient, psMin, type PsChild } from './ps';
+import { kvarNu, PsClient, psMin, type PsChild } from './ps';
 import { HemClient, HemError, whenText, type HemServer } from './hem';
 import { ageText, distanceM, PlatsClient, PlatsError, whereIs, type PlatsPerson, type Where } from './plats';
 import { deg } from './format';
@@ -350,6 +350,12 @@ export class LocalBackend extends Backend {
   private psPolledAt = 0;
   /** Barnen i PS Family (från panelens server), för spelkonsolen i Hemmet. */
   private psKids: PsChild[] | null = null;
+  /** När psKids hämtades (för kvarNu). */
+  private psHamtad = 0;
+  /** Barn (memberId) som hade slut på speltid vid förra sekunden. */
+  private psSlut = new Map<string, boolean>();
+  /** En stor knapp på panelen för något som bara kan köras med ett tryck (kortkommandon). */
+  private tryck: NonNullable<HomeState['tryck']> & { deviceId: string; key: string; who: string } | null = null;
   private psInfo = { configured: false, expired: false, available: false, error: '' };
   private ps = new PsClient((u, i) => this.fetcher(u, i));
   private hemvalSent = '';
@@ -571,6 +577,7 @@ export class LocalBackend extends Backend {
     // Pågående resor: även när skärmen vilar, så att hemkomsten blir av.
     if (now.getTime() - this.tripsPolledAt > (this.trips.length ? 20_000 : 60_000)) void this.pollTrips();
     if (now.getTime() - this.psPolledAt > 60_000) void this.pollPs();
+    this.speltidTick(now);
     if (now.getTime() - this.halsaPolledAt > 10 * 60_000) void this.pollHalsa();
     // Larmet: tätt när det är larmat, så att telefonens beslut syns direkt.
     const armed = this.p.alarm !== 'disarmed' || this.state.alarm === 'pending' || this.state.alarm === 'triggered';
@@ -894,6 +901,7 @@ export class LocalBackend extends Backend {
       categories: sources.map((x) => ({ name: x.name, state: x.state })),
       conversation: this.state?.conversation ?? emptyConversation('Panelen'),
       claude: this.claudeHub(now),
+      tryck: this.tryck ? { id: this.tryck.id, text: this.tryck.text, label: this.tryck.label, href: this.tryck.href, t: this.tryck.t } : null,
       kia: this.kiaInfo,
       resor: this.trips,
       claudeServer: this.claudeSrv,
@@ -1736,6 +1744,7 @@ export class LocalBackend extends Backend {
       `Lampor: ${this.lamps().map((d) => `${d.name} (${d.room}) ${d.state}`).join(', ') || 'inga anslutna (hemlägen finns inte än)'}.`,
       `Larm: ${this.p.alarm}.`,
       `Musik (Spotify, styr med styr_musik): ${!this.music.connected ? 'inte kopplad' : this.music.now?.track ? `${this.music.now.playing ? 'spelar' : 'pausad'} ${this.music.now.track} – ${this.music.now.artist} på ${this.music.now.device?.name ?? '?'}` : 'tyst'}. Högtalare: ${this.music.devices.map((d) => d.name).join(', ') || 'inga synliga'}.`,
+      `PlayStation (ändra med speltid): ${!this.psInfo.configured ? 'inte kopplat' : !this.psKids ? 'hämtar' : this.psKids.map((k) => `${k.namn} ${k.gransMin === null ? 'obegränsat' : k.gransMin === 0 ? 'spärrad i dag' : `${psMin(Math.max(0, Math.round((kvarNu(k, now.getTime(), this.psHamtad || now.getTime()) ?? (k.kvarMin ?? 0) * 60) / 60)))} kvar av ${psMin(k.gransMin)}`}${k.spelar ? `, spelar ${k.spelar.titel}` : ''}`).join(', ')}.`,
       `Familjen: ${this.peopleViews(now).map((p) => `${p.name} ${p.where === 'hemma' ? 'hemma' : p.where === 'borta' ? (this.p.claudeSeesPlaces ? p.text.toLowerCase() : 'borta') : 'okänt var'}`).join(', ') || 'inga platser delas'}.`,
       `Husets önskemål (från familjen): ${this.regler().onskemal.join(' ') || 'inga'}`,
       `Rutiner som finns: ${(this.p.rutiner ?? []).map((r) => `${r.namn}${r.pa ? '' : ' (avstängd)'}: ${describeRutin(r)}`).join(' ') || 'inga'}`,
@@ -1778,7 +1787,7 @@ export class LocalBackend extends Backend {
   }
 
   // ---- verktyg som Claude (och panelen) kan använda --------------------------
-  private async run(call: ToolCall): Promise<{ ok: boolean; result: string; entry?: string }> {
+  private async run(call: ToolCall): Promise<{ ok: boolean; result: string; entry?: string; entries?: string[] }> {
     const i = call.input;
     const who = 'Claude · efter ert ja';
     switch (call.name) {
@@ -1864,7 +1873,10 @@ export class LocalBackend extends Backend {
         const want = String(i.knapp ?? '').toLowerCase();
         const ctl = d.controls.find((c) => c.label.toLowerCase() === want) ?? d.controls.find((c) => c.label.toLowerCase().includes(want) || want.includes(c.label.toLowerCase()));
         if (!ctl) return { ok: false, result: `${d.name} har inte knappen ”${String(i.knapp)}” just nu. Knappar: ${d.controls.map((c) => c.label).join(', ') || 'inga'}.` };
-        if (ctl.href) return { ok: false, result: `${d.name} styrs med kortkommando på iPaden. Be dem trycka på ”${ctl.label}” i Hemmet; det kan inte startas härifrån.` };
+        if (ctl.href) {
+          this.visaTryck(d.id, ctl.key, `${d.name}: ${ctl.label.toLowerCase()}`, ctl.label, ctl.href, who);
+          return { ok: true, result: `${d.name} styrs med kortkommando på iPaden, så panelen visar nu en stor knapp ”${ctl.label}” som någon behöver trycka på.` };
+        }
         const err = await this.control(d.id, ctl.key, who);
         if (err) return { ok: false, result: err };
         return { ok: true, result: `${d.name}: ${ctl.label} skickat.`, entry: this.p.journal[this.p.journal.length - 1]?.id };
@@ -1922,6 +1934,8 @@ export class LocalBackend extends Backend {
         const entry = this.applyHomePlan({ floors, moves }, who);
         return { ok: true, result: 'Klart: ' + describePlan({ floors, moves }).join('. '), entry };
       }
+      case 'speltid':
+        return this.geSpeltid(String(i.barn ?? ''), Number(i.minuter), who);
       case 'skapa_rutin': {
         const u = this.rutinUtkast(i);
         if (typeof u === 'string') return { ok: false, result: u };
@@ -2039,7 +2053,7 @@ export class LocalBackend extends Backend {
           continue;
         }
         const r = await this.run(c);
-        if (r.entry) done.push(r.entry);
+        done.push(...(r.entries ?? (r.entry ? [r.entry] : [])));
         results.push({ type: 'tool_result', tool_use_id: c.id, content: r.result, is_error: !r.ok });
         if (!r.ok) fails.push(r.result);
       }
@@ -2107,6 +2121,7 @@ export class LocalBackend extends Backend {
           });
         }
         this.psKids = (await this.ps.children(false, true)).barn;
+        this.psHamtad = Date.now();
         this.ensurePsDevice();
       }
     } catch (err) {
@@ -2467,9 +2482,76 @@ export class LocalBackend extends Backend {
     }));
   }
 
+  /** Ge eller ta speltid (verktyget speltid). Raderna i Dagboken kommer från servern, med Ångra. */
+  private async geSpeltid(barn: string, minuter: number, who: string): Promise<{ ok: boolean; result: string; entries?: string[] }> {
+    if (!this.psInfo.configured || !this.psKids) await this.pollPs();
+    if (!this.psInfo.configured) return { ok: false, result: 'PlayStation Family är inte kopplat (Kopplingar → PlayStation).' };
+    const kids = this.psKids ?? [];
+    const q = barn.trim().toLowerCase();
+    const alla = /^(barnen|alla|båda|barn|alla barnen)$/.test(q);
+    const valda = alla ? kids.filter((k) => k.gransMin !== null) : kids.filter((k) => k.namn.toLowerCase() === q || (q.length >= 2 && k.namn.toLowerCase().startsWith(q)));
+    if (!valda.length) return { ok: false, result: alla ? 'Inget barn har en gräns för speltiden i dag, så det finns inget att ändra.' : `Hittar inget barn som heter ${barn}. Finns: ${kids.map((k) => k.namn).join(', ') || 'inga'}.` };
+    const m = Math.max(-600, Math.min(600, Math.round(minuter) || 0));
+    if (!m) return { ok: false, result: 'Hur många minuter?' };
+    const fore = this.p.journal.length;
+    const klart: string[] = [];
+    const fel: string[] = [];
+    for (const k of valda) {
+      if (k.gransMin === null) {
+        fel.push(`${k.namn} har ingen gräns i dag`);
+        continue;
+      }
+      try {
+        const r = await this.ps.change(k, m, who);
+        if (r.barn) this.psKids = (this.psKids ?? []).map((x) => (x.memberId === k.memberId ? r.barn! : x));
+        klart.push(`${k.namn}${r.ok ? '' : ' (Sony visar inte den nya gränsen än)'}`);
+      } catch (err) {
+        fel.push(`${k.namn}: ${(err as Error).message}`);
+      }
+    }
+    this.psHamtad = Date.now();
+    await this.pollPs();
+    const entries = this.p.journal.slice(fore).filter((e) => e.who.startsWith('PlayStation')).map((e) => e.id);
+    const text = m > 0 ? `${m} minuter mer` : `${-m} minuter mindre`;
+    if (!klart.length) return { ok: false, result: `Speltiden ändrades inte. ${fel.join('. ')}.` };
+    return { ok: true, result: `${klart.join(' och ')} fick ${text} speltid i dag.${fel.length ? ` Gick inte: ${fel.join('. ')}.` : ''}`, entries };
+  }
+
+  /** Varje sekund: har något barn just fått slut på speltiden? Kör rutinerna "när speltiden är slut". */
+  private speltidTick(now: Date): void {
+    if (!this.psKids || !this.psHamtad) return;
+    const nya: string[] = [];
+    for (const k of this.psKids) {
+      if (k.gransMin === null) {
+        this.psSlut.delete(k.memberId);
+        continue;
+      }
+      const kvar = kvarNu(k, now.getTime(), this.psHamtad);
+      const slut = kvar !== null && kvar <= 0;
+      if (this.psSlut.get(k.memberId) === false && slut) nya.push(k.namn);
+      this.psSlut.set(k.memberId, slut);
+    }
+    if (!nya.length) return;
+    const allaSlut = this.psKids.filter((k) => k.gransMin !== null).every((k) => this.psSlut.get(k.memberId));
+    for (const r of [...(this.p.rutiner ?? [])]) {
+      if (!r.pa || r.nar.typ !== 'speltid_slut') continue;
+      if (r.nar.vem === 'barnen' ? allaSlut : nya.includes(r.nar.vem)) {
+        void this.runRutin(r, now, r.nar.vem === 'barnen' ? 'barnens speltid är slut' : `${r.nar.vem}${/s$/i.test(r.nar.vem) ? '' : 's'} speltid är slut`);
+      }
+    }
+  }
+
+  /** Visa en stor knapp på panelen (och säg till). Kortkommandon kan bara köras med ett tryck på iPaden. */
+  private visaTryck(deviceId: string, key: string, text: string, label: string, href: string, who: string): void {
+    this.tryck = { id: id(), text, label, href, t: hhmm(new Date()), deviceId, key, who };
+    if (this.cfg.sound) chime();
+    notify(text, '');
+    this.refreshState();
+  }
+
   private rutinUtkast(input: Record<string, unknown>): RutinUtkast | string {
     const views = this.deviceViews(new Date());
-    return rutinFromInput(input, views, (q) => findDevice(views, q), this.people.map((p) => p.name));
+    return rutinFromInput(input, views, (q) => findDevice(views, q), this.people.map((p) => p.name), (this.psKids ?? []).map((k) => k.namn));
   }
 
   private describe(c: ToolCall): string {
@@ -2532,6 +2614,11 @@ export class LocalBackend extends Backend {
     const h = now.getHours();
     const prev = h > 0 ? (this.today?.[h - 1] ?? null) : this.prevPrice;
     const fired = (this.p.rutinFired ??= {});
+    const gamla = (this.p.rutiner ?? []).filter((r) => r.engang && new Date(r.skapad).toDateString() !== now.toDateString());
+    if (gamla.length) {
+      this.p.rutiner = (this.p.rutiner ?? []).filter((r) => !gamla.includes(r));
+      for (const r of gamla) this.log(`Rutinen ”${r.namn}” blev aldrig av i går och togs bort.`, `Rutin · ${r.namn}`);
+    }
     for (const r of this.p.rutiner ?? []) {
       if (!r.pa) continue;
       const k = tidsNyckel(r.nar, now, this.today, this.tomorrow, prev);
@@ -2601,6 +2688,10 @@ export class LocalBackend extends Backend {
     for (const a of r.gor) done.push(await this.doAtgard(a, who, reason));
     r.senast = now.getTime();
     r.antal += 1;
+    if (r.engang) {
+      this.p.rutiner = (this.p.rutiner ?? []).filter((x) => x.id !== r.id);
+      this.log(`Rutinen ”${r.namn}” var bara för den här gången och togs bort.`, who);
+    }
     this.save();
     this.refreshState();
     return done.join(' ');
@@ -2637,8 +2728,13 @@ export class LocalBackend extends Backend {
         const d = views.find((x) => x.name === a.enhet) ?? findDevice(views, a.enhet);
         const want = a.knapp.toLowerCase();
         const ctl = d?.controls.find((c) => c.label.toLowerCase() === want);
-        if (!d || !ctl || ctl.href) {
-          const msg = !d ? `${a.enhet} finns inte längre i Hemmet` : ctl?.href ? `${d.name} styrs med kortkommando och kan inte köras automatiskt` : `${d.name} hade ingen knapp ”${a.knapp}” just då (${d.state.toLowerCase() || 'okänt läge'})`;
+        if (d && ctl?.href) {
+          this.visaTryck(d.id, ctl.key, `${reason[0].toUpperCase() + reason.slice(1)}. ${d.name}: ${ctl.label.toLowerCase()}`, ctl.label, ctl.href, who);
+          this.log(`Panelen visade knappen ”${ctl.label}” för ${d.name}, som styrs med kortkommando${why}.`, who);
+          return `Panelen visar knappen ”${ctl.label}” för ${d.name}.`;
+        }
+        if (!d || !ctl) {
+          const msg = !d ? `${a.enhet} finns inte längre i Hemmet` : `${d.name} hade ingen knapp ”${a.knapp}” just då (${d.state.toLowerCase() || 'okänt läge'})`;
           this.log(`${msg}, så inget gjordes${why}.`, who);
           return msg + '.';
         }
@@ -3021,8 +3117,16 @@ export class LocalBackend extends Backend {
     fixCheck: (cid) => {
       if (cid === 'code') location.hash = '#/installningar';
     },
-    ask: (text) => {
-      const where = 'Panelen · fristående läge';
+    tryckKlar: (tid, gjort) => {
+      const t = this.tryck;
+      if (!t || t.id !== tid) return;
+      this.tryck = null;
+      if (gjort) void this.control(t.deviceId, t.key, t.who).then(() => this.save());
+      else this.mut(() => this.log(`Knappen ”${t.label}” stängdes utan att tryckas.`, t.who));
+      this.refreshState();
+    },
+    ask: (text, opts) => {
+      const where = opts?.rost ? 'Panelen · med rösten' : 'Panelen · fristående läge';
       this.lastBatch = [];
       this.setConv({ status: 'thinking', question: text, reply: '', steps: [], where });
       const local = this.localIntent(text);
@@ -3042,8 +3146,9 @@ export class LocalBackend extends Backend {
       this.prepareHistory();
       const last = this.history[this.history.length - 1];
       // Efter obesvarade frågor står svaren redan i en user-tur: lägg frågan i samma tur.
-      if (last?.role === 'user' && Array.isArray(last.content)) last.content = [...(last.content as BetaToolResultBlockParam[]), { type: 'text' as const, text }] as unknown as typeof last.content;
-      else this.history.push({ role: 'user', content: this.carry + text });
+      const fraga = opts?.rost ? `(Sagt med rösten) ${text}` : text;
+      if (last?.role === 'user' && Array.isArray(last.content)) last.content = [...(last.content as BetaToolResultBlockParam[]), { type: 'text' as const, text: fraga }] as unknown as typeof last.content;
+      else this.history.push({ role: 'user', content: this.carry + fraga });
       this.carry = '';
       void this.converse();
     },

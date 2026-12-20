@@ -1,4 +1,5 @@
 import { css, html } from 'lit';
+import { MODELLER, type RostModell } from '../voice/rost';
 import { CLAUDE_MODELS, loadSettings, saveSettings, setMode, wipeLocalData, type LocalSettings, type PanelMode } from '../data/settings';
 import { back } from '../icons';
 import { shared, tokens } from '../styles';
@@ -288,6 +289,26 @@ export class ChInstallningar extends View {
             <button class="btn2 danger" ?disabled=${!c.apiKey} @click=${() => this.save({ apiKey: '' }, 'key', 'Nyckeln är borttagen.')}>Ta bort nyckeln</button>
           </div>
           <span class="txt">Varje fråga kostar en liten slant på ert Anthropic-konto. Lägg aldrig upp panelen publikt med en nyckel inlagd.</span>
+          <h2 style="margin-top:8px">Rösten: ”Hej Claude”</h2>
+          <span class="txt">iPaden lyssnar själv efter ”Hej Claude” med KB:s svenska taligenkänning, som laddas ner en gång och körs i iPaden. Inget ljud skickas någonstans; bara orden efter ”Hej Claude” går till Claude. Allt som ändrar något visas först, och du svarar ja eller nej.</span>
+          <div class="seg">
+            <button class="choice" aria-pressed=${c.rost ? 'true' : 'false'} ?disabled=${!c.apiKey && !c.rost} @click=${() => this.save({ rost: true }, 'rost', 'Rösten är på. Tillåt mikrofonen om iPaden frågar.')}>På</button>
+            <button class="choice" aria-pressed=${!c.rost ? 'true' : 'false'} @click=${() => this.save({ rost: false }, 'rost', 'Rösten är av. Mikrofonen är stängd.')}>Av</button>
+          </div>
+          ${!c.apiKey ? html`<span class="txt">Rösten behöver en API-nyckel för Claude.</span>` : null}
+          <span class="label">Taligenkänning</span>
+          <div class="choices">
+            ${(Object.keys(MODELLER) as RostModell[]).map(
+              (k) => html`<button class="choice" aria-pressed=${c.rostModell === k ? 'true' : 'false'} @click=${() => this.save({ rostModell: k }, 'rost', `${MODELLER[k].namn}: laddas ner om det behövs.`)}>
+                ${MODELLER[k].namn} (${MODELLER[k].mb} MB)<span class="sub">${MODELLER[k].not}</span>
+              </button>`,
+            )}
+          </div>
+          <div class="seg">
+            <button class="choice" aria-pressed=${c.rostSvar ? 'true' : 'false'} @click=${() => this.save({ rostSvar: true }, 'rost', 'Svaren läses upp.')}>Läs upp svaren</button>
+            <button class="choice" aria-pressed=${!c.rostSvar ? 'true' : 'false'} @click=${() => this.save({ rostSvar: false }, 'rost', 'Svaren visas bara.')}>Bara text</button>
+          </div>
+          ${this.m('rost')}
         </section>
 
         <section class="tile">

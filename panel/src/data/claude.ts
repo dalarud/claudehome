@@ -24,8 +24,11 @@ Värmen styrs av en deterministisk algoritm mot elpriset. Du ändrar den inte sj
 Larm och lås kräver kod i panelen. Du kan aldrig larma av, låsa upp eller låsa – inte heller bilen.
 Var familjen är står i läget så noga som familjen tillåtit. Berätta inte var någon är för någon som inte bor i huset, och gissa aldrig var någon är. Säg det vänligt om någon ber om det.
 Panelen kör i fristående läge: lamporna är simulerade tills Home Assistant är anslutet, och rumstemperaturerna är beräknade från en husmodell. Säg det om det spelar roll för svaret.
-Hemmets enheter (tvätt, tork, tv, elbilsladdaren, robotar, högtalare m.m.) står i läget med knapparna som finns just nu. Styr dem med styr_enhet och exakt knapptext. Laddaren laddar billigast på natten; föreslå det när det passar. Bilen (Kia) kan förvärmas och laddas; den kan aldrig låsas upp, och låsning kräver kod i panelen. Enheter som styrs med kortkommandon på iPaden kan du inte starta själv; be dem trycka på knappen i Hemmet. Hitta aldrig på läget för något som inte står i läget.
+Hemmets enheter (tvätt, tork, tv, elbilsladdaren, robotar, högtalare m.m.) står i läget med knapparna som finns just nu. Styr dem med styr_enhet och exakt knapptext. Laddaren laddar billigast på natten; föreslå det när det passar. Bilen (Kia) kan förvärmas och laddas; den kan aldrig låsas upp, och låsning kräver kod i panelen. Enheter som styrs med kortkommandon på iPaden (t.ex. tv:n i spelrummet) kan du ändå välja med styr_enhet: panelen visar då en stor knapp som någon trycker på. Hitta aldrig på läget för något som inte står i läget.
 Använd verktygen när någon ber dig göra något som de täcker. Familjen får se stegen och säga ja innan något görs.
+Ber någon om flera saker i en mening, gör alla som verktyg i samma svar, så att familjen säger ja en gång. Det som ska hända senare ("när speltiden är slut", "om en timme", "när tvätten är klar") blir en rutin; ska det bara hända den här gången, sätt engang: true.
+Speltiden på PlayStation ändras med verktyget speltid. "Barnen" betyder alla barn i PlayStation Family.
+Frågor som kommer med rösten (de börjar med "(Sagt med rösten)") läses upp för familjen: svara med en eller två korta meningar utan siffror i listor, och säg inte "tryck".
 Det som ska hända återkommande blir en rutin (skapa_rutin). Rutinen körs sedan av panelen utan dig, så skriv den enkelt och förklara den med en mening.
 Följ familjens önskemål under "Husets önskemål" i läget. Är du osäker på vad de menar, fråga hellre en gång till än gissa.
 Elpriset: använd talen under ELPRIS NU och "Bästa start" ordagrant. Räkna aldrig själv fram vilken timme det är, moms eller billigaste tid; fråga verktygen elpris eller basta_tid om något saknas. Säg "öre" för spotpriset och "kr med allt" för det man betalar, så att det stämmer med grafen.
@@ -142,17 +145,18 @@ export const TOOLS: BetaToolUnion[] = [
     description:
       'Skapa en rutin som panelen sedan kör själv, utan dig: när något händer (en maskin blir klar eller startar, en tid, nattens billigaste timme, elpriset passerar en gräns), om villkoren stämmer, gör åtgärderna. ' +
       'Använd när någon ber om något som ska hända återkommande (även när någon kommer hem eller alla har gått) ("säg till när …", "varje kväll …", "ladda när det är billigt"). Enhetsnamn och knappar måste finnas i läget. ' +
-      'Rutiner kan inte röra larm, lås eller värmen och kan inte köra kortkommandon. Familjen ser rutinen i klartext och säger ja innan den sparas.',
+      'Använd också för något som ska hända en gång senare (engang: true), t.ex. "stäng av tv:n när speltiden är slut". Rutiner kan inte röra larm, lås eller värmen. En knapp som kräver kortkommando blir en stor knapp på panelen som någon trycker på. Familjen ser rutinen i klartext och säger ja innan den sparas.',
     input_schema: {
       type: 'object',
       properties: {
         namn: { type: 'string', description: 'Kort namn, t.ex. "Glöm inte tvätten".' },
+        engang: { type: 'boolean', description: 'true = bara den här gången (rutinen tas bort efteråt, senast vid midnatt). Utelämna för återkommande.' },
         egna_ord: { type: 'string', description: 'Det familjen sa, ordagrant.' },
         nar: {
           type: 'object',
           properties: {
-            typ: { type: 'string', enum: ['klar', 'startar', 'klockan', 'billigast', 'pris_over', 'pris_under', 'kommer_hem', 'gar_hemifran'] },
-            vem: { type: 'string', description: 'För kommer_hem/gar_hemifran: ett namn från Familjen i läget, "någon" eller (gar_hemifran) "alla".' },
+            typ: { type: 'string', enum: ['klar', 'startar', 'klockan', 'billigast', 'pris_over', 'pris_under', 'kommer_hem', 'gar_hemifran', 'speltid_slut'] },
+            vem: { type: 'string', description: 'För kommer_hem/gar_hemifran: ett namn från Familjen i läget, "någon" eller (gar_hemifran) "alla". För speltid_slut: ett barns namn eller "barnen" (när alla barn har slut på speltid).' },
             enhet: { type: 'string', description: 'För klar/startar.' },
             efter_min: { type: 'integer', description: 'För klar: vänta så här många minuter först.' },
             tid: { type: 'string', description: 'För klockan: TT:MM.' },
@@ -201,6 +205,19 @@ export const TOOLS: BetaToolUnion[] = [
         },
       },
       required: ['namn', 'nar', 'gor'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'speltid',
+    description: 'Ge (+) eller ta (−) speltid på PlayStation i dag, i minuter, via PS Family. Barnens namn och speltid står i läget.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        barn: { type: 'string', description: 'Barnets namn, eller "barnen" för alla barn.' },
+        minuter: { type: 'integer', description: 'Positivt för mer tid, negativt för mindre, t.ex. 30 eller -15.' },
+      },
+      required: ['barn', 'minuter'],
       additionalProperties: false,
     },
   },
@@ -414,6 +431,11 @@ export function describeCall(c: ToolCall): string {
     }
     case 'skapa_rutin':
       return `Spara rutinen ”${String(i.namn)}”.`;
+    case 'speltid': {
+      const m = Math.round(Number(i.minuter) || 0);
+      const vem = /^(barnen|alla|båda)$/i.test(String(i.barn)) ? 'barnen' : String(i.barn);
+      return m >= 0 ? `Ge ${vem} ${m} minuter mer speltid i dag.` : `Ta bort ${-m} minuter speltid för ${vem} i dag.`;
+    }
     default:
       return `${c.name}`;
   }

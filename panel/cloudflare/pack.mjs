@@ -16,6 +16,8 @@ const walk = (d) => {
     else {
       const ext = f.split('.').pop();
       if (f === '_headers' || f === '_redirects') continue;
+      // Taligenkänningens motor (onnxruntime) hämtas från jsDelivr av transformers.js, inte härifrån.
+      if (ext === 'wasm') continue;
       out['/' + relative(root, p)] = [TYPES[ext] ?? 'application/octet-stream', readFileSync(p).toString('base64')];
     }
   }

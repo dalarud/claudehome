@@ -36,7 +36,7 @@ describe('Claude från webbläsaren', () => {
     expect(s.body.model).toBe('claude-haiku-5-5');
     expect(s.body.output_config).toEqual({ effort: 'medium' });
     expect(s.body.fallbacks).toBeUndefined();
-    expect((s.body.tools as unknown[]).length).toBe(13);
+    expect((s.body.tools as unknown[]).length).toBe(14);
   });
 
   it('Sonnet och Opus får reservmodell vid avböjda svar', async () => {

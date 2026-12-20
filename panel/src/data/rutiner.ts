@@ -8,8 +8,8 @@
 // Dagboken med orsak.
 //
 // Det finns saker en rutin aldrig kan göra: röra larm och lås, ändra värmen
-// eller köra något som kräver ett kortkommando på iPaden. Sådana åtgärder
-// finns helt enkelt inte i formatet.
+// eller trycka på något som kräver ett kortkommando på iPaden. Ett sådant
+// knapptryck blir i stället en stor knapp på panelen som någon trycker på.
 
 export type Trigger =
   | { typ: 'klar'; enhet: string; efterMin?: number }
@@ -19,7 +19,9 @@ export type Trigger =
   | { typ: 'pris_over'; ore: number }
   | { typ: 'pris_under'; ore: number }
   | { typ: 'kommer_hem'; vem: string }
-  | { typ: 'gar_hemifran'; vem: string };
+  | { typ: 'gar_hemifran'; vem: string }
+  /** vem: ett barns namn, eller "barnen" = när det sista barnet har slut på speltid. */
+  | { typ: 'speltid_slut'; vem: string };
 
 /** "någon" och "alla" fungerar som vem; annars ett namn. */
 export type Villkor =
@@ -49,6 +51,8 @@ export interface Rutin {
   skapad: number;
   senast?: number;
   antal: number;
+  /** Bara en gång: rutinen tas bort när den har körts (eller vid midnatt). */
+  engang?: boolean;
 }
 
 export type RutinUtkast = Omit<Rutin, 'id' | 'pa' | 'skapad' | 'antal' | 'senast'>;
@@ -80,7 +84,7 @@ export const FASTA_REGLER = [
 export const CLAUDE_GOR_INTE = [
   'Hittar inte på mätvärden. Saknas något säger Claude det.',
   'Det som skickas till Claude via API:t används inte för att träna Claude (Anthropics villkor för API).',
-  'Lyssnar inte hela tiden. Claude svarar bara när någon frågar.',
+  'Skickar inget ljud någonstans. Med rösten på lyssnar iPaden själv efter ”Hej Claude”; bara orden efter det går till Claude.',
 ];
 
 const DAGAR = ['mån', 'tis', 'ons', 'tors', 'fre', 'lör', 'sön'];
@@ -120,6 +124,8 @@ export function triggerText(t: Trigger): string {
       return t.vem === 'någon' ? 'När någon kommer hem' : `När ${t.vem} kommer hem`;
     case 'gar_hemifran':
       return t.vem === 'alla' ? 'När alla har gått hemifrån' : t.vem === 'någon' ? 'När någon går hemifrån' : `När ${t.vem} går hemifrån`;
+    case 'speltid_slut':
+      return t.vem === 'barnen' ? 'När barnens speltid är slut' : `När ${t.vem}${/s$/i.test(t.vem) ? '' : 's'} speltid är slut`;
   }
 }
 
@@ -156,10 +162,10 @@ export function atgardText(a: Atgard): string {
 }
 
 /** Hela rutinen som en mening. */
-export function describeRutin(r: Pick<Rutin, 'nar' | 'om' | 'gor'>): string {
+export function describeRutin(r: Pick<Rutin, 'nar' | 'om' | 'gor'> & { engang?: boolean }): string {
   const om = r.om.length ? `, om ${r.om.map(villkorText).join(' och ')}` : '';
   const gor = r.gor.map(atgardText).join(', ');
-  return `${triggerText(r.nar)}${om}: ${gor}${gor.endsWith('”') ? '' : '.'}`;
+  return `${triggerText(r.nar)}${r.engang ? ' (bara den här gången)' : ''}${om}: ${gor}${gor.endsWith('”') ? '' : '.'}`;
 }
 
 /** Delarna för kortet: När / Om / Gör. */
@@ -193,6 +199,7 @@ export function rutinFromInput(
   enheter: EnhetRef[],
   find: (q: string) => EnhetRef | undefined,
   personer: string[] = [],
+  barn: string[] = [],
 ): RutinUtkast | string {
   const vem = (v: unknown, extra: string[]): string | null => {
     const q = String(v ?? '').trim().toLowerCase();
@@ -244,8 +251,15 @@ export function rutinFromInput(
       nar = { typ: n.typ, vem: w };
       break;
     }
+    case 'speltid_slut': {
+      const q = String(n.vem ?? 'barnen').trim().toLowerCase();
+      const b = /^(barnen|alla|båda|barn)$/.test(q) ? 'barnen' : (barn.find((x) => x.toLowerCase() === q) ?? barn.find((x) => q.length >= 2 && x.toLowerCase().startsWith(q)));
+      if (!b) return `Okänt barn. PlayStation känner till: ${barn.join(', ') || 'inga barn (koppla PlayStation Family under Kopplingar)'}.`;
+      nar = { typ: 'speltid_slut', vem: b };
+      break;
+    }
     default:
-      return 'Okänd sorts start. Välj klar, startar, klockan, billigast, pris_over, pris_under, kommer_hem eller gar_hemifran.';
+      return 'Okänd sorts start. Välj klar, startar, klockan, billigast, pris_over, pris_under, kommer_hem, gar_hemifran eller speltid_slut.';
   }
   const om: Villkor[] = [];
   for (const raw of (Array.isArray(input.om) ? input.om : []) as Record<string, unknown>[]) {
@@ -295,7 +309,7 @@ export function rutinFromInput(
     } else return `Okänd åtgärd: ${String(raw.typ)}.`;
   }
   if (!gor.length) return 'Rutinen måste göra något.';
-  return { namn: namn.slice(0, 60), egnaOrd: String(input.egna_ord ?? '').slice(0, 300), nar, om, gor, av: 'Claude' };
+  return { namn: namn.slice(0, 60), egnaOrd: String(input.egna_ord ?? '').slice(0, 300), nar, om, gor, av: 'Claude', ...(input.engang === true ? { engang: true } : {}) };
 }
 
 // ---- när ska en rutin köras -------------------------------------------------------

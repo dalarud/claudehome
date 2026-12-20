@@ -23,6 +23,7 @@ import { parseKoppla } from './data/koppla';
 import './views/ch-koppla';
 import './components/ch-vakt';
 import './components/ch-vackning';
+import './components/ch-rost';
 import { getMode, setMode } from './data/settings';
 import { unlockAudio } from './data/sound';
 
@@ -96,6 +97,8 @@ export class ChApp extends LitElement {
     window.addEventListener('hashchange', this.onHash);
     window.addEventListener('resize', this.fit);
     for (const ev of ['pointerdown', 'keydown', 'input', 'focusin', 'paste']) window.addEventListener(ev, this.poke, { passive: true });
+    // Rösten och den stora knappen väcker panelen (utan tryck).
+    window.addEventListener('ch-poke', () => this.rearm());
     // Byter man app (t.ex. för att kopiera en kod) räknas inte den tiden: nedräkningen börjar om när man kommer tillbaka.
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') this.shownAt = Date.now();
@@ -265,7 +268,8 @@ export class ChApp extends LitElement {
     const ringing = !!s?.vack?.ringing;
     if (ringing && !this.morning) this.morning = true;
     return html`<div class="stage" style="width:${this.stageW}px;height:${this.stageH}px;transform: scale(${this.scale})">${view}
-        ${s && a && (ringing || this.morning) ? html`<ch-vackning .state=${s} .actions=${a} @done=${() => (this.morning = false)}></ch-vackning>` : null}</div>
+        ${s && a && (ringing || this.morning) ? html`<ch-vackning .state=${s} .actions=${a} @done=${() => (this.morning = false)}></ch-vackning>` : null}
+        ${s && a ? html`<ch-rost .state=${s} .actions=${a}></ch-rost>` : null}</div>
       ${s?.vakt && a
         ? html`<ch-vakt .active=${s.vakt.camera} .watching=${!!s.vakt.watching} .sensitivity=${s.vakt.sens}
             @motion=${(e: CustomEvent<string>) => a.motion?.(e.detail)}

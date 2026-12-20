@@ -1,0 +1,281 @@
+// "Hej Claude" på väggpanelen. Mikrofonen lyssnar hela tiden, men bara efter tal:
+// röstdetektorn (tal.ts) skickar yttranden till KB:s svenska Whisper-modell som körs
+// i iPaden (stt-worker.ts). Inget ljud lämnar iPaden. Först när väckningsordet hörs
+// skickas texten efter det till Claude, och allt som ändrar något kräver ett ja.
+
+import { RATE, Tal, till16k } from './tal';
+import { jaNej, vackning } from './ord';
+
+export type RostLage = 'av' | 'laddar' | 'lyssnar' | 'hor' | 'tolkar' | 'vantar' | 'pratar' | 'fel';
+
+export const MODELLER = {
+  snabb: { id: 'KBLab/kb-whisper-tiny', namn: 'Snabb', mb: 120, not: 'Svarar fortast, hör sämre i långa meningar.' },
+  noggrann: { id: 'KBLab/kb-whisper-base', namn: 'Noggrann', mb: 200, not: 'Hör bättre, tar någon sekund längre.' },
+} as const;
+export type RostModell = keyof typeof MODELLER;
+
+export interface RostHandlare {
+  /** Ett kommando efter "Hej Claude". */
+  kommando(text: string): void;
+  /** Ja eller nej när Claude väntar på svar. */
+  svar(s: 'ja' | 'nej'): void;
+  /** Väntar Claude på ja eller nej just nu? */
+  fragar(): boolean;
+}
+
+export interface RostStatus {
+  lage: RostLage;
+  /** Senast hörda text (efter väckningen), för rutan. */
+  hort: string;
+  info: string;
+  /** Andel nedladdad modell 0–1 när lage = laddar. */
+  laddat: number;
+  /** Det senaste som hördes, ordagrant (för felsökning). */
+  senast?: string;
+  /** Var taligenkänningen körs: grafikkretsen (WebGPU) eller processorn. */
+  enhet?: string;
+}
+
+/** Hur länge panelen väntar på kommandot efter ett ensamt "Hej Claude". */
+const VANTA_MS = 8000;
+/** Hur länge ett ja eller nej utan väckningsord gäller efter en fråga. */
+const SVAR_MS = 45_000;
+
+export class Rost {
+  status: RostStatus = { lage: 'av', hort: '', info: '', laddat: 0 };
+  private worker: Worker | null = null;
+  private ctx: AudioContext | null = null;
+  private strom: MediaStream | null = null;
+  private nod: ScriptProcessorNode | null = null;
+  private tal: Tal;
+  private nastaId = 1;
+  private upptagen = false;
+  private kö: Float32Array | null = null;
+  private vantarTill = 0;
+  private fragadAt = 0;
+  private pratarTill = 0;
+  private lyssnare = new Set<(s: RostStatus) => void>();
+
+  constructor(private h: RostHandlare) {
+    this.tal = new Tal((ljud) => this.yttrande(ljud));
+  }
+
+  onStatus(fn: (s: RostStatus) => void): () => void {
+    this.lyssnare.add(fn);
+    fn(this.status);
+    return () => this.lyssnare.delete(fn);
+  }
+
+  /** Starta (måste ske i ett tryck: mikrofonen och ljudet låses upp då). */
+  async start(modell: RostModell): Promise<void> {
+    if (this.ctx) return;
+    this.satt({ lage: 'laddar', info: 'Startar mikrofonen …', laddat: 0 });
+    try {
+      // Låser upp talsyntesen på iPad (den kräver ett första tal i ett tryck).
+      if ('speechSynthesis' in window) speechSynthesis.speak(Object.assign(new SpeechSynthesisUtterance(' '), { volume: 0 }));
+      this.strom = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+      const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      this.ctx = new Ctx();
+      await this.ctx.resume();
+      const src = this.ctx.createMediaStreamSource(this.strom);
+      this.nod = this.ctx.createScriptProcessor(4096, 1, 1);
+      const rate = this.ctx.sampleRate;
+      this.nod.onaudioprocess = (e) => {
+        const ut = e.outputBuffer.getChannelData(0);
+        ut.fill(0);
+        if (Date.now() < this.pratarTill) return; // lyssna inte på panelens egen röst
+        this.tal.mata(till16k(e.inputBuffer.getChannelData(0), rate));
+        const l = this.status.lage;
+        if (this.tal.talar && (l === 'lyssnar' || l === 'vantar')) this.satt({ lage: 'hor' });
+        else if (!this.tal.talar && l === 'hor') this.satt({ lage: this.vantarTill > Date.now() ? 'vantar' : 'lyssnar' });
+      };
+      src.connect(this.nod);
+      this.nod.connect(this.ctx.destination);
+    } catch (e) {
+      this.stop();
+      this.satt({ lage: 'fel', info: e instanceof Error && /denied|not allowed/i.test(e.message) ? 'Mikrofonen nekades. Tillåt mikrofonen för panelen i iPadens inställningar.' : `Mikrofonen gick inte att starta (${e instanceof Error ? e.message : e}).` });
+      return;
+    }
+    this.worker = new Worker(new URL('./stt-worker.ts', import.meta.url), { type: 'module' });
+    this.worker.onmessage = (e) => this.fran(e.data);
+    this.satt({ info: `Laddar taligenkänningen (${MODELLER[modell].mb} MB första gången) …` });
+    this.worker.postMessage({ typ: 'ladda', modell: MODELLER[modell].id });
+  }
+
+  stop(): void {
+    this.nod?.disconnect();
+    this.strom?.getTracks().forEach((t) => t.stop());
+    void this.ctx?.close().catch(() => undefined);
+    this.worker?.terminate();
+    this.nod = null;
+    this.strom = null;
+    this.ctx = null;
+    this.worker = null;
+    this.upptagen = false;
+    this.tal.nollstall();
+    this.satt({ lage: 'av', info: '', hort: '' });
+  }
+
+  /** Lyssna efter kommandot direkt, utan "Hej Claude" (tryck på mikrofonen). */
+  lyssnaNu(): void {
+    if (!this.worker || this.status.lage === 'laddar') return;
+    this.vanta();
+  }
+
+  /** Claude har frågat något: ett ja eller nej räcker en stund, utan väckningsord. */
+  fragaStalld(): void {
+    this.fragadAt = Date.now();
+  }
+
+  /** Läs upp en text. Mikrofonen döms under tiden, så att panelen inte hör sig själv. */
+  prata(text: string): void {
+    if (!('speechSynthesis' in window) || !text.trim()) return;
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text.replace(/[*_#]/g, '').replace(/\bkr\b/g, 'kronor'));
+    u.lang = 'sv-SE';
+    const rost = speechSynthesis.getVoices().find((v) => v.lang.replace('_', '-').toLowerCase().startsWith('sv'));
+    if (rost) u.voice = rost;
+    u.rate = 1.02;
+    // Ungefärlig längd; onend sätter den rätt.
+    this.pratarTill = Date.now() + 1500 + text.length * 75;
+    this.tal.nollstall();
+    const fore = this.status.lage;
+    u.onend = u.onerror = () => {
+      this.pratarTill = Date.now() + 400;
+      if (this.status.lage === 'pratar') this.satt({ lage: fore === 'pratar' ? 'lyssnar' : this.ctx ? 'lyssnar' : 'av' });
+    };
+    if (this.ctx) this.satt({ lage: 'pratar' });
+    speechSynthesis.speak(u);
+  }
+
+  tyst(): void {
+    if ('speechSynthesis' in window) speechSynthesis.cancel();
+    this.pratarTill = 0;
+    if (this.status.lage === 'pratar') this.satt({ lage: 'lyssnar' });
+  }
+
+  // ---- inuti -------------------------------------------------------------------
+
+  private yttrande(ljud: Float32Array): void {
+    if (!this.worker || this.status.lage === 'laddar') return;
+    if (this.upptagen) {
+      // Bara det senaste väntar; äldre prat släpps.
+      this.kö = ljud;
+      return;
+    }
+    this.tolka(ljud);
+  }
+
+  private tolka(ljud: Float32Array): void {
+    this.upptagen = true;
+    if (this.vantarTill > Date.now() || this.fragar()) this.satt({ lage: 'tolkar' });
+    this.worker!.postMessage({ typ: 'tolka', id: this.nastaId++, ljud }, [ljud.buffer]);
+  }
+
+  private fragar(): boolean {
+    return this.h.fragar() && Date.now() - this.fragadAt < SVAR_MS;
+  }
+
+  private fran(m: { typ: string; text?: string; fel?: string; andel?: number; mb?: number; ms?: number; enhet?: string }): void {
+    if (m.typ === 'laddar') {
+      this.satt({ laddat: m.andel ?? 0, info: `Laddar taligenkänningen: ${Math.round((m.andel ?? 0) * 100)} % av ${m.mb} MB` });
+      return;
+    }
+    if (m.typ === 'klar') {
+      this.satt({ lage: 'lyssnar', info: 'Säg ”Hej Claude” och sedan vad du vill.', laddat: 1, enhet: m.enhet === 'webgpu' ? 'grafikkretsen' : 'processorn' });
+      return;
+    }
+    if (m.typ === 'fel') {
+      this.upptagen = false;
+      if (this.status.lage === 'laddar') this.satt({ lage: 'fel', info: `Taligenkänningen gick inte att ladda: ${m.fel}` });
+      else this.nasta();
+      return;
+    }
+    if (m.typ !== 'text') return;
+    this.upptagen = false;
+    this.satt({ senast: `${m.text ?? ''} (${m.ms} ms)` });
+    this.hantera(m.text ?? '');
+    this.nasta();
+  }
+
+  private nasta(): void {
+    const k = this.kö;
+    this.kö = null;
+    if (k) this.tolka(k);
+    else if (this.status.lage === 'tolkar' || this.status.lage === 'hor') this.satt({ lage: this.vantarTill > Date.now() ? 'vantar' : 'lyssnar' });
+  }
+
+  /** Vad ska göras med det som hördes? */
+  hantera(text: string): void {
+    const nu = Date.now();
+    if (!text || /^\[.*\]$|^(tack för att du (tittade|lyssnade)|musik|textning)/i.test(text.trim())) return;
+    const v = vackning(text);
+    if (this.fragar()) {
+      const s = jaNej(v.vaken ? v.resten : text);
+      if (s) {
+        this.satt({ hort: text.trim() });
+        pip(this.ctx, false);
+        this.h.svar(s);
+        return;
+      }
+      if (!v.vaken) return;
+    }
+    if (this.vantarTill > nu && !v.vaken) {
+      this.vantarTill = 0;
+      this.skicka(text);
+      return;
+    }
+    if (!v.vaken) return;
+    if (v.resten.replace(/[^a-zåäö0-9]/gi, '').length >= 3) {
+      this.vantarTill = 0;
+      this.skicka(v.resten);
+    } else {
+      this.vanta();
+    }
+  }
+
+  private vantTimer = 0;
+  private vanta(): void {
+    this.vantarTill = Date.now() + VANTA_MS;
+    this.satt({ lage: 'vantar', hort: '' });
+    pip(this.ctx, true);
+    clearTimeout(this.vantTimer);
+    this.vantTimer = window.setTimeout(() => {
+      if (this.status.lage === 'vantar') this.satt({ lage: 'lyssnar' });
+    }, VANTA_MS + 200);
+  }
+
+  private skicka(text: string): void {
+    const t = text.trim().replace(/^./, (c) => c.toUpperCase());
+    this.satt({ lage: 'lyssnar', hort: t });
+    pip(this.ctx, false);
+    this.h.kommando(t);
+  }
+
+  private satt(p: Partial<RostStatus>): void {
+    this.status = { ...this.status, ...p };
+    for (const fn of this.lyssnare) fn(this.status);
+  }
+}
+
+/** Ett kort pip: uppåt när panelen lyssnar, nedåt när den tagit emot. */
+function pip(ctx: AudioContext | null, upp: boolean): void {
+  if (!ctx) return;
+  try {
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    const t = ctx.currentTime;
+    o.frequency.setValueAtTime(upp ? 660 : 880, t);
+    o.frequency.linearRampToValueAtTime(upp ? 880 : 660, t + 0.12);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.15, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+    o.connect(g).connect(ctx.destination);
+    o.start(t);
+    o.stop(t + 0.2);
+  } catch {
+    /* inget ljud */
+  }
+}
+
+export { RATE };

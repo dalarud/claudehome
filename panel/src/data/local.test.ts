@@ -62,6 +62,9 @@ const car = () => ({
   id: 'k1', name: 'EV6', model: 'EV6', ev: true, soc: 64, range: 287, charging: false, plugged: false, chargeMin: null, fuel: null,
   locked: kia.locked, climate: false, doorsOpen: false, battery12v: 90, odometer: 12000, lat: 57.73, lon: 14.1, updated: Date.now() - 60_000,
 });
+// PlayStation Family bakom panelens server (/ps). Avstängd om inget test slår på den.
+type Barn = { memberId: string; accountId: string; namn: string; online: boolean; spelar: { titel: string; plattform: string } | null; gransMin: number | null; idag: boolean; anvMin: number; kvarMin: number | null; kvarSek?: number | null; uppdaterad?: number };
+const ps = { on: false, barn: [] as Barn[], calls: [] as unknown[], logg: [] as { at: number; text: string; vem: string; memberId: string; accountId: string; angra: number | null }[] };
 const plats = { on: false, people: [] as { id: string; name: string; color: string; stId: string | null; pos: unknown }[] };
 
 function fakeFetch(calls: string[]): typeof fetch {
@@ -104,6 +107,25 @@ function fakeFetch(calls: string[]): typeof fetch {
       kia.commands.push(c);
       if (c.action === 'lock') kia.locked = true;
       return new Response('{"ok":true}', { status: 200 });
+    }
+    if (url.startsWith('/ps') && !ps.on) return new Response('', { status: 404 });
+    if (url === '/ps/status') return new Response(JSON.stringify({ configured: true, refreshExp: null, expired: false }), { status: 200 });
+    if (url.startsWith('/ps/logg')) {
+      const logg = ps.logg.filter((l) => l.at > Number(url.split('=')[1] ?? 0));
+      return new Response(JSON.stringify({ logg }), { status: 200 });
+    }
+    if (url.startsWith('/ps/barn')) return new Response(JSON.stringify({ barn: ps.barn, at: Date.now() }), { status: 200 });
+    if (url === '/ps/tid') {
+      const b = JSON.parse(String(init?.body)) as { memberId: string; minuter: number; vem: string };
+      ps.calls.push(b);
+      const k = ps.barn.find((x) => x.memberId === b.memberId)!;
+      k.gransMin = (k.gransMin ?? 0) + b.minuter;
+      k.kvarSek = (k.kvarSek ?? 0) + b.minuter * 60;
+      k.kvarMin = Math.round(k.kvarSek / 60);
+      k.uppdaterad = Date.now();
+      const entry = { at: Date.now(), text: `${k.namn} fick ${b.minuter} min mer i dag.`, vem: b.vem, memberId: k.memberId, accountId: 'a', angra: k.gransMin - b.minuter };
+      ps.logg.push(entry);
+      return new Response(JSON.stringify({ ok: true, entry, barn: k }), { status: 200 });
     }
     if (url.startsWith('/plats') && !plats.on) return new Response('', { status: 404 });
     if (url === '/plats') return new Response(JSON.stringify({ people: plats.people }), { status: 200 });
@@ -327,11 +349,50 @@ describe('fristående läge', () => {
     const run = (b as unknown as { run(c: unknown): Promise<{ ok: boolean; result: string }> }).run.bind(b);
     expect((await run({ id: '1', name: 'styr_enhet', input: { enhet: 'tvätten', knapp: 'Starta' } })).ok).toBe(true);
     expect(st.commands.at(-1)).toMatchObject({ commands: [{ arguments: ['run'] }] });
+    // Kortkommandon kan bara köras med ett tryck: panelen visar en stor knapp.
     const r = await run({ id: '2', name: 'styr_enhet', input: { enhet: 'dammsugaren', knapp: 'Starta' } });
-    expect(r.ok).toBe(false);
-    expect(r.result).toMatch(/kortkommando/);
+    expect(r.ok).toBe(true);
+    expect(r.result).toMatch(/kortkommando.*stor knapp/);
+    const t = b.state.tryck!;
+    expect(t.label).toBe('Starta');
+    expect(t.href).toMatch(/^shortcuts:/);
+    b.actions.tryckKlar!(t.id, true);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(b.state.tryck).toBeNull();
+    expect(b.state.journal.some((e) => /Kortkommandot/.test(e.text))).toBe(true);
     expect((await run({ id: '3', name: 'lagg_till_enhet', input: { namn: 'diskmaskinen', typ: 'disk', rum: 'Köket' } })).ok).toBe(true);
     expect((b as unknown as { p: { devices: { name: string }[] } }).p.devices.at(-1)!.name).toBe('Diskmaskinen');
+    b.stop();
+  });
+
+  it('ger barnen speltid och stänger av tv:n (en gång) när speltiden är slut', async () => {
+    ps.on = true;
+    ps.calls = [];
+    ps.logg = [];
+    ps.barn = [
+      { memberId: 'm1', accountId: 'a1', namn: 'Alva', online: true, spelar: { titel: 'Minecraft', plattform: 'PS5' }, gransMin: 60, idag: true, anvMin: 60, kvarMin: 0, kvarSek: 0, uppdaterad: Date.now() },
+      { memberId: 'm2', accountId: 'a2', namn: 'Nils', online: false, spelar: null, gransMin: null, idag: true, anvMin: 10, kvarMin: null },
+    ];
+    const { b } = await boot();
+    await vi.advanceTimersByTimeAsync(10);
+    b.actions.saveDevice!({ name: 'Spelrums-tv', kind: 'tv', brand: 'LG', room: 'Spelrummet', via: 'genvag', shortcuts: [{ name: 'Stäng av tv', label: 'Stäng av' }], notes: '', serviceDays: 0, serviceText: '', lastService: '' } as never);
+    const run = (b as unknown as { run(c: unknown): Promise<{ ok: boolean; result: string; entries?: string[] }> }).run.bind(b);
+    const r = await run({ id: '1', name: 'speltid', input: { barn: 'barnen', minuter: 1 } });
+    expect(r.ok).toBe(true);
+    expect(r.result).toMatch(/Alva fick 1 minuter mer/);
+    expect(ps.calls).toHaveLength(1); // Nils har ingen gräns
+    expect(r.entries?.length).toBe(1);
+    const rr = await run({ id: '2', name: 'skapa_rutin', input: { namn: 'Tv av efter spelet', engang: true, nar: { typ: 'speltid_slut', vem: 'barnen' }, gor: [{ typ: 'knapp', enhet: 'Spelrums-tv', knapp: 'Stäng av' }] } });
+    expect(rr.ok).toBe(true);
+    expect(rr.result).toMatch(/När barnens speltid är slut \(bara den här gången\)/);
+    expect(b.state.tryck ?? null).toBeNull();
+    // En minut senare har Alva spelat slut.
+    await vi.advanceTimersByTimeAsync(62_000);
+    expect(b.state.tryck?.label).toBe('Stäng av');
+    expect(b.state.tryck?.text).toMatch(/Barnens speltid är slut\. Spelrums-tv/);
+    expect(b.state.claude!.rutiner.some((x) => x.namn === 'Tv av efter spelet')).toBe(false);
+    expect(b.state.journal.some((e) => /bara för den här gången/.test(e.text))).toBe(true);
+    ps.on = false;
     b.stop();
   });
 

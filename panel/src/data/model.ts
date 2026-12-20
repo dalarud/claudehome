@@ -425,6 +425,8 @@ export interface HomeState {
   people?: PersonView[];
   plats?: PlatsInfo;
   claude?: ClaudeHub;
+  /** En stor knapp på panelen för något som bara kan köras med ett tryck (kortkommando på iPaden). */
+  tryck?: { id: string; text: string; label: string; href: string; t: string } | null;
   demo: boolean;
   /** Varifrån datan kommer. Saknas = härlett från `demo`. */
   source?: Source;
@@ -492,7 +494,10 @@ export interface Actions {
   setAlarm(mode: AlarmMode, code: string): Promise<boolean>;
   alarmAction(kind: 'siren' | 'adults'): void;
   fixCheck(id: string): void;
-  ask(text: string): void;
+  /** `rost`: frågan kom med rösten (svaret läses upp, så det ska vara kort). */
+  ask(text: string, opts?: { rost?: boolean }): void;
+  /** Den stora knappen: `gjort` = någon tryckte (kortkommandot öppnas i samma tryck), annars stängdes den. */
+  tryckKlar?(id: string, gjort: boolean): void;
   confirmConversation(yes: boolean): void;
   undoConversation(): void;
   resetConversation(): void;
