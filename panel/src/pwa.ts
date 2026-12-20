@@ -15,6 +15,12 @@ export function registerServiceWorker(): void {
     location.reload();
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch((err) => console.warn('Service worker kunde inte registreras', err));
+    navigator.serviceWorker
+      .register('./sw.js', { updateViaCache: 'none' })
+      .then((reg) => {
+        // Väggpanelen laddas aldrig om av sig själv: leta efter en ny version var 30:e minut.
+        setInterval(() => void reg.update().catch(() => undefined), 30 * 60_000);
+      })
+      .catch((err) => console.warn('Service worker kunde inte registreras', err));
   });
 }
