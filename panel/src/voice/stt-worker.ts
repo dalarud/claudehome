@@ -35,7 +35,7 @@ self.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Respo
   }
 };
 
-type In = { typ: 'ladda'; modell: string } | { typ: 'tolka'; id: number; ljud: Float32Array };
+type In = { typ: 'ladda'; modell: string; gpu?: boolean } | { typ: 'tolka'; id: number; ljud: Float32Array };
 
 // Biblioteket frågar först efter filstorleken med "Range: bytes=0-0". I Safari före iPadOS 17 kräver
 // det en förfrågan i förväg (CORS), och då vägrar Safari följa Hugging Face-omdirigeringen ("Load failed").
@@ -67,7 +67,7 @@ async function harGpu(): Promise<boolean> {
 
 let enhet: 'webgpu' | 'wasm' = 'wasm';
 
-async function ladda(modell: string): Promise<void> {
+async function ladda(modell: string, gpu = true): Promise<void> {
   const filer = new Map<string, { laddat: number; total: number }>();
   const progress_callback = (p: { status: string; file?: string; loaded?: number; total?: number }) => {
     if (p.status !== 'progress' || !p.file) return;
@@ -76,7 +76,7 @@ async function ladda(modell: string): Promise<void> {
     const l = [...filer.values()].reduce((a, f) => a + f.laddat, 0);
     postMessage({ typ: 'laddar', andel: t ? l / t : 0, mb: Math.round(t / 1e6) });
   };
-  if (await harGpu()) {
+  if (gpu && (await harGpu())) {
     try {
       asr = (await pipeline('automatic-speech-recognition', modell, {
         dtype: { encoder_model: 'fp32', decoder_model_merged: 'q4' },
@@ -103,7 +103,7 @@ self.onmessage = async (e: MessageEvent<In>) => {
   const m = e.data;
   try {
     if (m.typ === 'ladda') {
-      laddar ??= ladda(m.modell);
+      laddar ??= ladda(m.modell, m.gpu !== false);
       await laddar;
       postMessage({ typ: 'klar', enhet });
     } else if (m.typ === 'tolka') {

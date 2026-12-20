@@ -5,7 +5,7 @@
 
 import { RATE, Tal, till16k } from './tal';
 import { jaNej, vackning } from './ord';
-import { vakna } from '../data/wake';
+import { isIOS, vakna } from '../data/wake';
 import { diag } from '../data/diag';
 
 export type RostLage = 'av' | 'laddar' | 'lyssnar' | 'hor' | 'tolkar' | 'vantar' | 'pratar' | 'fel';
@@ -43,6 +43,8 @@ const VANTA_MS = 8000;
 /** Hur länge ett ja eller nej utan väckningsord gäller efter en fråga. */
 const SVAR_MS = 45_000;
 
+const LADDAR = 'ch-rost-laddar';
+
 export class Rost {
   status: RostStatus = { lage: 'av', hort: '', info: '', laddat: 0 };
   private worker: Worker | null = null;
@@ -59,6 +61,7 @@ export class Rost {
   private lyssnare = new Set<(s: RostStatus) => void>();
 
   private modell: RostModell | null = null;
+  private krascher = 0;
   private omforsok = 0;
 
   constructor(private h: RostHandlare) {
@@ -71,9 +74,27 @@ export class Rost {
     return () => this.lyssnare.delete(fn);
   }
 
-  /** Starta (måste ske i ett tryck: mikrofonen och ljudet låses upp då). */
-  async start(modell: RostModell): Promise<void> {
+  /** Starta (måste ske i ett tryck: mikrofonen och ljudet låses upp då). nyStart: användaren bad uttryckligen om ett nytt försök. */
+  async start(modell: RostModell, nyStart = false): Promise<void> {
     if (this.ctx) return;
+    // Krascher medan modellen laddas (för lite minne) syns som en markering som aldrig togs bort.
+    let krascher = 0;
+    try {
+      krascher = nyStart ? 0 : Number(JSON.parse(localStorage.getItem(LADDAR) || 'null')?.n ?? -1) + 1;
+    } catch {
+      krascher = 0;
+    }
+    if (nyStart) localStorage.removeItem(LADDAR);
+    if (krascher >= 2) {
+      diag('röst avstängd', 'appen kraschade två gånger under laddningen');
+      this.satt({ lage: 'fel', info: 'Taligenkänningen fick appen att krascha när den laddades, så den är pausad. Tryck på mikrofonen för att försöka igen.' });
+      return;
+    }
+    if (krascher === 1) {
+      diag('röst krasch', 'förra laddningen kraschade appen: provar den snabba modellen');
+      modell = 'snabb';
+    }
+    this.krascher = krascher;
     diag('röst start', modell);
     this.modell = modell;
     this.omforsok = 0;
@@ -110,7 +131,13 @@ export class Rost {
     this.worker = new Worker(new URL('./stt-worker.ts', import.meta.url), { type: 'module' });
     this.worker.onmessage = (e) => this.fran(e.data);
     this.satt({ info: `Laddar taligenkänningen (${MODELLER[modell].mb} MB första gången) …` });
-    this.worker.postMessage({ typ: 'ladda', modell: MODELLER[modell].id });
+    try {
+      localStorage.setItem(LADDAR, JSON.stringify({ n: this.krascher, t: Date.now() }));
+    } catch {
+      /* fullt */
+    }
+    // Grafikkretsen på iPad kraschade appen (för lite grafikminne): där används processorn.
+    this.worker.postMessage({ typ: 'ladda', modell: MODELLER[modell].id, gpu: !isIOS() });
   }
 
   stop(): void {
@@ -201,12 +228,14 @@ export class Rost {
     }
     if (m.typ === 'klar') {
       diag('röst klar', m.enhet ?? '');
+      localStorage.removeItem(LADDAR);
       this.omforsok = 0;
       this.satt({ lage: 'lyssnar', info: 'Säg ”Hej Claude” och sedan vad du vill.', laddat: 1, enhet: m.enhet === 'webgpu' ? 'grafikkretsen' : 'processorn' });
       return;
     }
     if (m.typ === 'fel') {
       diag('röst fel', String(m.fel).slice(0, 120));
+      localStorage.removeItem(LADDAR);
       this.upptagen = false;
       if (this.status.lage === 'laddar') {
         this.satt({ lage: 'fel', info: `Taligenkänningen gick inte att ladda: ${m.fel}. Tryck på mikrofonen för att försöka igen.` });
@@ -217,7 +246,7 @@ export class Rost {
           window.setTimeout(() => {
             if (this.worker !== w || this.status.lage !== 'fel') return;
             this.satt({ lage: 'laddar', info: 'Försöker ladda taligenkänningen igen …' });
-            w.postMessage({ typ: 'ladda', modell: MODELLER[this.modell!].id });
+            w.postMessage({ typ: 'ladda', modell: MODELLER[this.modell!].id, gpu: !isIOS() });
           }, 20_000 * this.omforsok);
         }
       }

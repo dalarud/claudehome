@@ -117,7 +117,7 @@ export class ChRost extends LitElement {
       this.status = { lage: 'av', hort: '', info: 'Tryck någonstans för att starta mikrofonen.', laddat: 0 };
       sattMicLage({ lage: 'vantar-tryck', info: this.status.info, laddat: 0 });
       for (const t of ['touchend', 'click']) window.addEventListener(t, this.forstaTryck);
-    } else this.starta();
+    } else this.starta(true);
   }
 
   private forstaTryck = () => {
@@ -125,7 +125,7 @@ export class ChRost extends LitElement {
     if (this.cfg.rost && !this.rost) this.starta();
   };
 
-  private starta(): void {
+  private starta(nyStart = false): void {
     const r = new Rost({
       kommando: (text) => this.kommando(text),
       svar: (s) => {
@@ -144,7 +144,7 @@ export class ChRost extends LitElement {
         if (fore === 'vantar' && s.lage === 'lyssnar' && !s.hort && this.state.conversation.status === 'idle') this.stang();
       }),
     );
-    void r.start(this.cfg.rostModell);
+    void r.start(this.cfg.rostModell, nyStart);
     (window as unknown as { __rost?: Rost }).__rost = r;
   }
 
@@ -179,7 +179,7 @@ export class ChRost extends LitElement {
     if (this.status.lage === 'fel') {
       this.rost.stop();
       this.rost = null;
-      return this.starta();
+      return this.starta(true);
     }
     this.visa();
     this.rost.lyssnaNu();
