@@ -112,6 +112,8 @@ export interface Child {
   kvarSek?: number | null;
   /** När Sony senast räknade speltiden (ms). Medan barnet spelar räknar panelen ned därifrån. */
   uppdaterad?: number;
+  /** När servern såg att barnet började spela (ms), om den har sett det. */
+  sedan?: number;
   slutAtgard?: string;
   /** Speltiden gick inte att läsa (då visas inga siffror). */
   fel?: string;
@@ -165,3 +167,26 @@ export function avrundatTillKvart(fore: number | null, mal: number, efter: numbe
   if (efter === quantize(mal) && efter !== fore) return true;
   return fore !== null && efter !== fore && efter === fore + quantize(mal - fore);
 }
+
+/** Varning till telefonerna när så här mycket speltid är kvar. */
+export const VARNA_SEK = 5 * 60;
+
+/**
+ * Hur mycket ett barn som spelar har kvar just nu, och när servern ska titta igen.
+ * Sony räknar om speltiden då och då (`uppdaterad`). Tid som spelats sedan dess, eller
+ * sedan barnet började spela (`sedan`, det som kom sist), är inte med i Sonys siffra.
+ */
+export function vaktLage(o: { now: number; limSek: number | null; anvSek: number; uppdaterad?: number; sedan: number | null }): { kvar: number | null; varna: boolean; om: number } {
+  const IDLE = 5 * 60_000;
+  if (o.limSek === null || o.limSek === 0) return { kvar: null, varna: false, om: IDLE };
+  const fran = Math.max(o.uppdaterad ?? 0, o.sedan ?? 0) || o.now;
+  const kvar = Math.max(0, o.limSek - o.anvSek - Math.max(0, o.now - fran) / 1000);
+  // En halv minuts marginal, så att varningen inte missas för att servern vaknade lite tidigt.
+  const varna = kvar > 0 && kvar <= VARNA_SEK + 30;
+  const tillVarning = (kvar - VARNA_SEK) * 1000;
+  const om = varna || kvar === 0 ? 3 * 60_000 : Math.min(3 * 60_000, Math.max(60_000, tillVarning));
+  return { kvar: Math.round(kvar), varna, om };
+}
+
+/** Datum i Stockholm (en varning per barn, dag och gräns). */
+export const dagSthlm = (t: number) => new Date(t).toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' });

@@ -15,7 +15,7 @@ import spotify from '../netlify/edge-functions/spotify';
 import hem, { hemTick } from '../netlify/edge-functions/hem';
 import resa from '../netlify/edge-functions/resa';
 import claude from '../netlify/edge-functions/claude';
-import ps from '../netlify/edge-functions/ps';
+import ps, { psTick, vaktPlanerad } from '../netlify/edge-functions/ps';
 import radio from '../netlify/edge-functions/radio';
 
 interface Env {
@@ -130,17 +130,33 @@ export class HomeStore extends DurableObject<Env> implements Backend {
   private inside() {
     useEnv(this.env);
     setBackend({ kvGet: (k) => this.kvGet(k), kvPut: (k, v) => this.kvPut(k, v), kvDelete: (k) => this.kvDelete(k) });
-    // Väckarklockan (hem.ts) planerar nästa väckning här.
-    (globalThis as unknown as { __hemSchedule: (at: number | null) => Promise<void> }).__hemSchedule = async (at) => {
-      if (at) await this.ctx.storage.setAlarm(Math.max(at, Date.now() + 1000));
-      else await this.ctx.storage.deleteAlarm();
-    };
+    // En väckning för allt som ska hända av sig själv: väckarklockan (hem.ts) och speltidsvakten (ps.ts).
+    const g = globalThis as unknown as Record<string, (at: number | null) => Promise<void>>;
+    g.__hemSchedule = (at) => this.plan('hem', at);
+    g.__psSchedule = (at) => this.plan('ps', at);
   }
-  /** Durable Objects väckning: ring, snooza, höj volymen, och planera nästa. */
+  /** Spara när en del vill väckas, och ställ väckningen på den som kommer först. */
+  private async plan(kind: 'hem' | 'ps', at: number | null): Promise<void> {
+    if (at) await this.ctx.storage.put(`__next:${kind}`, at);
+    else await this.ctx.storage.delete(`__next:${kind}`);
+    const all = [(await this.ctx.storage.get('__next:hem')) as number | undefined, (await this.ctx.storage.get('__next:ps')) as number | undefined].filter((x): x is number => !!x);
+    if (all.length) await this.ctx.storage.setAlarm(Math.max(Math.min(...all), Date.now() + 1000));
+    else await this.ctx.storage.deleteAlarm();
+  }
+  /** Durable Objects väckning: ring, snooza, höj volymen; titta på speltiden; planera nästa. */
   async alarm(): Promise<void> {
     this.inside();
-    const next = await hemTick();
-    if (next) await this.ctx.storage.setAlarm(Math.max(next, Date.now() + 1000));
+    const now = Date.now() + 1000;
+    const hemNext = (await this.ctx.storage.get('__next:hem')) as number | undefined;
+    const psNext = (await this.ctx.storage.get('__next:ps')) as number | undefined;
+    // Väckarklockan körs alltid (den vet själv vad som är dags); fel i den ena stoppar inte den andra.
+    const hem = await hemTick().catch(() => hemNext ?? null);
+    await this.plan('hem', hem);
+    if (psNext && psNext <= now) {
+      const next = await psTick().catch(() => Date.now() + 5 * 60_000);
+      await vaktPlanerad(next);
+      await this.plan('ps', next);
+    }
   }
   async fetch(req: Request): Promise<Response> {
     this.inside();

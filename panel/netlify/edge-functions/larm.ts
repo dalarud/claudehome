@@ -85,7 +85,7 @@ async function pushAll(origin: string, data: { title: string; body: string; url?
 }
 
 /** Notis till telefonerna; med person bara till de telefoner som hör till den personen. */
-export async function pushTo(origin: string, data: { title: string; body: string; url?: string; tag?: string }, person: string | null, urgent = false): Promise<number> {
+export async function pushTo(origin: string, data: { title: string; body: string; url?: string; tag?: string; [k: string]: unknown }, person: string | null, urgent = false): Promise<number> {
   const phones = await getJson<Phone[]>('phones', []);
   const targets = person ? phones.filter((p) => p.person === person) : phones;
   if (!targets.length) return 0;

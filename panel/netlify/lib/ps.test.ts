@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { avrundatTillKvart, formatPt, nextLimit, parsePt, sonyVarde, todayLimit, tolkaSvar, usedToday } from './ps';
+import { avrundatTillKvart, vaktLage, formatPt, nextLimit, parsePt, sonyVarde, todayLimit, tolkaSvar, usedToday } from './ps';
 
 describe('PS Family-tider', () => {
   it('läser och skriver ISO-längder', () => {
@@ -81,5 +81,25 @@ describe('PS Family-tider', () => {
     // Det som hände familjen: målet skickades och lades till (1 h + 2 h = 3 h).
     expect(tolkaSvar('absolut', 3600, 7200, 10800)).toEqual({ ok: false, annatSatt: true });
     expect(tolkaSvar('delta', 3600, 7200, 5400)).toEqual({ ok: false, annatSatt: false });
+  });
+
+  it('vakten: varnar vid fem minuter kvar och vaknar då', () => {
+    const now = Date.parse('2026-12-20T15:00:00Z');
+    // 1 h gräns, 40 min räknat av Sony för 2 min sedan: 18 min kvar, varning om 13 min (men tittar igen om 3).
+    const a = vaktLage({ now, limSek: 3600, anvSek: 2400, uppdaterad: now - 120_000, sedan: now - 600_000 });
+    expect(a.kvar).toBe(1080);
+    expect(a.varna).toBe(false);
+    expect(a.om).toBe(180_000);
+    // 7 min kvar: vaknar exakt när fem återstår.
+    const b = vaktLage({ now, limSek: 3600, anvSek: 3180, uppdaterad: now, sedan: now - 600_000 });
+    expect(b.om).toBe(120_000);
+    // 5 min 20 s kvar: varna.
+    expect(vaktLage({ now, limSek: 3600, anvSek: 3280, uppdaterad: now, sedan: null }).varna).toBe(true);
+    // Sonys siffra är äldre än när barnet började: räknar från start.
+    expect(vaktLage({ now, limSek: 3600, anvSek: 1800, uppdaterad: now - 3600_000, sedan: now - 1500_000 }).kvar).toBe(300);
+    // Slut eller obegränsat: ingen varning.
+    expect(vaktLage({ now, limSek: 3600, anvSek: 3600, uppdaterad: now, sedan: now }).varna).toBe(false);
+    expect(vaktLage({ now, limSek: null, anvSek: 0, sedan: now }).varna).toBe(false);
+    expect(vaktLage({ now, limSek: 3600, anvSek: 0, uppdaterad: now, sedan: now }).om).toBe(180_000);
   });
 });

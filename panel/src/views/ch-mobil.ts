@@ -43,6 +43,8 @@ export class ChMobil extends LitElement {
   people: PlatsPerson[] = [];
   me = localStorage.getItem(ME_KEY) ?? '';
   psOn = false;
+  /** Barnet en speltidsnotis gällde. */
+  psFokus = '';
   data: LarmServer | null = null;
   error = '';
   /** Vad koden ska användas till. */
@@ -102,6 +104,18 @@ export class ChMobil extends LitElement {
     super.connectedCallback();
     const m = location.hash.match(/[?&]h=([0-9a-f]+)/);
     if (m) this.open = m[1];
+    // Från en speltidsnotis: visa det barnet först och scrolla dit.
+    const ps = location.hash.match(/[?&]ps=([^&]+)/);
+    if (ps) {
+      this.psFokus = decodeURIComponent(ps[1]);
+      let n = 0;
+      const go = () => {
+        const el = this.renderRoot?.querySelector('#speltid');
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        else if (n++ < 10) window.setTimeout(go, 400);
+      };
+      window.setTimeout(go, 300);
+    }
     void this.load();
     this.timer = window.setInterval(() => void this.load(), 5000);
     void this.checkPush();
@@ -276,7 +290,7 @@ export class ChMobil extends LitElement {
       <h2 class="sec">Resa</h2>
       <ch-resa phone></ch-resa>
 
-      ${this.psOn ? html`<h2 class="sec">Speltid</h2><section class="card"><ch-spel compact hideoff .vem=${this.name || 'Telefonen'}></ch-spel></section>` : nothing}
+      ${this.psOn ? html`<h2 class="sec" id="speltid">Speltid</h2><section class="card"><ch-spel compact hideoff .fokus=${this.psFokus} .vem=${this.name || 'Telefonen'}></ch-spel></section>` : nothing}
 
       ${d?.events.length
         ? html`<section class="card">

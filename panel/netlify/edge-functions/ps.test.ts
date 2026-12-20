@@ -8,11 +8,15 @@ vi.mock('@netlify/blobs', () => ({
   getStore: () => ({
     get: async (k: string) => (mem.has(k) ? structuredClone(mem.get(k)) : null),
     setJSON: async (k: string, v: unknown) => void mem.set(k, structuredClone(v)),
+    set: async (k: string, v: unknown) => void mem.set(k, v),
     delete: async (k: string) => void mem.delete(k),
   }),
 }));
 
-const sony = { satt: 'delta' as 'delta' | 'absolut', schema: 3600, once: null as number | null, skickat: [] as string[], kvart: false, spelat: 0, uppdaterad: '' };
+const pushes: { data: Record<string, unknown>; urgent: boolean }[] = [];
+vi.mock('./larm.ts', () => ({ pushTo: async (_o: string, data: Record<string, unknown>, _p: unknown, urgent: boolean) => (pushes.push({ data, urgent }), 1) }));
+
+const sony = { satt: 'delta' as 'delta' | 'absolut', schema: 3600, once: null as number | null, skickat: [] as string[], kvart: false, spelat: 0, uppdaterad: '', spelar: '' };
 
 function playtime() {
   const now = new Date();
@@ -36,7 +40,8 @@ const sonyFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const ok = (data: unknown) => new Response(JSON.stringify({ data }), { status: 200, headers: { 'content-type': 'application/json' } });
   if (b.operationName === 'ohanaGetFamilyMembers') return ok({ familyMembers: [{ id: 'm1', identity: { familyRole: 'CHILD', accountId: 'a1', onlineId: 'hjalmarud' } }] });
   if (b.operationName === 'ohanaGetPlaytimeLimitData') return ok({ familyMember: { playtime: playtime() } });
-  if (b.operationName === 'ohanaGetChildPresences') return ok({ childPresences: [] });
+  if (b.operationName === 'ohanaGetChildPresences')
+    return ok({ childPresences: [{ accountId: 'a1', onlineStatus: sony.spelar ? 'online' : 'offline', ...(sony.spelar ? { nowPlayingTitle: { title: { name: sony.spelar, platform: 'PS5' } } } : {}) }] });
   if (b.operationName === 'updateTodaysPlaytimeLimit') {
     const v = String(b.variables.playtimeDurationChange);
     sony.skickat.push(v);
@@ -65,7 +70,8 @@ describe('speltid mot Sony', () => {
     vi.setSystemTime(new Date(2026, 11, 20, 15, 0));
     mem.clear();
     mem.set('auth', { access: 'a', accessExp: Date.now() + 3600_000, refresh: 'r', refreshExp: Date.now() + 1e9, saved: Date.now() });
-    Object.assign(sony, { satt: 'delta', schema: 3600, once: null, skickat: [], kvart: false, spelat: 0, uppdaterad: '' });
+    Object.assign(sony, { satt: 'delta', schema: 3600, once: null, skickat: [], kvart: false, spelat: 0, uppdaterad: '', spelar: '' });
+    pushes.length = 0;
     vi.stubGlobal('fetch', sonyFetch);
   });
   afterEach(() => {
@@ -169,5 +175,80 @@ describe('speltid mot Sony', () => {
     const big = await handler(new Request('https://x/ps/tid', { method: 'POST', body: JSON.stringify({ memberId: 'm1', accountId: 'a1', minuter: 500 }) }));
     expect(big.status).toBe(400);
     expect(sony.skickat).toEqual([]);
+  });
+
+  async function tick() {
+    const { psTick } = await import('./ps');
+    const p = psTick('https://hem');
+    let done = false;
+    void p.then(() => (done = true));
+    while (!done) await vi.advanceTimersByTimeAsync(1500);
+    return p;
+  }
+
+  it('vakten: push vid fem minuter kvar, en gång, med +30 och +1 h', async () => {
+    sony.spelar = 'Fortnite';
+    sony.spelat = 3600 - 20 * 60;
+    sony.uppdaterad = new Date().toISOString();
+    const t0 = Date.now();
+    const n1 = await tick();
+    expect(pushes).toEqual([]);
+    expect(n1! - Date.now()).toBeLessThanOrEqual(180_000);
+    // Sony räknar om: 5 min kvar.
+    sony.spelat = 3600 - 5 * 60;
+    sony.uppdaterad = new Date().toISOString();
+    await tick();
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0].urgent).toBe(true);
+    expect(pushes[0].data.title).toBe('hjalmarud: 5 min kvar');
+    expect(pushes[0].data.body).toMatch(/Spelar Fortnite/);
+    expect(pushes[0].data.actions).toEqual([{ action: 'ps30', title: '+30 min' }, { action: 'ps60', title: '+1 h' }]);
+    expect(pushes[0].data.ps).toEqual({ memberId: 'm1', accountId: 'a1' });
+    expect(pushes[0].data.url).toBe('/#/mobil?ps=m1');
+    // Inte igen för samma gräns.
+    await tick();
+    expect(pushes).toHaveLength(1);
+    // Föräldern ger +30 från notisen; när de fem sista minuterna kommer igen varnas det igen.
+    const r = await post({ minuter: 30, vem: 'Telefonen (notis)' });
+    expect(r.ok).toBe(true);
+    expect(sony.once).toBe(5400);
+    sony.spelat = 5400 - 4 * 60;
+    sony.uppdaterad = new Date().toISOString();
+    await tick();
+    expect(pushes).toHaveLength(2);
+    expect(pushes[1].data.title).toBe('hjalmarud: 4 min kvar');
+    expect(Date.now() - t0).toBeGreaterThan(0);
+  });
+
+  it('vakten: ingen push när barnet inte spelar, och servern ser när spelet börjar', async () => {
+    sony.spelat = 3600 - 4 * 60;
+    const n = await tick();
+    expect(pushes).toEqual([]);
+    expect(n! - Date.now()).toBeGreaterThan(4 * 60_000);
+    sony.spelar = 'FC 26';
+    sony.spelat = 1800;
+    sony.uppdaterad = new Date(Date.now() - 3600_000).toISOString();
+    await tick();
+    const { default: handler } = await import('./ps');
+    const p = handler(new Request('https://x/ps/barn?farsk'));
+    let done = false;
+    void p.then(() => (done = true));
+    while (!done) await vi.advanceTimersByTimeAsync(1500);
+    const barn = (await (await p).json()) as { barn: { sedan?: number }[] };
+    expect(barn.barn[0].sedan).toBeTypeOf('number');
+    // Efter 25 minuters spel utan att Sony räknat om: 5 min kvar räknat från start.
+    await vi.advanceTimersByTimeAsync(25 * 60_000);
+    await tick();
+    expect(pushes).toHaveLength(1);
+  });
+
+  it('vakten är av när familjen har slagit av den', async () => {
+    const { default: handler } = await import('./ps');
+    await handler(new Request('https://x/ps/varna', { method: 'PUT', body: JSON.stringify({ pa: false }) }));
+    sony.spelar = 'Fortnite';
+    sony.spelat = 3600 - 5 * 60;
+    expect(await tick()).toBeNull();
+    expect(pushes).toEqual([]);
+    expect(await (await handler(new Request('https://x/ps/varna'))).json()).toMatchObject({ pa: false });
   });
 });

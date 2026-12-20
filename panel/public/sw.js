@@ -4,7 +4,7 @@
 // - Panelens server (/st, /defa, /plats, /kia, /larm, /spotify, /hem, kodspärren) och allt annat (elpris, väder, Claude,
 //   Home Assistant): rörs aldrig. Livesvar får inte sparas – v1 sparade dem av misstag,
 //   så en gammal "inte inloggat" kunde visas för alltid.
-const CACHE = 'claude-home-v9';
+const CACHE = 'claude-home-v10';
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['./', './index.html', './manifest.webmanifest'])).then(() => self.skipWaiting()));
@@ -24,7 +24,7 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== self.location.origin && !fonts) return;
   if (url.pathname.includes('/api/')) return;
   // Bara appens egna filer cachas; svar från panelens server alltid färska.
-  if (url.origin === self.location.origin && /^\/(st|defa|plats|kia|larm|spotify|hem)(\/|$)/.test(url.pathname)) return;
+  if (url.origin === self.location.origin && /^\/(st|defa|plats|kia|larm|spotify|hem|ps)(\/|$)/.test(url.pathname)) return;
   const own = url.origin === self.location.origin;
   const isFile = !own || /\.(js|css|woff2?|png|svg|webmanifest|ico|json)$/.test(url.pathname) || req.mode === 'navigate';
   if (!isFile) return;
@@ -69,17 +69,47 @@ self.addEventListener('push', (e) => {
     self.registration.showNotification(d.title || 'Claude Home', {
       body: d.body || '',
       tag: d.tag,
-      data: { url: d.url || '/#/mobil' },
+      data: { url: d.url || '/#/mobil', ps: d.ps || null },
+      // Speltid: +30 min och +1 h direkt i notisen (där telefonen visar knappar).
+      actions: Array.isArray(d.actions) ? d.actions.slice(0, 2) : [],
       icon: '/icons/icon-192.png',
       badge: '/icons/icon-192.png',
-      requireInteraction: /larm|rörelse|här är jag|väckar/i.test(d.title || ''),
+      requireInteraction: /larm|rörelse|här är jag|väckar/i.test(d.title || '') || !!d.ps,
     }),
   );
 });
 
+/** Ge speltid från notisen. Svaret (eller felet) visas som en ny notis. */
+async function geTid(ps, minuter) {
+  let title = 'Speltid';
+  let body = '';
+  try {
+    const res = await fetch('/ps/tid', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ memberId: ps.memberId, accountId: ps.accountId, minuter, vem: 'Telefonen (notis)' }),
+    });
+    const d = await res.json().catch(() => null);
+    if (!d) throw new Error('Öppna appen och logga in med koden, och prova igen.');
+    if (!res.ok) throw new Error(d.error || `Servern svarade ${res.status}.`);
+    title = d.ok ? 'Speltid given' : 'Speltid: kontrollera';
+    body = d.entry && d.entry.text ? d.entry.text : '';
+  } catch (err) {
+    title = 'Speltiden ändrades inte';
+    body = (err && err.message) || 'Ingen kontakt med panelen.';
+  }
+  return self.registration.showNotification(title, { body, tag: 'ps-svar-' + ps.memberId, icon: '/icons/icon-192.png', badge: '/icons/icon-192.png', data: { url: '/#/mobil?ps=' + encodeURIComponent(ps.memberId) } });
+}
+
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  const url = (e.notification.data && e.notification.data.url) || '/#/mobil';
+  const data = e.notification.data || {};
+  if (data.ps && (e.action === 'ps30' || e.action === 'ps60')) {
+    e.waitUntil(geTid(data.ps, e.action === 'ps30' ? 30 : 60));
+    return;
+  }
+  const url = data.url || '/#/mobil';
   e.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
       for (const c of list) {

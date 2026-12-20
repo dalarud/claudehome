@@ -15,9 +15,14 @@
 //   POST   /ps/tid {memberId, accountId, minuter, vem}   (+/- i kvartar) → { ok, entry, barn }
 //   POST   /ps/tid {memberId, accountId, satt, vem}      (ångra: sätt tillbaka)
 //   GET    /ps/logg?efter=ms         → ändringar för panelens Dagbok
+//   GET/PUT /ps/varna {pa}           → push till telefonerna när fem minuter är kvar
+//
+// Vakten (psTick) körs av serverns schema: var femte minut ser den vem som spelar,
+// och medan någon spelar räknar den ut när fem minuter är kvar och vaknar då.
 
 import { getStore } from '@netlify/blobs';
-import { MIN_LIMIT, avrundatTillKvart, nextLimit, sonyVarde, todayLimit, tolkaSvar, usedToday, type Child, type Playtime, type SonySatt } from '../lib/ps';
+import { pushTo } from './larm.ts';
+import { MIN_LIMIT, VARNA_SEK, avrundatTillKvart, dagSthlm, nextLimit, vaktLage, sonyVarde, todayLimit, tolkaSvar, usedToday, type Child, type Playtime, type SonySatt } from '../lib/ps';
 
 const AUTHORIZE = 'https://ca.account.sony.com/api/authz/v3/oauth/authorize';
 const TOKEN = 'https://ca.account.sony.com/api/authz/v3/oauth/token';
@@ -174,11 +179,14 @@ async function children(): Promise<Child[]> {
   if (!ms.length) return [];
   const pres = await gql<{ childPresences?: Record<string, any>[] }>('ohanaGetChildPresences', { accountIds: ms.map((m) => m.accountId), includeNowPlaying: true }).catch(() => ({ childPresences: [] }));
   const out: Child[] = [];
+  const vakt = await vaktState();
   for (const m of ms) {
     const p = pres.childPresences?.find((x) => String(x.accountId) === m.accountId);
     let fel: string | undefined;
     const pt = await playtime(m.accountId).catch((e: Error) => ((fel = e.message), null));
-    out.push(buildChild(m, p, pt, fel));
+    const c = buildChild(m, p, pt, fel);
+    const sedan = vakt[m.memberId]?.sedan;
+    out.push(c.spelar && sedan ? { ...c, sedan } : c);
   }
   return out;
 }
@@ -269,12 +277,109 @@ async function cachedChildren(fresh: boolean, snabb = false): Promise<{ barn: Ch
   return v;
 }
 
+
+// ---- vakten: push när fem minuter är kvar ----------------------------------
+
+interface VaktBarn { sedan: number | null; varnad?: { dag: string; grans: number } }
+type Vakt = Record<string, VaktBarn>;
+const vaktState = async () => ((await store().get('vakt', { type: 'json' })) as Vakt | null) ?? {};
+const varnaPa = async () => (((await store().get('varna', { type: 'json' })) as { pa?: boolean } | null)?.pa ?? true);
+
+type Scheduler = (at: number | null) => Promise<void>;
+const scheduler = () => (globalThis as unknown as { __psSchedule?: Scheduler }).__psSchedule;
+
+/**
+ * Ett varv av vakten. Ser vem som spelar; för den som spelar hämtas speltiden och räknas
+ * fram vad som är kvar just nu. Vid fem minuter kvar går en push till telefonerna, med
+ * knappar för +30 min och +1 h. Svarar när vakten ska köras nästa gång (ms), eller null.
+ */
+export async function psTick(origin?: string): Promise<number | null> {
+  const a = (await store().get('auth', { type: 'json' })) as Auth | null;
+  if (!a || Date.now() > a.refreshExp || !(await varnaPa())) return null;
+  const from = origin ?? String((await store().get('origin', { type: 'text' })) ?? '');
+  const now = Date.now();
+  const ms = await members();
+  if (!ms.length) return now + 5 * 60_000;
+  const pres = await gql<{ childPresences?: Record<string, any>[] }>('ohanaGetChildPresences', { accountIds: ms.map((m) => m.accountId), includeNowPlaying: true });
+  const vakt = await vaktState();
+  let om = 5 * 60_000;
+  for (const m of ms) {
+    const p = pres.childPresences?.find((x) => String(x.accountId) === m.accountId);
+    const titel = p?.nowPlayingTitle?.title?.name as string | undefined;
+    const v: VaktBarn = vakt[m.memberId] ?? { sedan: null };
+    vakt[m.memberId] = v;
+    if (!titel) {
+      v.sedan = null;
+      continue;
+    }
+    v.sedan ??= now;
+    const pt = await playtime(m.accountId).catch(() => null);
+    if (!pt) continue;
+    const lim = todayLimit(pt, now).sec;
+    const upp = Date.parse(pt.history?.lastUpdatedDate ?? '');
+    const l = vaktLage({ now, limSek: lim, anvSek: usedToday(pt, now), uppdaterad: Number.isFinite(upp) ? upp : undefined, sedan: v.sedan });
+    om = Math.min(om, l.om);
+    const dag = dagSthlm(now);
+    if (l.varna && lim !== null && !(v.varnad?.dag === dag && v.varnad.grans === lim)) {
+      v.varnad = { dag, grans: lim };
+      const min = Math.max(1, Math.round((l.kvar ?? VARNA_SEK) / 60));
+      await pushTo(
+        from,
+        {
+          title: `${m.namn}: ${min} min kvar`,
+          body: `Spelar ${titel}. Ge mer tid med knapparna, eller låt det ta slut.`,
+          url: `/#/mobil?ps=${encodeURIComponent(m.memberId)}`,
+          tag: `ps-${m.memberId}`,
+          actions: [
+            { action: 'ps30', title: '+30 min' },
+            { action: 'ps60', title: '+1 h' },
+          ],
+          ps: { memberId: m.memberId, accountId: m.accountId },
+        },
+        null,
+        true,
+      ).catch(() => 0);
+    }
+  }
+  await store().setJSON('vakt', vakt);
+  return Date.now() + om;
+}
+
+/** Se till att vakten är igång (anropas vid varje besök på /ps). */
+async function vaktIgang(): Promise<void> {
+  const sch = scheduler();
+  if (!sch) return;
+  const next = (await store().get('vaktNasta', { type: 'json' })) as number | null;
+  if (!next || next < Date.now() - 60_000) {
+    await store().setJSON('vaktNasta', Date.now() + 5_000);
+    await sch(Date.now() + 5_000);
+  }
+}
+
+/** Planera nästa varv (anropas av schemat efter psTick). */
+export async function vaktPlanerad(at: number | null): Promise<void> {
+  if (at) await store().setJSON('vaktNasta', at);
+  else await store().delete('vaktNasta');
+}
+
 const minText = (m: number | null) => (m === null ? 'obegränsat' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`);
 
 async function handle(req: Request): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname.replace(/^\/ps/, '').replace(/\/+$/, '') || '/';
 
+  if ((await store().get('origin', { type: 'text' })) !== url.origin) await store().set('origin', url.origin);
+  if (path === '/varna' && req.method === 'GET') return json({ pa: await varnaPa(), nasta: (await store().get('vaktNasta', { type: 'json' })) ?? null });
+  if (path === '/varna' && req.method === 'PUT') {
+    const b = (await req.json().catch(() => ({}))) as { pa?: boolean };
+    await store().setJSON('varna', { pa: b.pa !== false });
+    if (b.pa !== false) {
+      await store().delete('vaktNasta');
+      await vaktIgang();
+    }
+    return json({ pa: b.pa !== false });
+  }
+  if (path !== '/nyckel') await vaktIgang().catch(() => undefined);
   if (path === '/status') {
     const a = (await store().get('auth', { type: 'json' })) as Auth | null;
     return json({ configured: !!a, refreshExp: a?.refreshExp ?? null, expired: !!a && Date.now() > a.refreshExp });
@@ -286,6 +391,8 @@ async function handle(req: Request): Promise<Response> {
     const a = await login(npsso);
     await store().setJSON('auth', a);
     await store().delete('barn');
+    await store().delete('vaktNasta');
+    await vaktIgang().catch(() => undefined);
     await store().delete('medlemmar');
     try {
       const ms = await members();

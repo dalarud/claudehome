@@ -208,6 +208,11 @@ describe('exakt tid kvar', () => {
     expect(kvarNu(c, t0 + 90_000, t0)).toBe(1710);
   });
 
+  it('servern vet när barnet började spela: räknar därifrån när Sonys siffra är äldre', () => {
+    const c = kid({ kvarSek: 1800, spelar: { titel: 'FC 26', plattform: 'PS5' }, uppdaterad: t0 - 3600_000, sedan: t0 - 300_000 });
+    expect(kvarNu(c, t0, t0)).toBe(1500);
+  });
+
   it('aldrig under noll, och obegränsat förblir obegränsat', () => {
     expect(kvarNu(kid({ kvarSek: 30, spelar: { titel: 'x', plattform: '' } }), t0 + 120_000, t0)).toBe(0);
     expect(kvarNu(kid({ kvarSek: null, kvarMin: null }), t0, t0)).toBeNull();
