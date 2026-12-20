@@ -17,7 +17,7 @@
 //   GET    /ps/logg?efter=ms         → ändringar för panelens Dagbok
 
 import { getStore } from '@netlify/blobs';
-import { nextLimit, sonyVarde, todayLimit, tolkaSvar, usedToday, type Child, type Playtime, type SonySatt } from '../lib/ps';
+import { MIN_LIMIT, avrundatTillKvart, nextLimit, sonyVarde, todayLimit, tolkaSvar, usedToday, type Child, type Playtime, type SonySatt } from '../lib/ps';
 
 const AUTHORIZE = 'https://ca.account.sony.com/api/authz/v3/oauth/authorize';
 const TOKEN = 'https://ca.account.sony.com/api/authz/v3/oauth/token';
@@ -197,6 +197,9 @@ function buildChild(m: Member, p: Presence, pt: Playtime | null, fel?: string): 
     idag: lim.once,
     anvMin: Math.round(used / 60),
     kvarMin: lim.sec === null ? null : Math.max(0, Math.round((lim.sec - used) / 60)),
+    anvSek: used,
+    kvarSek: lim.sec === null ? null : Math.max(0, lim.sec - used),
+    ...(Number.isFinite(Date.parse(pt?.history?.lastUpdatedDate ?? '')) ? { uppdaterad: Date.parse(pt!.history!.lastUpdatedDate!) } : {}),
     slutAtgard: pt?.limitSettings?.onLimitReached,
     ...(fel ? { fel } : {}),
   };
@@ -243,6 +246,11 @@ async function setToday(memberId: string, accountId: string, mal: number): Promi
     rattat = true;
   }
   return { fore, efter, pt, rattat };
+}
+
+/** Hur fint panelen ändrar tiden, i minuter: 1, eller 15 om Sony har visat att den avrundar till kvartar. */
+async function steg(): Promise<number> {
+  return ((await store().get('steg', { type: 'json' })) as { steg?: number } | null)?.steg ?? 1;
 }
 
 /** Lägg in ett barn i det sparade läget, så att nästa hämtning går snabbt. */
@@ -314,7 +322,7 @@ async function handle(req: Request): Promise<Response> {
     const pres = await gql('ohanaGetChildPresences', { accountIds: ms.map((m) => m.accountId), includeNowPlaying: true }).catch((e: Error) => ({ fel: e.message }));
     return json({ nu: new Date().toISOString(), barn: out, presence: pres });
   }
-  if (path === '/barn' && req.method === 'GET') return json(await cachedChildren(url.searchParams.has('farsk'), url.searchParams.has('snabb')));
+  if (path === '/barn' && req.method === 'GET') return json({ ...(await cachedChildren(url.searchParams.has('farsk'), url.searchParams.has('snabb'))), steg: await steg() });
   if (path === '/logg' && req.method === 'GET') {
     const after = Number(url.searchParams.get('efter') ?? 0);
     const list = ((await store().get('logg', { type: 'json' })) ?? []) as Logg[];
@@ -331,8 +339,23 @@ async function handle(req: Request): Promise<Response> {
     // Utgå alltid från det Sony visar nu, och räkna fram dagens nya gräns.
     const pt0 = await playtime(accountId);
     const before = todayLimit(pt0).sec;
-    const mal = undo ? (b.satt === null ? (scheduleLimit(pt0) ?? 0) : Math.max(15 * 60, Math.round(Number(b.satt)) * 60)) : nextLimit(before, delta);
+    let st = await steg();
+    const mal = undo ? (b.satt === null ? (scheduleLimit(pt0) ?? 0) : Math.max(MIN_LIMIT, Math.round(Number(b.satt)) * 60)) : nextLimit(before, delta, st);
+    const ms0 = await members();
+    if (!undo && mal === before) {
+      // Inget att ändra (t.ex. +5 min när Sony räknar i kvartar): säg det, men skriv inget i loggen.
+      const m0 = ms0.find((x) => x.memberId === memberId);
+      const text = `${m0?.namn ?? 'Barnet'}: speltiden i dag är redan ${minText(Math.round(mal / 60))}.`;
+      const entry: Logg = { id: crypto.randomUUID(), at: Date.now(), text, vem: String(b.vem ?? 'Panelen').slice(0, 40), memberId, accountId, fore: Math.round(mal / 60), efter: Math.round(mal / 60), angra: Math.round(mal / 60) };
+      return json({ ok: true, entry, barn: m0 ? buildChild(m0, undefined, pt0) : undefined, steg: st });
+    }
     const r = await setToday(memberId, accountId, mal);
+    // Sony avrundade till hela kvartar: kom ihåg det, så att knapparna och nästa ändring räknar likadant.
+    const avrundat = avrundatTillKvart(r.fore, mal, r.efter);
+    if (avrundat && st !== 15) {
+      st = 15;
+      await store().setJSON('steg', { steg: 15, lart: Date.now() });
+    }
     const ms = await members();
     const m = ms.find((x) => x.memberId === memberId);
     const namn = m?.namn ?? 'Barnet';
@@ -340,9 +363,12 @@ async function handle(req: Request): Promise<Response> {
     const foreMin = before === null ? null : Math.round(before / 60);
     const malMin = Math.round(mal / 60);
     const efterMin = r.efter === null ? null : Math.round(r.efter / 60);
-    const blev = efterMin === malMin;
-    const text = !blev
-      ? `${namn}: speltiden skulle bli ${minText(malMin)} i dag, men Sony visar ${minText(efterMin)}. Kontrollera i PS Family-appen.`
+    const blev = efterMin === malMin || avrundat;
+    const liten = r.efter === r.fore && Math.abs(mal - (r.fore ?? 0)) < 450;
+    const text = avrundat
+      ? `${namn}: speltiden i dag ${(r.efter ?? 0) > (before ?? 0) ? 'ökad' : 'minskad'} från ${minText(foreMin)} till ${minText(efterMin)}. Sony räknar bara i hela kvartar, så panelen gör det också från och med nu.`
+      : !blev
+      ? `${namn}: speltiden skulle bli ${minText(malMin)} i dag, men Sony visar ${minText(efterMin)}.${liten ? ' Sony tar kanske bara emot hela kvartar; prova +15.' : ' Kontrollera i PS Family-appen.'}`
       : undo
         ? `${namn}: speltiden i dag återställd till ${minText(malMin)}${b.satt === null ? ' (veckoschemat)' : ''}.`
         : `${namn}: speltiden i dag ${delta > 0 ? 'ökad' : 'minskad'} från ${minText(foreMin)} till ${minText(malMin)}.${r.rattat ? ' (Panelen rättade hur den pratar med Sony.)' : ''}`;
@@ -351,7 +377,7 @@ async function handle(req: Request): Promise<Response> {
     await store().setJSON('logg', [...list, entry].slice(-50));
     const barn = m ? buildChild(m, undefined, r.pt) : undefined;
     if (barn) await patchCache(barn);
-    return json({ ok: blev, entry, barn });
+    return json({ ok: blev, entry, barn, steg: st });
   }
   return json({ error: 'Okänd adress.' }, 404);
 }

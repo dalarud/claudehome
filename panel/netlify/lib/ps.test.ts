@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatPt, nextLimit, parsePt, sonyVarde, todayLimit, tolkaSvar, usedToday } from './ps';
+import { avrundatTillKvart, formatPt, nextLimit, parsePt, sonyVarde, todayLimit, tolkaSvar, usedToday } from './ps';
 
 describe('PS Family-tider', () => {
   it('läser och skriver ISO-längder', () => {
@@ -35,13 +35,31 @@ describe('PS Family-tider', () => {
     expect(usedToday({ history: { usages: [{ duration: 'PT2H', dateTimeRange: { start: '2026-12-10T10:00:00Z' } }] } }, now)).toBe(0);
   });
 
-  it('ger och tar tid i kvartar, aldrig under en kvart', () => {
+  it('ger och tar tid på minuten, aldrig under fem minuter', () => {
     expect(nextLimit(3600, 30)).toBe(5400);
     expect(nextLimit(3600, -15)).toBe(2700);
-    expect(nextLimit(900, -15)).toBe(900);
+    expect(nextLimit(3600, 5)).toBe(3900);
+    expect(nextLimit(3600, -5)).toBe(3300);
+    expect(nextLimit(600, -15)).toBe(300);
     expect(nextLimit(null, 60)).toBe(3600);
-    expect(nextLimit(0, 15)).toBe(900);
-    expect(nextLimit(3700, 15)).toBe(4500);
+    expect(nextLimit(0, 5)).toBe(300);
+    expect(nextLimit(3630, 5)).toBe(3960);
+  });
+
+  it('i kvartar när Sony har visat att den avrundar', () => {
+    expect(nextLimit(3600, 15, 15)).toBe(4500);
+    expect(nextLimit(900, -15, 15)).toBe(900);
+    expect(nextLimit(3700, 15, 15)).toBe(4500);
+    expect(nextLimit(4500, 5, 15)).toBe(4500);
+  });
+
+  it('känner igen att Sony avrundade till kvartar', () => {
+    expect(avrundatTillKvart(3600, 4800, 4500)).toBe(true); // +20 min blev +15
+    expect(avrundatTillKvart(3600, 4800, 4800)).toBe(false); // som tänkt
+    expect(avrundatTillKvart(3600, 3900, 3600)).toBe(false); // ingen ändring: vet inte varför
+    expect(avrundatTillKvart(3600, 4800, 8400)).toBe(false); // något annat
+    expect(avrundatTillKvart(3000, 3300, 3600)).toBe(true); // +5 från 50 min blev 1 h
+    expect(avrundatTillKvart(null, 1200, 900)).toBe(true);
   });
 
   it('väljer veckoschemats rad för i dag, inte den första', () => {

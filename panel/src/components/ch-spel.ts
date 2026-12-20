@@ -1,5 +1,6 @@
 import { LitElement, css, html, nothing } from 'lit';
-import { PsClient, psMin, psNext, type PsChild } from '../data/ps';
+import { PsClient, kvarNu, kvarText, psMin, type PsChild } from '../data/ps';
+import { PsKo } from '../data/ps-ko';
 import { shared, tokens } from '../styles';
 
 /**
@@ -13,32 +14,33 @@ export class ChSpel extends LitElement {
     vem: {},
     compact: { type: Boolean },
     hideoff: { type: Boolean },
-    kids: { state: true },
     status: { state: true },
-    busy: { state: true },
-    msg: { state: true },
-    last: { state: true },
-    sending: { state: true },
+    tick: { state: true },
   };
   /** Vem som trycker (syns i Dagboken). */
   vem = 'Panelen';
   compact = false;
   /** Visa ingenting när PlayStation inte är kopplat (telefonen). */
   hideoff = false;
-  kids: PsChild[] = [];
   status: 'laddar' | 'av' | 'ok' | 'fel' = 'laddar';
-  busy = '';
-  msg = '';
-  last: { memberId: string; accountId: string; angra: number | null; text: string } | null = null;
-  /** Barn vars ändring är på väg till Sony. */
-  sending: Record<string, boolean> = {};
+  /** Ändras varje sekund medan någon spelar, så att nedräkningen syns. */
+  tick = 0;
+  private fel = '';
 
   private api = new PsClient();
+  private ko = new PsKo(
+    this.api,
+    () => {
+      if (this.ko?.failed) {
+        this.ko.failed = false;
+        void this.load(true);
+      }
+      this.requestUpdate();
+    },
+    () => this.vem,
+  );
   private timer?: number;
-  /** Tryck som inte skickats än (minuter per barn): flera snabba tryck blir en ändring. */
-  private queued = new Map<string, number>();
-  private flushTimers = new Map<string, number>();
-  private inflight = new Set<string>();
+  private clock?: number;
 
   static styles = [
     tokens,
@@ -59,8 +61,8 @@ export class ChSpel extends LitElement {
       .now.on { color: var(--ok); }
       .bar { height: 6px; border-radius: 3px; background: var(--surface2); overflow: hidden; }
       .bar span { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
-      .btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
-      .btns button { min-width: 64px; min-height: 48px; padding: 0 12px; border-radius: 14px; border: 1px solid var(--line); background: transparent; color: var(--text); font: inherit; font-size: 16px; font-variant-numeric: tabular-nums; cursor: pointer; }
+      .btns { display: flex; gap: 8px; margin-top: 4px; }
+      .btns button { flex: 1 1 0; min-width: 48px; max-width: 88px; min-height: 48px; padding: 0 6px; border-radius: 14px; border: 1px solid var(--line); background: transparent; color: var(--text); font: inherit; font-size: 16px; font-variant-numeric: tabular-nums; cursor: pointer; }
       .btns button.plus { background: var(--surface2); }
       .btns button:disabled { opacity: .4; cursor: default; }
       .muted { color: var(--text3); font-size: 15px; line-height: 1.45; }
@@ -73,17 +75,22 @@ export class ChSpel extends LitElement {
 
   connectedCallback(): void {
     super.connectedCallback();
+    this.ko.onSent = () => window.dispatchEvent(new CustomEvent('ch-ps'));
     void this.load();
     this.timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible' && this.status === 'ok' && !this.busy && !this.inflight.size && !this.queued.size) void this.load();
+      if (document.visibilityState === 'visible' && this.status === 'ok' && !this.ko.busy && !this.ko.pending()) void this.load();
     }, 60_000);
+    this.clock = window.setInterval(() => {
+      if (this.ko.kids.some((k) => k.spelar && k.gransMin)) this.tick++;
+    }, 1000);
   }
 
   disconnectedCallback(): void {
     super.disconnectedCallback();
     window.clearInterval(this.timer);
+    window.clearInterval(this.clock);
     // Tryck som väntar skickas ändå.
-    for (const id of [...this.queued.keys()]) void this.flush(id);
+    void this.ko.flushAll();
   }
 
   /** Visa det sparade läget direkt, och hämta färskt från Sony i bakgrunden. */
@@ -92,88 +99,22 @@ export class ChSpel extends LitElement {
       const st = await this.api.status();
       if (!st.configured || st.expired) {
         this.status = 'av';
-        this.msg = st.expired ? 'PlayStation-inloggningen har gått ut. Logga in igen under Kopplingar › PlayStation.' : '';
+        this.fel = st.expired ? 'PlayStation-inloggningen har gått ut. Logga in igen under Kopplingar › PlayStation.' : '';
         return;
       }
-      const first = await this.api.children(fresh, !fresh && !this.kids.length);
-      this.apply(first.barn);
+      const first = await this.api.children(fresh, !fresh && !this.ko.kids.length);
+      this.ko.apply(first.barn, first.at, first.steg);
       this.status = 'ok';
-      if (!fresh && Date.now() - first.at > 30_000) {
+      // Medan någon spelar hämtas färskt oftare, så att nedräkningen hålls rätt.
+      const gammal = Date.now() - first.at > (first.barn.some((k) => k.spelar) ? 20_000 : 30_000);
+      if (!fresh && gammal) {
         const next = await this.api.children(true);
-        if (!this.inflight.size && !this.queued.size) this.apply(next.barn);
+        this.ko.apply(next.barn, next.at, next.steg);
       }
     } catch (err) {
-      this.status = this.kids.length ? 'ok' : 'fel';
-      this.msg = (err as Error).message;
-    }
-  }
-
-  private apply(list: PsChild[]) {
-    this.kids = list;
-  }
-
-  /** Ett tryck: syns direkt, skickas efter en kort paus så att flera tryck blir en ändring. */
-  private tap(c: PsChild, min: number) {
-    this.msg = '';
-    this.queued.set(c.memberId, (this.queued.get(c.memberId) ?? 0) + min);
-    this.kids = this.kids.map((k) => {
-      if (k.memberId !== c.memberId) return k;
-      const gransMin = psNext(k.gransMin, min);
-      return { ...k, gransMin, idag: true, kvarMin: Math.max(0, gransMin - k.anvMin) };
-    });
-    window.clearTimeout(this.flushTimers.get(c.memberId));
-    this.flushTimers.set(c.memberId, window.setTimeout(() => void this.flush(c.memberId), 900));
-  }
-
-  private async flush(memberId: string) {
-    if (this.inflight.has(memberId)) return;
-    const min = this.queued.get(memberId) ?? 0;
-    this.queued.delete(memberId);
-    const c = this.kids.find((k) => k.memberId === memberId);
-    if (!c || !min) return;
-    this.inflight.add(memberId);
-    this.sending = { ...this.sending, [memberId]: true };
-    try {
-      const r = await this.api.change(c, min, this.vem);
-      this.last = { memberId: r.entry.memberId, accountId: r.entry.accountId, angra: r.entry.angra, text: r.entry.text };
-      if (!r.ok) this.msg = r.entry.text;
-      if (r.barn) this.mergeKid(r.barn);
-      window.dispatchEvent(new CustomEvent('ch-ps'));
-    } catch (err) {
-      this.msg = (err as Error).message;
-      void this.load(true);
-    } finally {
-      this.inflight.delete(memberId);
-      this.sending = { ...this.sending, [memberId]: false };
-      // Trycktes det mer medan ändringen var på väg: skicka det också.
-      if (this.queued.has(memberId)) void this.flush(memberId);
-    }
-  }
-
-  /** Läget från Sony efter en ändring (det som ännu väntar läggs ovanpå). */
-  private mergeKid(b: PsChild) {
-    const extra = this.queued.get(b.memberId) ?? 0;
-    this.kids = this.kids.map((k) => {
-      if (k.memberId !== b.memberId) return k;
-      const gransMin = extra ? psNext(b.gransMin, extra) : b.gransMin;
-      return { ...b, online: k.online, spelar: k.spelar, senast: k.senast, gransMin, kvarMin: gransMin === null ? null : Math.max(0, gransMin - b.anvMin) };
-    });
-  }
-
-  private async undo() {
-    const l = this.last;
-    if (!l) return;
-    this.busy = l.memberId;
-    try {
-      const r = await this.api.restore(l.memberId, l.accountId, l.angra, this.vem);
-      this.last = null;
-      if (r.barn) this.mergeKid(r.barn);
-      if (!r.ok) this.msg = r.entry.text;
-      window.dispatchEvent(new CustomEvent('ch-ps'));
-    } catch (err) {
-      this.msg = (err as Error).message;
-    } finally {
-      this.busy = '';
+      this.status = this.ko.kids.length ? 'ok' : 'fel';
+      this.ko.msg = (err as Error).message;
+      this.requestUpdate();
     }
   }
 
@@ -188,22 +129,29 @@ export class ChSpel extends LitElement {
         </div>
       </div>`;
     const lim = c.gransMin;
-    const left = c.kvarMin;
-    const pct = lim ? Math.min(100, (c.anvMin / lim) * 100) : 0;
-    const state = lim === null ? 'Obegränsat' : lim === 0 ? 'Spärrad i dag' : `${psMin(left ?? 0)} kvar`;
-    const busy = this.busy === c.memberId;
-    const skickar = this.sending[c.memberId] || this.queued.has(c.memberId);
+    const now = Date.now();
+    const left = kvarNu(c, now, this.ko.hamtad(c.memberId) || now);
+    const anv0 = c.anvSek ?? c.anvMin * 60;
+    const anv = lim ? Math.max(anv0, lim * 60 - (left ?? 0)) : anv0;
+    const pct = lim ? Math.min(100, Math.max(0, (anv / (lim * 60)) * 100)) : 0;
+    const live = !!c.spelar && !!lim;
+    const state = lim === null ? 'Obegränsat' : lim === 0 ? 'Spärrad i dag' : left === 0 ? 'Slut i dag' : `${kvarText(left ?? 0, live || (left ?? 0) < 600)} kvar`;
+    const busy = this.ko.busy === c.memberId;
+    const skickar = this.ko.pending(c.memberId);
+    const steg = this.ko.steg;
+    const sma = steg > 1 ? 15 : 5;
+    const knappar = this.compact ? [-sma, sma, 15, 30] : [-sma, sma, 15, 30, 60];
+    const lbl = (m: number) => (m < 0 ? `Ta bort ${-m} minuter` : m === 60 ? 'Ge en timme till' : `Ge ${m} minuter till`);
     return html`<div class="kid">
       <div class="av" aria-hidden="true">${c.bild ? html`<img src=${c.bild} alt="" referrerpolicy="no-referrer" />` : c.namn.charAt(0).toUpperCase()}${c.online ? html`<i></i>` : nothing}</div>
       <div class="body">
-        <div class="name"><b>${c.namn}</b><span class="left ${left !== null && left <= 15 ? 'low' : ''}">${state}${skickar ? html` <span class="sending">· skickas</span>` : nothing}</span></div>
-        <div class="now ${c.spelar ? 'on' : ''}">${c.spelar ? `Spelar ${c.spelar.titel}` : c.online ? 'Online' : 'Inte online'}${lim ? ` · ${psMin(c.anvMin)} av ${psMin(lim)} i dag${c.idag ? ' (ändrat i dag)' : ''}` : c.anvMin ? ` · ${psMin(c.anvMin)} i dag` : ''}</div>
+        <div class="name"><b>${c.namn}</b><span class="left ${left !== null && left <= 15 * 60 ? 'low' : ''}" aria-live=${live ? 'off' : 'polite'}>${state}${skickar ? html` <span class="sending">· skickas</span>` : nothing}</span></div>
+        <div class="now ${c.spelar ? 'on' : ''}">${c.spelar ? `Spelar ${c.spelar.titel}` : c.online ? 'Online' : 'Inte online'}${lim ? ` · ${psMin(Math.round(anv / 60))} av ${psMin(lim)} i dag${c.idag ? ' (ändrat i dag)' : ''}` : c.anvMin ? ` · ${psMin(c.anvMin)} i dag` : ''}</div>
         ${lim ? html`<div class="bar" aria-hidden="true"><span style="width:${pct}%"></span></div>` : nothing}
         <div class="btns" role="group" aria-label=${`Speltid för ${c.namn}`}>
-          <button ?disabled=${busy || !lim || lim <= 15} @click=${() => this.tap(c, -15)} aria-label="Ta bort en kvart">−15</button>
-          <button class="plus" ?disabled=${busy} @click=${() => this.tap(c, 15)} aria-label="Ge en kvart till">+15</button>
-          <button class="plus" ?disabled=${busy} @click=${() => this.tap(c, 30)} aria-label="Ge en halvtimme till">+30</button>
-          ${this.compact ? nothing : html`<button class="plus" ?disabled=${busy} @click=${() => this.tap(c, 60)} aria-label="Ge en timme till">+60</button>`}
+          ${[...new Set(knappar)].map(
+            (m) => html`<button class=${m > 0 ? 'plus' : ''} ?disabled=${busy || (m < 0 && (!lim || lim <= Math.max(5, steg)))} @click=${() => this.ko.tap(c.memberId, m)} aria-label=${lbl(m)}>${m < 0 ? `−${-m}` : `+${m}`}</button>`,
+          )}
         </div>
       </div>
     </div>`;
@@ -212,12 +160,13 @@ export class ChSpel extends LitElement {
   render() {
     if (this.status === 'laddar') return html`<span class="muted">Hämtar från PlayStation …</span>`;
     if (this.status === 'av' && this.hideoff) return nothing;
-    if (this.status === 'av') return html`<span class="muted">${this.msg || 'Koppla PlayStation under Kopplingar för att se och ändra barnens speltid.'}</span>`;
-    if (this.status === 'fel') return html`<span class="err">${this.msg}</span>`;
+    if (this.status === 'av') return html`<span class="muted">${this.fel || 'Koppla PlayStation under Kopplingar för att se och ändra barnens speltid.'}</span>`;
+    if (this.status === 'fel') return html`<span class="err">${this.ko.msg}</span>`;
+    const { kids, last, msg, busy } = this.ko;
     return html`<div class="list">
-      ${this.kids.length ? this.kids.map((c) => this.kid(c)) : html`<span class="muted">Inga barnkonton i PlayStation-familjen.</span>`}
-      ${this.last ? html`<div class="done"><span>${this.last.text}</span><button class="btn2 small" ?disabled=${!!this.busy} @click=${() => this.undo()}>Ångra</button></div>` : nothing}
-      ${this.msg ? html`<span class="err">${this.msg}</span>` : nothing}
+      ${kids.length ? kids.map((c) => this.kid(c)) : html`<span class="muted">Inga barnkonton i PlayStation-familjen.</span>`}
+      ${last ? html`<div class="done"><span>${last.text}</span><button class="btn2 small" ?disabled=${!!busy || this.ko.pending(last.memberId)} @click=${() => void this.ko.undo()}>Ångra</button></div>` : nothing}
+      ${msg && msg !== last?.text ? html`<span class="err">${msg}</span>` : nothing}
       <span class="muted">Ändringen gäller bara i dag. Veckoschemat i PS Family är som förut.</span>
     </div>`;
   }

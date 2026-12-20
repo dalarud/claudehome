@@ -12,7 +12,7 @@ vi.mock('@netlify/blobs', () => ({
   }),
 }));
 
-const sony = { satt: 'delta' as 'delta' | 'absolut', schema: 3600, once: null as number | null, skickat: [] as string[] };
+const sony = { satt: 'delta' as 'delta' | 'absolut', schema: 3600, once: null as number | null, skickat: [] as string[], kvart: false, spelat: 0, uppdaterad: '' };
 
 function playtime() {
   const now = new Date();
@@ -27,7 +27,7 @@ function playtime() {
         { duration: formatPt(sony.schema), recurrence: 'WEEKLY', nextDateTimeRange: { start, end } },
       ],
     },
-    history: { usages: [] },
+    history: { usages: sony.spelat ? [{ duration: formatPt(sony.spelat), dateTimeRange: { start, end } }] : [], ...(sony.uppdaterad ? { lastUpdatedDate: sony.uppdaterad } : {}) },
   };
 }
 
@@ -40,8 +40,10 @@ const sonyFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (b.operationName === 'updateTodaysPlaytimeLimit') {
     const v = String(b.variables.playtimeDurationChange);
     sony.skickat.push(v);
-    const sec = parsePt(v);
-    if (sec === 0) sony.once = null;
+    // Ett Sony som bara tar emot hela kvartar avrundar det som skickas.
+    const sec = sony.kvart ? Math.round(parsePt(v) / 900) * 900 : parsePt(v);
+    if (parsePt(v) === 0) sony.once = null;
+    else if (sec === 0) return ok({ updateTodaysPlaytimeLimit: { success: true } });
     else sony.once = sony.satt === 'absolut' ? sec : (sony.once ?? sony.schema) + sec;
     return ok({ updateTodaysPlaytimeLimit: { success: true } });
   }
@@ -54,7 +56,7 @@ async function post(body: Record<string, unknown>) {
   let done = false;
   void p.then(() => (done = true));
   while (!done) await vi.advanceTimersByTimeAsync(1500);
-  return (await p).json() as Promise<{ ok: boolean; entry: { text: string; angra: number | null }; barn?: { gransMin: number } }>;
+  return (await p).json() as Promise<{ ok: boolean; entry: { text: string; angra: number | null }; barn?: { gransMin: number; kvarSek?: number | null; anvSek?: number; uppdaterad?: number }; steg?: number }>;
 }
 
 describe('speltid mot Sony', () => {
@@ -63,7 +65,7 @@ describe('speltid mot Sony', () => {
     vi.setSystemTime(new Date(2026, 11, 20, 15, 0));
     mem.clear();
     mem.set('auth', { access: 'a', accessExp: Date.now() + 3600_000, refresh: 'r', refreshExp: Date.now() + 1e9, saved: Date.now() });
-    Object.assign(sony, { satt: 'delta', schema: 3600, once: null, skickat: [] });
+    Object.assign(sony, { satt: 'delta', schema: 3600, once: null, skickat: [], kvart: false, spelat: 0, uppdaterad: '' });
     vi.stubGlobal('fetch', sonyFetch);
   });
   afterEach(() => {
@@ -107,5 +109,65 @@ describe('speltid mot Sony', () => {
     expect(sony.once).toBe(3600);
     expect(u.ok).toBe(true);
     expect(u.entry.text).toMatch(/återställd till 1 h \(veckoschemat\)/);
+  });
+
+  it('ger på minuten: +5 min blir 1 h 5 min och kvar räknas i sekunder', async () => {
+    sony.spelat = 40 * 60 + 30;
+    sony.uppdaterad = '2026-12-20T13:55:00.000Z';
+    const r = await post({ minuter: 5 });
+    expect(sony.skickat).toEqual(['PT5M']);
+    expect(sony.once).toBe(3900);
+    expect(r.ok).toBe(true);
+    expect(r.steg).toBe(1);
+    expect(r.entry.text).toBe('hjalmarud: speltiden i dag ökad från 1 h till 1 h 5 min.');
+    expect(r.barn?.kvarSek).toBe(3900 - 2430);
+    expect(r.barn?.anvSek).toBe(2430);
+    expect(r.barn?.uppdaterad).toBe(Date.parse('2026-12-20T13:55:00.000Z'));
+  });
+
+  it('−5 min och udda minuter går också, aldrig under fem minuter', async () => {
+    await post({ minuter: -5 });
+    expect(sony.skickat).toEqual(['-PT5M']);
+    expect(sony.once).toBe(3300);
+    sony.skickat = [];
+    const r = await post({ minuter: -240 });
+    expect(sony.once).toBe(300);
+    expect(r.entry.text).toMatch(/till 5 min\./);
+  });
+
+  it('om Sony avrundar till kvartar lär sig panelen det och räknar i kvartar sedan', async () => {
+    sony.kvart = true;
+    const r = await post({ minuter: 20 });
+    expect(sony.skickat).toEqual(['PT20M']);
+    expect(sony.once).toBe(4500);
+    expect(r.ok).toBe(true);
+    expect(r.steg).toBe(15);
+    expect(r.entry.text).toMatch(/från 1 h till 1 h 15 min\. Sony räknar bara i hela kvartar/);
+    sony.skickat = [];
+    const r2 = await post({ minuter: 5 });
+    // Med kvartar blir +5 från 1 h 15 min avrundat till 1 h 15 min: inget att skicka.
+    expect(sony.skickat).toEqual([]);
+    expect(r2.steg).toBe(15);
+    expect(r2.entry.text).toBe('hjalmarud: speltiden i dag är redan 1 h 15 min.');
+    const r3 = await post({ minuter: 15 });
+    expect(sony.skickat).toEqual(['PT15M']);
+    expect(r3.barn?.gransMin).toBe(90);
+  });
+
+  it('säger ifrån om Sony inte rör sig alls för en liten ändring', async () => {
+    sony.kvart = true;
+    const r = await post({ minuter: 5 });
+    expect(sony.skickat).toEqual(['PT5M']);
+    expect(r.ok).toBe(false);
+    expect(r.entry.text).toMatch(/prova \+15/);
+  });
+
+  it('obegränsat och ogiltiga värden', async () => {
+    const { default: handler } = await import('./ps');
+    const bad = await handler(new Request('https://x/ps/tid', { method: 'POST', body: JSON.stringify({ memberId: 'm1', accountId: 'a1', minuter: 0 }) }));
+    expect(bad.status).toBe(400);
+    const big = await handler(new Request('https://x/ps/tid', { method: 'POST', body: JSON.stringify({ memberId: 'm1', accountId: 'a1', minuter: 500 }) }));
+    expect(big.status).toBe(400);
+    expect(sony.skickat).toEqual([]);
   });
 });

@@ -107,6 +107,11 @@ export interface Child {
   anvMin: number;
   /** Kvar i dag; null när obegränsat. */
   kvarMin: number | null;
+  /** Samma sak i sekunder, så exakt som Sony räknar. */
+  anvSek?: number;
+  kvarSek?: number | null;
+  /** När Sony senast räknade speltiden (ms). Medan barnet spelar räknar panelen ned därifrån. */
+  uppdaterad?: number;
   slutAtgard?: string;
   /** Speltiden gick inte att läsa (då visas inga siffror). */
   fel?: string;
@@ -141,8 +146,22 @@ export function tolkaSvar(satt: SonySatt, fore: number | null, mal: number, efte
   return { ok: false, annatSatt: false };
 }
 
-/** Ny gräns i dag efter +/- minuter, i hela kvartar. Aldrig under en kvart (noll återställer schemat hos Sony). */
-export function nextLimit(currentSec: number | null, deltaMin: number): number {
+/** Minsta gräns panelen sätter (noll återställer schemat hos Sony). */
+export const MIN_LIMIT = 5 * 60;
+
+/**
+ * Ny gräns i dag efter +/- minuter, i hela minuter (eller i `steg` minuter när panelen
+ * har sett att Sony avrundar). Aldrig under fem minuter eller ett steg.
+ */
+export function nextLimit(currentSec: number | null, deltaMin: number, steg = 1): number {
   const base = currentSec ?? 0;
-  return Math.max(QUANTUM, quantize(base + deltaMin * 60));
+  const q = Math.max(60, Math.round(steg) * 60);
+  return Math.max(MIN_LIMIT, q, Math.round((base + deltaMin * 60) / q) * q);
+}
+
+/** Visar Sony en gräns som är målet avrundat till hela kvartar (på något av sätten)? */
+export function avrundatTillKvart(fore: number | null, mal: number, efter: number | null): boolean {
+  if (efter === null || efter === mal || efter % QUANTUM) return false;
+  if (efter === quantize(mal) && efter !== fore) return true;
+  return fore !== null && efter !== fore && efter === fore + quantize(mal - fore);
 }
