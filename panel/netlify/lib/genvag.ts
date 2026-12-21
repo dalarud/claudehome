@@ -6,7 +6,7 @@
 //   handla: "Vad ska vi handla?" → POST {vara} → läser upp svaret (Siri: "Handla")
 //   skicka: i Safaris delningsmeny: plockar receptdatan ur sidan → POST {data} → "visas nu på panelen"
 //   dela:   i delningsmenyn för allt (foto, Spotify, Kartor, text): frågar Visa eller Hitta datum →
-//           POST råa bytes till /hem/g/:nyckel/dela med rubriken X-Avsikt
+//           POST råa bytes till /hem/g/:nyckel/dela med rubrikerna X-Avsikt och X-Url
 //   plats:  aktuell plats och batteri → POST {lat, lon, batt} till rapportadressen;
 //           servern räknar själv ut om man kommer hem eller lämnar
 //
@@ -163,8 +163,11 @@ export function genvag(namn: GenvagNamn): string {
     return plist(shell(actions, 1, 59784, 4271458815, true));
   }
   if (namn === 'dela') {
-    const U = { list: 'E5B1A624-5D8F-4A52-BC05-4A4C9C9E0001', val: 'E5B1A624-5D8F-4A52-BC05-4A4C9C9E0002', url: 'E5B1A624-5D8F-4A52-BC05-4A4C9C9E0003', svar: 'E5B1A624-5D8F-4A52-BC05-4A4C9C9E0004' };
+    const U = { list: 'E5B1A624-5D8F-4A52-BC05-4A4C9C9E0001', val: 'E5B1A624-5D8F-4A52-BC05-4A4C9C9E0002', url: 'E5B1A624-5D8F-4A52-BC05-4A4C9C9E0003', svar: 'E5B1A624-5D8F-4A52-BC05-4A4C9C9E0004', lankar: 'E5B1A624-5D8F-4A52-BC05-4A4C9C9E0005', lank: 'E5B1A624-5D8F-4A52-BC05-4A4C9C9E0006' };
     const actions: P[] = [
+      // En webbsida eller länk blir en tom fil i begäran, så adressen skickas också i en rubrik.
+      act('detect.link', { UUID: U.lankar, WFInput: attachment({ Type: 'ExtensionInput' }) }),
+      act('getitemfromlist', { UUID: U.lank, WFItemSpecifier: 'First Item', WFInput: attachment(output(U.lankar, 'URLs')) }),
       act('list', { UUID: U.list, WFItems: ['Visa', 'Hitta datum (brev, inbjudan)'] }),
       act('choosefromlist', { UUID: U.val, WFInput: attachment(output(U.list, 'List')), WFChooseFromListActionPrompt: 'Till hemmet' }),
       act('downloadurl', {
@@ -176,14 +179,19 @@ export function genvag(namn: GenvagNamn): string {
         WFRequestVariable: attachment({ Type: 'ExtensionInput' }),
         ShowHeaders: true,
         WFHTTPHeaders: {
-          Value: { WFDictionaryFieldValueItems: [{ WFItemType: 0, WFKey: tokens('X-Avsikt'), WFValue: tokens(output(U.val, 'Chosen Item')) }] },
+          Value: {
+            WFDictionaryFieldValueItems: [
+              { WFItemType: 0, WFKey: tokens('X-Avsikt'), WFValue: tokens(output(U.val, 'Chosen Item')) },
+              { WFItemType: 0, WFKey: tokens('X-Url'), WFValue: tokens(output(U.lank, 'Item from List')) },
+            ],
+          },
           WFSerializationType: 'WFDictionaryFieldValue',
         },
       }),
       act('getvalueforkey', { UUID: U.svar, WFGetDictionaryValueType: 'Value', WFDictionaryKey: 'text', WFInput: attachment(output(U.url, 'Contents of URL')) }),
       act('showresult', { Text: tokens(output(U.svar, 'Dictionary Value')) }),
     ];
-    const g = shell(actions, 2, 59784, 4271458815, DELA_IN) as { [k: string]: P };
+    const g = shell(actions, 4, 59784, 4271458815, DELA_IN) as { [k: string]: P };
     return plist({ ...g, WFWorkflowTypes: ['ActionExtension'] });
   }
   const U = { ask: 'B2E8D3F1-2A5C-4D2F-8F72-1D1F6F6B0001', url: 'B2E8D3F1-2A5C-4D2F-8F72-1D1F6F6B0002', val: 'B2E8D3F1-2A5C-4D2F-8F72-1D1F6F6B0003' };

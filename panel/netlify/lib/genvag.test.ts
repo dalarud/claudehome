@@ -49,7 +49,9 @@ describe('Dela till hemmet', () => {
     expect(x).toContain('<string>ExtensionInput</string>');
     expect(x).toContain('X-Avsikt');
     expect(x).toContain('Hitta datum (brev, inbjudan)');
-    expect(x).toMatch(/<key>ActionIndex<\/key>\s*<integer>2<\/integer>/);
+    expect(x).toMatch(/<key>ActionIndex<\/key>\s*<integer>4<\/integer>/);
+    expect(x).toContain('is.workflow.actions.detect.link');
+    expect(x).toContain('X-Url');
     expect((x.match(/<dict>/g) ?? []).length).toBe((x.match(/<\/dict>/g) ?? []).length);
   });
 });

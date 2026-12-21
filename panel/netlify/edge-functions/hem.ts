@@ -88,6 +88,9 @@ async function dela(req: Request, url: URL, namn: string): Promise<Response> {
     if (by.length > MAX_BILD) return json({ error: 'För stort.', text: 'Det var för stort att skicka (högst 12 MB).' }, 413);
     ta(by);
   }
+  // Genvägen skickar adressen i X-Url: en delad webbsida kommer annars fram som en tom fil.
+  const lank = (req.headers.get('x-url') ?? '').trim().split(/\s+/)[0];
+  if (/^https?:\/\//i.test(lank) && !b.bildBytes && !b.url) b.url = lank.slice(0, 2000);
   if (url.searchParams.get('avsikt') === 'kalender' || /datum/i.test(req.headers.get('x-avsikt') ?? '')) b.avsikt = 'kalender';
   const sak = await sparaSkickat(b, namn);
   const text = typeof sak === 'string' ? sak : sak.avsikt === 'kalender' ? 'Skickat. Claude letar efter datum, och du godkänner på panelen.' : `”${sak.titel}” visas nu på panelen.`;

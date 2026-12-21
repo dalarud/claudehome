@@ -51,6 +51,15 @@ describe('Dela till hemmet', () => {
     expect(saker.map((s: { typ: string }) => s.typ)).toEqual(['plats', 'spotify']);
   });
 
+  it('en webbsida kommer som tom fil, med adressen i X-Url', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('<html><head><title>Skolans veckobrev</title></head><body><p>Fredag 18 december: julavslutning i kyrkan kl 9.</p></body></html>', { headers: { 'content-type': 'text/html' } })));
+    const { default: hem } = await import('./hem');
+    const res = await hem(new Request(`https://x/hem/g/${TOKEN}/dela`, { method: 'POST', headers: { 'x-avsikt': 'Visa', 'x-url': 'https://skolan.se/veckobrev' } }));
+    expect(res.status).toBe(200);
+    const saker = JSON.parse(mem.get('skicka/saker') as string);
+    expect(saker[0]).toMatchObject({ fran: 'Erik', url: 'https://skolan.se/veckobrev' });
+  });
+
   it('fel nyckel', async () => {
     const { default: hem } = await import('./hem');
     const res = await hem(new Request(`https://x/hem/g/${'b'.repeat(40)}/dela`, { method: 'POST', body: 'x' }));
