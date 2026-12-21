@@ -509,7 +509,11 @@ export class ClaudeClient {
   /** Familjeplaneringen: överblick och konkreta förslag för två veckor, som JSON. */
   async planera(fakta: string): Promise<Plan | null> {
     const res = await this.create('Familjens kalender, från panelen (det enda du vet):\n' + fakta, [{ role: 'user', content: PLAN_UPPGIFT }], undefined, 3000);
-    return tolkaPlan(textOf(res.content));
+    const text = textOf(res.content);
+    const plan = tolkaPlan(text);
+    // Syns i diagnosen (planera fel): varför svaret inte gick att läsa.
+    if (!plan) throw new Error(`svaret gick inte att läsa (${res.stop_reason ?? '?'}, ${text.length} tecken): ${text.slice(0, 120)} … ${text.slice(-80)}`);
+    return plan;
   }
 
   /** Veckans sammanfattning till familjen, bara från panelens siffror. */

@@ -113,6 +113,12 @@ describe('tidslinjen', () => {
     expect(utanUtlandskaHelgdagar([h('Natale', 'Helgdagar i Italien')])).toHaveLength(1);
   });
 
+  it('läser svar med kodstaket, text efteråt och avslutande kommatecken', () => {
+    const p = tolkaPlan('```json\n{"overblick":"Lugnt.","punkter":[{"typ":"tips","text":"Baka {gärna} i kväll.",},],}\n```\nHoppas det hjälper! {inte json}');
+    expect(p?.overblick).toBe('Lugnt.');
+    expect(p?.punkter[0].text).toBe('Baka {gärna} i kväll.');
+  });
+
   it('läser Claudes lediga tid och slänger det som inte går ihop', () => {
     const p = tolkaPlan('{"overblick":"x","punkter":[],"ledigt":[{"dag":"2026-12-25","fran":"15:00","till":"20:00","vem":[],"text":"Juldagen, inget efter julbordet"},{"dag":"2026-12-26","fran":"18:00","till":"17:00"},{"dag":"x","fran":"10:00","till":"11:00"}]}');
     expect(p?.ledigt).toEqual([{ dag: '2026-12-25', s: 900, slut: 1200, vem: [], text: 'Juldagen, inget efter julbordet' }]);

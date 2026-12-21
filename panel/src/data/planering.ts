@@ -249,15 +249,39 @@ const TYPER: PunktTyp[] = ['krock', 'forbered', 'handla', 'skjuts', 'tips'];
 const str = (x: unknown, max = 300) => (typeof x === 'string' && x.trim() ? x.trim().slice(0, max) : undefined);
 
 /** Läs Claudes svar. Ogiltiga delar tas bort; inget giltigt alls ger null. */
-export function tolkaPlan(text: string): Plan | null {
-  const m = /\{[\s\S]*\}/.exec(text);
-  if (!m) return null;
-  let j: unknown;
-  try {
-    j = JSON.parse(m[0]);
-  } catch {
-    return null;
+/**
+ * Första JSON-objektet i texten. Tål text före och efter, kodstaket och
+ * avslutande kommatecken (som modeller ibland skriver).
+ */
+export function forstaJson(text: string): unknown {
+  for (let i = text.indexOf('{'); i >= 0; i = text.indexOf('{', i + 1)) {
+    let djup = 0;
+    let iStr = false;
+    for (let k = i; k < text.length; k++) {
+      const c = text[k];
+      if (iStr) {
+        if (c === '\\') k++;
+        else if (c === '"') iStr = false;
+      } else if (c === '"') iStr = true;
+      else if (c === '{') djup++;
+      else if (c === '}' && --djup === 0) {
+        const bit = text.slice(i, k + 1);
+        for (const t of [bit, bit.replace(/,\s*([}\]])/g, '$1')]) {
+          try {
+            return JSON.parse(t);
+          } catch {
+            /* prova nästa */
+          }
+        }
+        break;
+      }
+    }
   }
+  return null;
+}
+
+export function tolkaPlan(text: string): Plan | null {
+  const j = forstaJson(text);
   if (!j || typeof j !== 'object') return null;
   const o = j as Record<string, unknown>;
   const overblick = str(o.overblick, 600);
