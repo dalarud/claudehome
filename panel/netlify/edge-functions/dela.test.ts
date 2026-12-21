@@ -60,6 +60,18 @@ describe('Dela till hemmet', () => {
     expect(saker[0]).toMatchObject({ fran: 'Erik', url: 'https://skolan.se/veckobrev' });
   });
 
+  it('en webbsida som Safari delar som HTML blir ett recept, inte text', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('nej', { status: 500 })));
+    const { default: hem } = await import('./hem');
+    const ld = { '@context': 'https://schema.org', '@type': 'Recipe', name: 'Kladdkaka', recipeIngredient: ['200 g smör', '3 dl socker', '2 ägg', '1 dl kakao'], recipeInstructions: [{ '@type': 'HowToStep', text: 'Smält smöret.' }, { '@type': 'HowToStep', text: 'Grädda i 15 minuter.' }] };
+    const html = `<!DOCTYPE html><html><head><title>Kladdkaka</title><link rel="canonical" href="https://recept.se/kladdkaka"><script src="https://cdn.x.se/a.js"></script><script type="application/ld+json">${JSON.stringify(ld)}</script></head><body><p>Publicerad 3 december 2026</p></body></html>`;
+    const res = await hem(new Request(`https://x/hem/g/${TOKEN}/dela`, { method: 'POST', headers: { 'content-type': 'text/html' }, body: html }));
+    expect(await res.json()).toEqual({ ok: true, text: '”Kladdkaka” visas nu på panelen.' });
+    const saker = JSON.parse(mem.get('skicka/saker') as string);
+    expect(saker[0]).toMatchObject({ typ: 'recept', titel: 'Kladdkaka', url: 'https://recept.se/kladdkaka' });
+    expect(saker[0].text).toBeUndefined();
+  });
+
   it('fel nyckel', async () => {
     const { default: hem } = await import('./hem');
     const res = await hem(new Request(`https://x/hem/g/${'b'.repeat(40)}/dela`, { method: 'POST', body: 'x' }));

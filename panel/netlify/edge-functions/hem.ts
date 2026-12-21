@@ -67,21 +67,41 @@ async function logga(h: string, d: string): Promise<void> {
   }
 }
 
+/** Sidans egen adress ur HTML (canonical eller og:url), om den står där. */
+export function sidansAdress(html: string): string | undefined {
+  const m =
+    html.match(/<link[^>]+rel=["']canonical["'][^>]*href=["'](https?:[^"']+)["']/i) ??
+    html.match(/<link[^>]+href=["'](https?:[^"']+)["'][^>]*rel=["']canonical["']/i) ??
+    html.match(/<meta[^>]+property=["']og:url["'][^>]*content=["'](https?:[^"']+)["']/i) ??
+    html.match(/<meta[^>]+content=["'](https?:[^"']+)["'][^>]*property=["']og:url["']/i);
+  return m?.[1].replace(/&amp;/g, '&');
+}
+
 /** Genvägen "Dela till hemmet": tar emot det som delats och lägger det på panelen. */
 async function dela(req: Request, url: URL, namn: string): Promise<Response> {
   // Genvägen i delningsmenyn skickar det som delats som en fil: ett foto, en länk
   // (Spotify, Kartor, Safari) eller en text. Allt som inte är en bild läses som text.
   const ct = req.headers.get('content-type') ?? '';
   const b: Record<string, unknown> = ct.includes('json') || ct.includes('urlencoded') ? await body(req) : {};
-  const ta = (by: Uint8Array) => {
-    if (bildTyp(by)) b.bildBytes = by;
-    else b.text = [b.text, new TextDecoder().decode(by.slice(0, 200_000)).replace(/[\x00-\x08\x0e-\x1f\ufffd]+/g, ' ')].filter(Boolean).join('\n');
+  const ta = (by: Uint8Array, typ = ct) => {
+    if (bildTyp(by)) return void (b.bildBytes = by);
+    const borjan = new TextDecoder().decode(by.slice(0, 2000));
+    // Safari kan dela hela sidan som HTML: läs den som en sida (receptdata, rubrik, text), inte som text.
+    if (/html/i.test(typ) || /^\s*(<!doctype html|<html|<head)/i.test(borjan)) {
+      const html = new TextDecoder().decode(by.slice(0, 3_000_000));
+      b.html = html;
+      b.url ??= sidansAdress(html);
+      return;
+    }
+    // Ett webbarkiv (binär plist) går inte att läsa här; länken i X-Url räcker.
+    if (borjan.startsWith('bplist')) return;
+    b.text = [b.text, new TextDecoder().decode(by.slice(0, 200_000)).replace(/[\x00-\x08\x0e-\x1f\ufffd]+/g, ' ')].filter(Boolean).join('\n');
   };
   if (ct.includes('multipart')) {
     const f = await req.formData().catch(() => null);
     for (const [k, v] of f ?? []) {
       if (typeof v === 'string') b[k] = v;
-      else ta(new Uint8Array(await v.arrayBuffer()));
+      else ta(new Uint8Array(await v.arrayBuffer()), v.type);
     }
   } else if (!ct.includes('json') && !ct.includes('urlencoded')) {
     const by = new Uint8Array(await req.arrayBuffer());
