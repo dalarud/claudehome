@@ -7,6 +7,7 @@ import { shared, tokens } from '../styles';
 import '../components/ch-resa';
 import '../components/ch-spel';
 import { PsClient } from '../data/ps';
+import { HemClient } from '../data/hem';
 
 const NAME_KEY = 'claude-home-phone-name';
 /** Vems telefon det här är (personens id i Platser), så att panelen kan nå just den. */
@@ -41,7 +42,16 @@ export class ChMobil extends LitElement {
     me: { state: true },
     skicka: { state: true },
     skickaMsg: { state: true },
+    kalVem: { state: true },
+    kalUrl: { state: true },
+    kalMsg: { state: true },
   };
+  /** Vems kalenderadress som visas (personens id). */
+  kalVem = localStorage.getItem(ME_KEY) ?? '';
+  /** webcal-adressen till Hemmets kalender för den personen. */
+  kalUrl = '';
+  kalMsg = '';
+  private hem = new HemClient();
   /** "Till hemmet": länk eller text att visa på panelen. */
   skicka = '';
   skickaMsg = '';
@@ -139,9 +149,56 @@ export class ChMobil extends LitElement {
       this.data = await this.client.get();
       this.error = '';
       this.people = await this.plats.people().catch(() => this.people);
+      if (!this.kalVem && this.people.length === 1) this.kalVem = this.people[0].id;
+      if (this.kalVem && !this.kalUrl) void this.hamtaKalender(this.kalVem);
     } catch (err) {
       this.error = (err as Error).message;
     }
+  }
+
+  private async hamtaKalender(pid: string) {
+    this.kalVem = pid;
+    this.kalUrl = '';
+    this.kalMsg = '';
+    try {
+      this.kalUrl = (await this.hem.shortcut(pid)).kalender ?? '';
+      if (!this.kalUrl) this.kalMsg = '!Kalendern finns bara på den publicerade panelen.';
+    } catch (err) {
+      this.kalMsg = '!' + (err as Error).message;
+    }
+  }
+
+  private async kopieraKalender() {
+    const https = this.kalUrl.replace(/^webcal:/, 'https:');
+    try {
+      await navigator.clipboard.writeText(https);
+      this.kalMsg = 'Adressen är kopierad. Öppna Inställningar › Appar › Kalender › Kalenderkonton › Lägg till konto › Annat › Lägg till prenumererad kalender och klistra in den.';
+    } catch {
+      this.kalMsg = `Kopiera den här adressen: ${https}`;
+    }
+  }
+
+  private kalenderKort() {
+    const p = this.people.find((x) => x.id === this.kalVem);
+    return html`<h2 class="sec">Hemmets kalender</h2>
+      <section class="card">
+        <span class="muted">Det som läggs in på panelen (för hand, av Claude eller från skolbrev) visas i telefonens Kalender som kalendern <b>Hemmet</b>. Vem en händelse gäller står inom parentes efter namnet. Ändringar syns inom en kvart.</span>
+        ${!this.people.length
+          ? html`<span class="muted">Lägg till familjen på panelen först: Familjen › + Ny händelse › + Familjemedlem.</span>`
+          : !p
+            ? html`<span class="muted">Vem är du?</span>
+                <div class="who">${this.people.map((x) => html`<button @click=${() => this.hamtaKalender(x.id)}><span class="dot" style="background:${x.color}"></span>${x.name}</button>`)}</div>`
+            : this.kalUrl
+              ? html`<a class="btn primary" style="background:var(--text);color:var(--bg);border:none;font-weight:500;text-decoration:none" href=${this.kalUrl}>Prenumerera på hela familjens</a>
+                  <a class="btn" style="text-decoration:none" href=${this.kalUrl + '?bara=mina'}>Bara det som gäller ${p.name} (och alla)</a>
+                  <span class="muted">Telefonen frågar om du vill prenumerera: svara <b>Prenumerera</b> och sedan <b>Lägg till</b>. Händer inget?</span>
+                  <button @click=${() => this.kopieraKalender()}>Kopiera adressen i stället</button>
+                  ${this.people.length > 1 ? html`<button style="min-height:48px;border:none;color:var(--text3)" @click=${() => ((this.kalVem = ''), (this.kalUrl = ''))}>Inte ${p.name}? Byt person</button>` : nothing}`
+              : this.kalMsg
+                ? nothing
+                : html`<span class="muted">Hämtar adressen …</span>`}
+        ${this.kalMsg ? html`<span class=${this.kalMsg.startsWith('!') ? 'err' : 'ok'} style="word-break:break-all">${this.kalMsg.replace(/^!/, '')}</span>` : nothing}
+      </section>`;
   }
 
   private async checkPush() {
@@ -378,6 +435,8 @@ export class ChMobil extends LitElement {
         <span class="muted">Skolbrev, veckobrev och inbjudningar: ta en bild eller skärmdump. Claude föreslår datum, och inget läggs in i kalendern förrän någon trycker ja på panelen. Mejl: kopiera texten och klistra in den ovan.</span>
         <span class="muted">Snabbast från Safari: Dela › <b>Till hemmet</b>. Från Bilder, Spotify och Kartor: Dela › <b>Dela till hemmet</b>. Ställs in under Kopplingar › Telefonerna på panelen.</span>
       </section>
+
+      ${this.kalenderKort()}
 
       <h2 class="sec">Resa</h2>
       <ch-resa phone></ch-resa>

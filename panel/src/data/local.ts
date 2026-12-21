@@ -143,6 +143,8 @@ interface StoredEvent {
   /** Sluttid och plats, om de är kända (t.ex. från ett skolbrev). */
   end?: string;
   plats?: string;
+  /** Vilka i familjen den gäller (personernas id). Tom: hela familjen. */
+  vem?: string[];
 }
 
 /** Spotify ser bara högtalare som nyligen använts. Så väcker man en. */
@@ -1613,11 +1615,26 @@ export class LocalBackend extends Backend {
     }));
   }
 
+  /** Vilka en av panelens händelser gäller: id, färger och namn ("Alma och Erik"). */
+  private vemVy(e: StoredEvent): Pick<CalEvent, 'vem' | 'colors' | 'color' | 'who'> {
+    const ps = (e.vem ?? []).map((pid) => this.people.find((x) => x.id === pid)).filter(Boolean) as PlatsPerson[];
+    if (!ps.length) return {};
+    const n = ps.map((x) => x.name);
+    return { vem: ps.map((x) => x.id), colors: ps.map((x) => x.color), color: ps[0].color, who: n.length < 2 ? n[0] : `${n.slice(0, -1).join(', ')} och ${n[n.length - 1]}` };
+  }
+
+  /** Namn (som Claude eller ett skolbrev skriver dem) till familjemedlemmarnas id. */
+  private vemUrNamn(namn: unknown): string[] {
+    const lista = Array.isArray(namn) ? namn.map(String) : typeof namn === 'string' ? namn.split(/,| och /) : [];
+    const ids = lista.map((n) => this.people.find((p) => p.name.toLowerCase() === n.trim().toLowerCase())?.id).filter((x): x is string => !!x);
+    return [...new Set(ids)];
+  }
+
   private calendar(now: Date) {
     const today = ymd(now);
     const tm = ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1));
     const pick = (d: string): CalEvent[] => {
-      const own: (CalEvent & { k: string })[] = this.p.events.filter((e) => e.date === d).map((e) => ({ id: e.id, time: e.time || 'Heldag', title: e.title, k: e.time || '00:00' }));
+      const own: (CalEvent & { k: string })[] = this.p.events.filter((e) => e.date === d).map((e) => ({ id: e.id, time: e.time || 'Heldag', title: e.title, k: e.time || '00:00', ...this.vemVy(e) }));
       // Telefonernas Genväg skickar heldagar med tiden 00:00: visa dem som heldag.
       const phoneAll = (this.hemData?.kalender ?? [])
         .filter((e) => e.date === d)
@@ -1642,7 +1659,7 @@ export class LocalBackend extends Backend {
       .filter((e) => e.date > tm && e.date <= slut)
       .sort((a, b) => (a.date + (a.time || '00:00')).localeCompare(b.date + (b.time || '00:00')))
       .slice(0, 5)
-      .map((e) => ({ id: e.id, date: e.date, time: e.time || 'Heldag', title: e.title }));
+      .map((e) => ({ id: e.id, date: e.date, time: e.time || 'Heldag', title: e.title, ...this.vemVy(e) }));
     return { today: t, tomorrow: pick(tm), note: next ? `Nästa i dag: ${next.title} kl ${next.time}.` : '', later };
   }
 
@@ -2020,7 +2037,8 @@ export class LocalBackend extends Backend {
         return { ok: true, result: 'Timern går.', entry };
       }
       case 'lagg_till_handelse': {
-        const e = { id: id(), date: String(i.datum), time: String(i.tid ?? ''), title: String(i.titel) };
+        const vem = this.vemUrNamn(i.vem);
+        const e: StoredEvent = { id: id(), date: String(i.datum), time: String(i.tid ?? ''), title: String(i.titel), ...(vem.length ? { vem } : {}) };
         if (!/^\d{4}-\d{2}-\d{2}$/.test(e.date)) return { ok: false, result: 'Datumet måste vara ÅÅÅÅ-MM-DD.' };
         this.p.events.push(e);
         const entry = this.log(`”${e.title}” lades in i kalendern ${e.date}${e.time ? ' ' + e.time : ''}.`, who, { kind: 'event', id: e.id });
@@ -3450,12 +3468,21 @@ export class LocalBackend extends Backend {
     clearDoneShop: () => this.mut((p) => (p.shopping = p.shopping.filter((x) => !x.done))),
     addEvent: (date, time, title, extra) =>
       this.mut((p) => {
-        const e = { id: id(), date, time, title: title.trim(), ...(extra?.end ? { end: extra.end } : {}), ...(extra?.plats ? { plats: extra.plats } : {}) };
+        const vem = (extra?.vem ?? []).filter((v) => this.people.some((x) => x.id === v));
+        const e: StoredEvent = { id: id(), date, time, title: title.trim(), ...(extra?.end ? { end: extra.end } : {}), ...(extra?.plats ? { plats: extra.plats } : {}), ...(vem.length ? { vem } : {}) };
         if (!e.title) return;
         p.events.push(e);
         this.log(`”${e.title}” lades in i kalendern.`, 'I panelen', { kind: 'event', id: e.id });
       }),
     removeEvent: (eid) => this.mut((p) => (p.events = p.events.filter((e) => e.id !== eid))),
+    setEventVem: (eid, vem) =>
+      this.mut((p) => {
+        const e = p.events.find((x) => x.id === eid);
+        if (!e) return;
+        const ids = vem.filter((v) => this.people.some((x) => x.id === v));
+        if (ids.length) e.vem = ids;
+        else delete e.vem;
+      }),
     refresh: () => {
       void this.fetchAll();
     },
@@ -3671,7 +3698,7 @@ export class LocalBackend extends Backend {
     addPerson: async (name, color) => {
       try {
         const p = await this.plats.add(name, color);
-        this.log(`${p.name} lades till under Platser. Positionen delas först när ${p.name} slagit på det i sin egen telefon.`, 'I panelen');
+        this.log(`${p.name} lades till i familjen. Positionen delas först om ${p.name} slår på det i en egen telefon.`, 'I panelen');
         await this.pollPlats();
         return { id: p.id, url: p.url ?? '' };
       } catch (err) {

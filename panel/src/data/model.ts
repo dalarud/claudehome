@@ -214,6 +214,9 @@ export interface CalEvent {
   /** Från någons telefon (via Genvägen): personens färg och namn. Kan inte tas bort i panelen. */
   color?: string;
   who?: string;
+  /** Panelens egna händelser: vilka i familjen de gäller (id), med färgerna i samma ordning. */
+  vem?: string[];
+  colors?: string[];
 }
 
 export interface Timer {
@@ -511,7 +514,9 @@ export interface Actions {
   removeTimer?(id: string): void;
   addShop?(name: string): void;
   clearDoneShop?(): void;
-  addEvent?(date: string, time: string, title: string, extra?: { end?: string; plats?: string }): void;
+  addEvent?(date: string, time: string, title: string, extra?: { end?: string; plats?: string; vem?: string[] }): void;
+  /** Vilka i familjen en av panelens händelser gäller. */
+  setEventVem?(id: string, vem: string[]): void;
   removeEvent?(id: string): void;
   refresh?(): void;
   /** Sätt larmkod första gången (fristående läge). */

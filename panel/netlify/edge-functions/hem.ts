@@ -282,8 +282,12 @@ export default async (req: Request) => {
     if (parts[2] === 'kalender.ics' && req.method === 'GET') {
       // Telefonens Kalender hämtar den själv var 15:e minut (webcal://).
       const fran = new Date(now - 60 * 86_400_000).toISOString().slice(0, 10);
-      const evs = (await getJson<HemmetsHandelse[]>('panelkal', [])).filter((e) => e.date >= fran);
-      return new Response(ics(evs, new Date(now)), { headers: { 'content-type': 'text/calendar; charset=utf-8', 'cache-control': 'no-store', 'content-disposition': 'inline; filename="hemmet.ics"' } });
+      const alla = await people();
+      // ?bara=mina: det som gäller personen själv, och det som gäller hela familjen (ingen vald).
+      const bara = url.searchParams.get('bara') === 'mina';
+      const evs = (await getJson<HemmetsHandelse[]>('panelkal', [])).filter((e) => e.date >= fran && (!bara || !e.vem?.length || e.vem.includes(p.id)));
+      const vemNamn = Object.fromEntries(alla.map((x) => [x.id, x.name]));
+      return new Response(ics(evs, new Date(now), bara ? `Hemmet · ${p.name}` : 'Hemmet', vemNamn), { headers: { 'content-type': 'text/calendar; charset=utf-8', 'cache-control': 'no-store', 'content-disposition': 'inline; filename="hemmet.ics"' } });
     }
     if (parts[2] === 'dela' && req.method === 'POST') {
       try {
@@ -396,7 +400,7 @@ export default async (req: Request) => {
     const evs: HemmetsHandelse[] = (b.events as Record<string, unknown>[])
       .filter((e) => e && typeof e.id === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(String(e.date)) && typeof e.title === 'string')
       .slice(-500)
-      .map((e) => ({ id: String(e.id).slice(0, 40), date: String(e.date), time: /^\d{2}:\d{2}$/.test(String(e.time ?? '')) ? String(e.time) : '', ...(/^\d{2}:\d{2}$/.test(String(e.end ?? '')) ? { end: String(e.end) } : {}), ...(typeof e.plats === 'string' && e.plats ? { plats: e.plats.slice(0, 120) } : {}), title: String(e.title).slice(0, 200) }));
+      .map((e) => ({ id: String(e.id).slice(0, 40), date: String(e.date), time: /^\d{2}:\d{2}$/.test(String(e.time ?? '')) ? String(e.time) : '', ...(/^\d{2}:\d{2}$/.test(String(e.end ?? '')) ? { end: String(e.end) } : {}), ...(typeof e.plats === 'string' && e.plats ? { plats: e.plats.slice(0, 120) } : {}), ...(Array.isArray(e.vem) && e.vem.length ? { vem: e.vem.map(String).filter((v) => /^[\w-]{1,40}$/.test(v)).slice(0, 8) } : {}), title: String(e.title).slice(0, 200) }));
     await put('panelkal', evs);
     return json({ ok: true, antal: evs.length });
   }

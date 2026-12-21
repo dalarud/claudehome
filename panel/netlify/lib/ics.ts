@@ -2,7 +2,19 @@
 // det som läggs in på panelen (webcal://…/hem/g/:nyckel/kalender.ics). Tider är lokala
 // (svensk tid i telefonen), utan tidszon, och heldagar är datum.
 
-export type HemmetsHandelse = { id: string; date: string; time?: string; end?: string; plats?: string; title: string };
+export type HemmetsHandelse = { id: string; date: string; time?: string; end?: string; plats?: string; title: string; /** Familjemedlemmarnas id. */ vem?: string[] };
+
+/** "Alma", "Alma och Erik", "Alma, Erik och Sara". */
+export function namnLista(n: string[]): string {
+  return n.length < 2 ? (n[0] ?? '') : `${n.slice(0, -1).join(', ')} och ${n[n.length - 1]}`;
+}
+
+/** Rubriken med vem det gäller, så att det syns i telefonens kalender: "Tandläkaren (Alma)". */
+export function rubrikMedVem(titel: string, namn: string[]): string {
+  const t = titel.trim();
+  const saknas = namn.filter((x) => !new RegExp(`(^|[^\\p{L}])${x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}])`, 'iu').test(t));
+  return saknas.length ? `${t} (${namn.join(', ')})` : t;
+}
 
 const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
 const dag = (d: string) => d.replace(/-/g, '');
@@ -33,9 +45,11 @@ function plusEnTimme(t: string): string {
   return `${String(Math.min(23, h + 1)).padStart(2, '0')}:${String(h >= 23 ? 59 : m).padStart(2, '0')}`;
 }
 
-export function ics(handelser: HemmetsHandelse[], nu: Date, namn = 'Hemmet'): string {
+/** namn: familjemedlemmarnas namn per id, så att varje händelse visar vem den gäller. */
+export function ics(handelser: HemmetsHandelse[], nu: Date, namn = 'Hemmet', vemNamn: Record<string, string> = {}): string {
   const stamp = nu.toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
   const rader = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Claude Home//Hemmet//SV', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', `X-WR-CALNAME:${esc(namn)}`, 'REFRESH-INTERVAL;VALUE=DURATION:PT15M', 'X-PUBLISHED-TTL:PT15M'];
+  const vem = (e: HemmetsHandelse) => (e.vem ?? []).map((id) => vemNamn[id]).filter((x): x is string => !!x);
   for (const e of handelser) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(e.date) || !e.title.trim()) continue;
     const t = e.time && /^\d{2}:\d{2}$/.test(e.time) ? e.time : '';
@@ -45,8 +59,9 @@ export function ics(handelser: HemmetsHandelse[], nu: Date, namn = 'Hemmet'): st
       `UID:${e.id.replace(/[^\w-]/g, '')}@claude-home`,
       `DTSTAMP:${stamp}`,
       ...(t ? [`DTSTART:${dag(e.date)}T${tid(t)}`, `DTEND:${dag(e.date)}T${tid(slut)}`] : [`DTSTART;VALUE=DATE:${dag(e.date)}`, `DTEND;VALUE=DATE:${dag(nastaDag(e.date))}`]),
-      `SUMMARY:${esc(e.title.trim())}`,
+      `SUMMARY:${esc(rubrikMedVem(e.title, vem(e)))}`,
       ...(e.plats ? [`LOCATION:${esc(e.plats)}`] : []),
+      ...(vem(e).length ? [`DESCRIPTION:${esc(`Gäller ${namnLista(vem(e))}.`)}`] : []),
       'END:VEVENT',
     );
   }

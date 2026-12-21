@@ -212,6 +212,7 @@ export const TOOLS: BetaToolUnion[] = [
         datum: { type: 'string', description: 'ÅÅÅÅ-MM-DD' },
         tid: { type: 'string', description: 'HH:MM, eller tom sträng för heldag' },
         titel: { type: 'string' },
+        vem: { type: 'array', items: { type: 'string' }, description: 'Familjemedlemmarna händelsen gäller, med namnen som i Familjen. Utelämna om den gäller hela familjen.' },
       },
       required: ['datum', 'tid', 'titel'],
       additionalProperties: false,

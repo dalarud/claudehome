@@ -79,4 +79,22 @@ describe('Hemmets kalender', () => {
     expect(t).toContain('LOCATION:Aulan');
     expect((await hem(new Request(`https://x/hem/g/${'c'.repeat(40)}/kalender.ics`))).status).toBe(404);
   });
+
+  it('visar vem händelsen gäller, och kan visa bara ens egna', async () => {
+    const { default: hem } = await import('./hem');
+    await hem(new Request('https://x/hem/kalender', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ events: [
+      { id: 'e1', date: '2026-12-28', time: '14:00', title: 'Tandläkaren', vem: ['p1'] },
+      { id: 'e2', date: '2026-12-29', time: '', title: 'Julmiddag hos mormor' },
+      { id: 'e3', date: '2026-12-30', time: '09:00', title: 'Simskola', vem: ['p9'] },
+    ] }) }));
+    const alla = await (await hem(new Request(`https://x/hem/g/${TOKEN}/kalender.ics`))).text();
+    expect(alla).toContain('SUMMARY:Tandläkaren (Erik)');
+    expect(alla).toContain('DESCRIPTION:Gäller Erik.');
+    expect(alla).toContain('SUMMARY:Simskola');
+    const mina = await (await hem(new Request(`https://x/hem/g/${TOKEN}/kalender.ics?bara=mina`))).text();
+    expect(mina).toContain('X-WR-CALNAME:Hemmet · Erik');
+    expect(mina).toContain('Tandläkaren');
+    expect(mina).toContain('Julmiddag hos mormor');
+    expect(mina).not.toContain('Simskola');
+  });
 });

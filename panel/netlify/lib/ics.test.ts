@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ics } from './ics';
+import { ics, namnLista, rubrikMedVem } from './ics';
 
 describe('Hemmets kalender som iCalendar', () => {
   const nu = new Date('2026-12-20T19:00:00Z');
@@ -27,5 +27,14 @@ describe('Hemmets kalender som iCalendar', () => {
     const t = ics([{ id: 'l', date: '2026-12-24', time: '15:00', title: 'Kalle Anka och hans vänner önskar god jul, och sedan äter vi risgrynsgröt med mandel' }], nu);
     for (const rad of t.split('\r\n')) expect(new TextEncoder().encode(rad).length).toBeLessThanOrEqual(75);
     expect(t.replace(/\r\n /g, '')).toContain('risgrynsgröt med mandel');
+  });
+
+  it('visar vem händelsen gäller, i rubriken och i anteckningen', () => {
+    const t = ics([{ id: 'b1', date: '2026-12-28', time: '14:00', title: 'Tandläkaren', vem: ['p1', 'p2', 'okand'] }], nu, 'Hemmet', { p1: 'Alma', p2: 'Erik' });
+    expect(t).toContain('SUMMARY:Tandläkaren (Alma\\, Erik)');
+    expect(t).toContain('DESCRIPTION:Gäller Alma och Erik.');
+    expect(rubrikMedVem('Almas tandläkare', ['Alma'])).toBe('Almas tandläkare (Alma)');
+    expect(rubrikMedVem('Alma: tandläkare', ['Alma'])).toBe('Alma: tandläkare');
+    expect(namnLista(['A', 'B', 'C'])).toBe('A, B och C');
   });
 });

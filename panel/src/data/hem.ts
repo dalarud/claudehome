@@ -80,7 +80,7 @@ export class HemClient {
   get(): Promise<HemServer> {
     return this.call('');
   }
-  putEvents(events: { id: string; date: string; time: string; title: string; end?: string; plats?: string }[]): Promise<{ ok: boolean }> {
+  putEvents(events: { id: string; date: string; time: string; title: string; end?: string; plats?: string; vem?: string[] }[]): Promise<{ ok: boolean }> {
     return this.call('/kalender', { method: 'PUT', body: JSON.stringify({ events }) });
   }
   putShop(items: { id: string; name: string; done: boolean }[], known: string[]): Promise<{ handla: HemShop[] }> {

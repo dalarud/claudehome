@@ -6,6 +6,7 @@ import { inkopsnamn, tidText, timerNamn, type Timer } from '../data/recept';
 import { narUrText } from '../../netlify/lib/dela';
 import { climateKey, type KiaClimateOpts } from '../data/devices';
 import { clock, minText, routes, searchPlaces, type P } from '../data/resa';
+import '../components/ch-vem';
 
 const VECKODAG = (d: string) => new Date(`${d}T12:00`).toLocaleDateString('sv-SE', { weekday: 'long', day: 'numeric', month: 'long' });
 const SLAG: Record<string, string> = { track: 'Låt', album: 'Album', playlist: 'Spellista', artist: 'Artist', episode: 'Poddavsnitt', show: 'Podd' };
@@ -54,7 +55,7 @@ export class ChKok extends View {
   ankomst: { id: string; at: number | null } | null = null;
   upptagen = '';
   /** Ändringar av Claudes förslag innan de läggs in, per "id:index". */
-  andrat: Record<string, Partial<{ titel: string; datum: string; tid: string }>> = {};
+  andrat: Record<string, Partial<{ titel: string; datum: string; tid: string; vem: string[] }>> = {};
   /** Förslaget som redigeras just nu ("id:index"). */
   redigerar = '';
   msg = '';
@@ -173,6 +174,10 @@ export class ChKok extends View {
       .sak .t { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 4px; }
       .sak .n { font-size: 19px; line-height: 1.25; }
       .text { font-size: 21px; line-height: 1.5; overflow: auto; white-space: pre-wrap; color: var(--text2); }
+      .allavem { display: flex; flex-direction: column; gap: 8px; }
+      .vemrad { display: flex; flex-wrap: wrap; gap: 10px; }
+      .vemchip { display: inline-flex; align-items: center; gap: 6px; font-size: 15px; color: var(--text2); }
+      .vemchip .dot { width: 10px; height: 10px; border-radius: 5px; }
       .kallista { display: flex; flex-direction: column; overflow: auto; min-height: 0; }
       .kallista .t { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
       .kalrad { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--divider); }
@@ -278,12 +283,16 @@ export class ChKok extends View {
   private handelse(x: Skickat, i: number) {
     const h = x.kalender!.handelser[i];
     const a = this.andrat[`${x.id}:${i}`] ?? {};
-    // Namnet som läggs in: Claudes titel, och vem det gäller om det inte redan står där.
-    const titel = h.titel + (h.vem && !h.titel.toLowerCase().includes(h.vem.toLowerCase()) ? ` (${h.vem})` : '');
-    return { ...h, titel, ...a, tid: a.tid !== undefined ? a.tid || undefined : h.tid, slut: a.tid !== undefined && a.tid !== h.tid ? undefined : h.slut };
+    // Vem det gäller: familjemedlemmar som Claude nämner väljs från början. Annat (t.ex. "Klass 2B")
+    // hamnar i namnet, om det inte redan står där.
+    const people = this.state.people ?? [];
+    const namn = (h.vem ?? '').split(/,| och |\//).map((n) => n.trim().toLowerCase()).filter(Boolean);
+    const traff = people.filter((p) => namn.includes(p.name.toLowerCase())).map((p) => p.id);
+    const titel = h.titel + (h.vem && !traff.length && !h.titel.toLowerCase().includes(h.vem.toLowerCase()) ? ` (${h.vem})` : '');
+    return { ...h, titel, ...a, vem: a.vem ?? traff, tid: a.tid !== undefined ? a.tid || undefined : h.tid, slut: a.tid !== undefined && a.tid !== h.tid ? undefined : h.slut };
   }
 
-  private andra(key: string, f: Partial<{ titel: string; datum: string; tid: string }>) {
+  private andra(key: string, f: Partial<{ titel: string; datum: string; tid: string; vem: string[] }>) {
     this.andrat = { ...this.andrat, [key]: { ...this.andrat[key], ...f } };
   }
 
@@ -292,6 +301,10 @@ export class ChKok extends View {
     const av = this.avval.id === x.id ? this.avval.index : [];
     const tillagda = k.tillagda ?? [];
     const valda = k.handelser.map((_, i) => i).filter((i) => !av.includes(i) && !tillagda.includes(i));
+    const people = this.state.people ?? [];
+    // Samma val på alla valda händelser visas som brevets gemensamma val.
+    const valdasVem = valda.map((i) => this.handelse(x, i).vem.join(','));
+    const gemensam = valdasVem.length && valdasVem.every((v) => v === valdasVem[0]) ? this.handelse(x, valda[0]).vem : [];
     const vaxla = (i: number) => (this.avval = { id: x.id, index: av.includes(i) ? av.filter((n) => n !== i) : [...av, i] });
     const laggIn = async () => {
       if (!this.actions.addEvent || !valda.length) return;
@@ -300,7 +313,7 @@ export class ChKok extends View {
         const h = this.handelse(x, i);
         const titel = h.titel.trim();
         if (!titel || !/^\d{4}-\d{2}-\d{2}$/.test(h.datum)) continue;
-        this.actions.addEvent(h.datum, h.tid ?? '', titel, { end: h.slut, plats: h.plats });
+        this.actions.addEvent(h.datum, h.tid ?? '', titel, { end: h.slut, plats: h.plats, vem: h.vem });
       }
       await kokTillagda(x.id, valda);
       this.visa(`${valda.length} ${valda.length === 1 ? 'händelse' : 'händelser'} ligger nu i hemmets kalender (Familjen). Telefoner som prenumererar på Hemmet får dem inom en kvart.`);
@@ -320,6 +333,10 @@ export class ChKok extends View {
           <button class="btn1" ?disabled=${!valda.length || !this.actions.addEvent} @click=${laggIn}>${valda.length ? `Lägg in ${valda.length}` : tillagda.length === k.handelser.length ? 'Allt är inlagt' : tillagda.length ? 'Inget mer valt' : 'Inget valt'}</button>
         </div>
         ${this.msg ? html`<span class="msg">${this.msg}</span>` : nothing}
+        ${people.length && valda.length
+          ? html`<div class="allavem"><span class="muted">Gäller allt i brevet:</span>
+              <ch-vem .people=${people} .value=${gemensam} @change=${(e: CustomEvent<string[]>) => { for (const i of valda) this.andra(`${x.id}:${i}`, { vem: e.detail }); }}></ch-vem></div>`
+          : nothing}
         <div class="kallista">
           ${k.handelser.map((_, i) => {
             const h = this.handelse(x, i);
@@ -335,6 +352,9 @@ export class ChKok extends View {
                   <span style="font-size:19px;color:var(--text)">${h.titel}${klar ? html` <span class="muted" style="color:var(--ok)">· inlagd</span>` : nothing}</span>
                   <span class="mangd" style="font-size:17px">${/^\d{4}-\d{2}-\d{2}$/.test(h.datum) ? VECKODAG(h.datum) : 'Datum saknas'}${h.tid ? ` kl ${h.tid}${h.slut ? `–${h.slut}` : ''}` : ' · hela dagen'}</span>
                   ${h.plats || h.notering ? html`<span class="muted">${[h.plats, h.notering].filter(Boolean).join(' · ')}</span>` : nothing}
+                  ${h.vem.length
+                    ? html`<span class="vemrad">${h.vem.map((id) => people.find((p) => p.id === id)).filter(Boolean).map((p) => html`<span class="vemchip"><span class="dot" style="background:${p!.color}"></span>${p!.name}</span>`)}</span>`
+                    : nothing}
                 </span>
               </button>
               ${klar ? nothing : html`<button class="btn2 andra" aria-expanded=${red ? 'true' : 'false'} @click=${() => (this.redigerar = red ? '' : key)}>${red ? 'Klar' : 'Ändra'}</button>`}
@@ -347,6 +367,9 @@ export class ChKok extends View {
                     <label style="flex:1">Datum<input type="date" lang="sv-SE" .value=${h.datum} @input=${(e: Event) => this.andra(key, { datum: (e.target as HTMLInputElement).value })} /></label>
                     <label style="flex:1">Tid (tom = hela dagen)<input type="time" lang="sv-SE" .value=${h.tid ?? ''} @input=${(e: Event) => this.andra(key, { tid: (e.target as HTMLInputElement).value })} /></label>
                   </div>
+                  ${people.length
+                    ? html`<label>Vem gäller det?</label><ch-vem .people=${people} .value=${h.vem} @change=${(e: CustomEvent<string[]>) => this.andra(key, { vem: e.detail })}></ch-vem>`
+                    : nothing}
                 </div>`
               : nothing}`;
           })}

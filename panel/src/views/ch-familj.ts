@@ -7,8 +7,11 @@ import { View } from './base';
 import '../components/ch-vackark';
 import { whenText } from '../data/hem';
 import '../components/ch-spel';
+import '../components/ch-vem';
+import { PERSON_COLORS } from '../data/plats';
+import type { CalEvent } from '../data/model';
 
-type Sheet = '' | 'utrop' | 'rost' | 'ring' | 'hitta' | 'vack' | 'spel';
+type Sheet = '' | 'utrop' | 'rost' | 'ring' | 'hitta' | 'vack' | 'spel' | 'familj';
 const QUICK: { key: Sheet; label: string; hint: string }[] = [
   { key: 'utrop', label: 'Utrop', hint: 'Till allas telefoner' },
   { key: 'vack', label: 'Väckarklocka', hint: 'Musik i högtalaren' },
@@ -23,7 +26,7 @@ export class ChFamilj extends View {
   static properties = {
     ...View.properties, shopDraft: { state: true }, evOpen: { state: true }, evDay: { state: true }, evTime: { state: true }, evTitle: { state: true },
     sheet: { state: true }, text: { state: true }, say: { state: true }, msg: { state: true }, busy: { state: true },
-    recording: { state: true }, draft: { state: true }, lappTo: { state: true }, contacts: { state: true }, newName: { state: true }, newNum: { state: true },
+    recording: { state: true }, draft: { state: true }, evVem: { state: true }, evEdit: { state: true }, nyFarg: { state: true }, lappTo: { state: true }, contacts: { state: true }, newName: { state: true }, newNum: { state: true },
   };
   sheet: Sheet = '';
   text = '';
@@ -102,11 +105,44 @@ export class ChFamilj extends View {
     }
   }
 
+  /** Familjemedlemmarna: samma personer som under Kopplingar › Telefonerna, men en telefon behövs inte. */
+  private async laggTillMedlem(e: Event) {
+    e.preventDefault();
+    const namn = this.newName.trim();
+    if (!namn || !this.actions.addPerson) return;
+    this.busy = true;
+    const r = await this.actions.addPerson(namn, this.nyFarg);
+    this.busy = false;
+    if (typeof r === 'string') this.msg = '!' + r;
+    else {
+      this.msg = `${namn} är med i familjen.`;
+      this.newName = '';
+      const anvanda = new Set([...(this.state.people ?? []).map((p) => p.color), this.nyFarg]);
+      this.nyFarg = PERSON_COLORS.find((c) => !anvanda.has(c)) ?? PERSON_COLORS[0];
+    }
+  }
+
   private sheetView() {
     const close = html`<button class="btn2" @click=${() => (this.sheet = '')}>Stäng</button>`;
     const msg = this.msg ? html`<span class=${this.msg.startsWith('!') ? 'err' : 'okmsg'}>${this.msg.replace(/^!/, '')}</span>` : nothing;
     let body;
-    if (this.sheet === 'spel')
+    if (this.sheet === 'familj') {
+      const people = this.state.people ?? [];
+      body = html`<h1>Familjen</h1>
+        <span class="muted">Händelser kan gälla en eller flera av er. Det syns med färgen här och med namnet i telefonernas kalender.</span>
+        ${people.map((p) => html`<div class="lapp"><span class="dot big" style="background:${p.color}"></span><span style="flex-grow:1">${p.name}</span><span class="muted" style="font-size:15px">${p.pos || p.phones ? 'Har telefonen kopplad' : 'Ingen telefon kopplad'}</span></div>`)}
+        ${this.actions.addPerson
+          ? html`<form class="add" @submit=${this.laggTillMedlem}>
+                <input placeholder="Namn, t.ex. Alma" maxlength="24" .value=${this.newName} @input=${(e: Event) => (this.newName = (e.target as HTMLInputElement).value)} />
+                <button class="btn1" type="submit" ?disabled=${!this.newName.trim() || this.busy}>Lägg till</button>
+              </form>
+              <div class="swatches" role="group" aria-label="Färg">
+                ${PERSON_COLORS.map((c) => html`<button class="sw" style="background:${c}" aria-label="Färg" aria-pressed=${this.nyFarg === c ? 'true' : 'false'} @click=${() => (this.nyFarg = c)}></button>`)}
+              </div>
+              <span class="muted" style="font-size:15px">Barn utan telefon går bra. Byta namn, ta bort eller koppla en telefon gör du under Kopplingar › Telefonerna.</span>`
+          : html`<span class="muted">Familjen läggs till under Kopplingar › Telefonerna.</span>`}
+        ${close}`;
+    } else if (this.sheet === 'spel')
       body = html`<h1>Speltid i dag</h1>
         <ch-spel .vem=${'Panelen'}></ch-spel>
         ${close}`;
@@ -191,6 +227,11 @@ export class ChFamilj extends View {
   evDay: 'today' | 'tomorrow' = 'today';
   evTime = '';
   evTitle = '';
+  /** Vilka den nya händelsen gäller. */
+  evVem: string[] = [];
+  /** Händelsen vars "vem" ändras just nu. */
+  evEdit = '';
+  nyFarg = PERSON_COLORS[2];
 
   private addShop(e: Event) {
     e.preventDefault();
@@ -205,26 +246,45 @@ export class ChFamilj extends View {
     const d = new Date(this.state.now);
     if (this.evDay === 'tomorrow') d.setDate(d.getDate() + 1);
     const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    this.actions.addEvent?.(date, this.evTime, this.evTitle);
+    this.actions.addEvent?.(date, this.evTime, this.evTitle, this.evVem.length ? { vem: this.evVem } : undefined);
     this.evTitle = '';
+    this.evVem = [];
     this.evTime = '';
     this.evOpen = false;
   }
 
-  private events(list: { time: string; title: string; id?: string; color?: string; who?: string }[]) {
+  private events(list: CalEvent[]) {
     if (!list.length) return html`<span class="muted" style="padding:10px 0 6px">Inget inbokat</span>`;
     const rm = this.actions.removeEvent;
-    return list.map(
-      (e) => html`<div class="row ev"><span>${e.time}</span><span style="flex-grow:1;display:flex;align-items:center;gap:8px;min-width:0">${e.color ? html`<span class="dot" style="background:${e.color}" title=${e.who ?? ''}></span>` : nothing}<span>${e.title}</span></span>
-        ${rm && e.id ? html`<button class="x" aria-label="Ta bort ${e.title}" @click=${() => rm(e.id!)}>×</button>` : null}</div>`,
-    );
+    const people = this.state.people ?? [];
+    // Panelens egna händelser (de har id) går att trycka på för att välja vem de gäller.
+    const kanAndra = (e: CalEvent) => !!e.id && !!this.actions.setEventVem && people.length > 0;
+    return list.map((e) => {
+      const fargar = e.colors ?? (e.color ? [e.color] : []);
+      const oppen = this.evEdit === e.id && kanAndra(e);
+      return html`<div class="row ev">
+          <span>${e.time}</span>
+          <button class="evt" ?disabled=${!kanAndra(e)} aria-expanded=${oppen ? 'true' : 'false'} @click=${() => (this.evEdit = oppen ? '' : e.id!)}>
+            ${fargar.length ? html`<span class="dots">${fargar.map((c) => html`<span class="dot" style="background:${c}"></span>`)}</span>` : nothing}
+            <span class="evtxt"><span>${e.title}</span>${e.who ? html`<span class="vem">${e.who}</span>` : nothing}</span>
+          </button>
+          ${rm && e.id ? html`<button class="x" aria-label="Ta bort ${e.title}" @click=${() => rm(e.id!)}>×</button>` : null}
+        </div>
+        ${oppen
+          ? html`<div class="evvem"><span class="muted" style="font-size:15px">Vem gäller det?</span>
+              <ch-vem .people=${people} .value=${e.vem ?? []} ny @ny=${() => this.openSheet('familj')} @change=${(ev: CustomEvent<string[]>) => this.actions.setEventVem!(e.id!, ev.detail)}></ch-vem></div>`
+          : nothing}`;
+    });
   }
 
   static styles = [
     tokens,
     shared,
     css`
-      .cols { flex-grow: 1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; min-height: 0; }
+      .cols { flex-grow: 1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); gap: 14px; min-height: 0; }
+      .cols > .tile { min-height: 0; overflow: hidden; }
+      .kal > * { flex-shrink: 0; }
+      .kal { display: flex; flex-direction: column; gap: 4px; overflow: auto; min-height: 0; flex-shrink: 1; -webkit-overflow-scrolling: touch; }
       h1 { font-size: 26px; margin: 0 0 10px; }
       .ev { justify-content: flex-start; gap: 16px; }
       .ev > span:first-child { min-width: 56px; color: var(--text2); flex-shrink: 0; }
@@ -253,6 +313,16 @@ export class ChFamilj extends View {
       .seg .choice { flex: 1; min-height: 48px; font-size: 16px; cursor: pointer; }
       .quick { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
       .dot { width: 10px; height: 10px; border-radius: 5px; flex-shrink: 0; }
+      .dot.big { width: 14px; height: 14px; border-radius: 7px; }
+      .dots { display: inline-flex; gap: 3px; flex-shrink: 0; }
+      .evt { flex-grow: 1; min-width: 0; min-height: 48px; display: flex; align-items: center; gap: 8px; border: none; background: transparent; color: var(--text); font: inherit; font-size: inherit; text-align: left; padding: 0; cursor: pointer; }
+      .evt:disabled { cursor: default; color: var(--text); }
+      .evtxt { display: flex; flex-direction: column; min-width: 0; }
+      .vem { font-size: 15px; color: var(--text3); }
+      .evvem { display: flex; flex-direction: column; gap: 8px; padding: 4px 0 12px; }
+      .swatches { display: flex; gap: 10px; flex-wrap: wrap; }
+      .sw { width: 48px; height: 48px; border-radius: 24px; border: 3px solid transparent; cursor: pointer; }
+      .sw[aria-pressed='true'] { border-color: var(--text); }
       .sheet.wide { width: 760px; }
       .nextal { display: flex; align-items: baseline; gap: 6px; }
       :host { position: relative; display: block; }
@@ -285,6 +355,7 @@ export class ChFamilj extends View {
       <div class="cols">
         <section class="tile" style="gap:4px">
           <h1>Kalendern</h1>
+          <div class="kal">
           <span class="label" style="margin-top:4px">I dag</span>
           ${this.events(c.today)}
           <span class="label" style="margin-top:14px">I morgon</span>
@@ -293,6 +364,7 @@ export class ChFamilj extends View {
             ? html`<span class="label" style="margin-top:14px">Längre fram</span>
                 ${this.events(c.later.map((e) => ({ ...e, time: new Date(`${e.date}T12:00`).toLocaleDateString('sv-SE', { weekday: 'short', day: 'numeric' }).replace('.', '') + (e.time !== 'Heldag' ? ` ${e.time}` : '') })))}`
             : nothing}
+          </div>
           <div class="grow"></div>
           ${a.addEvent
             ? this.evOpen
@@ -304,7 +376,8 @@ export class ChFamilj extends View {
                     <input type="time" aria-label="Tid" .value=${this.evTime} @input=${(e: InputEvent) => (this.evTime = (e.target as HTMLInputElement).value)} />
                     <input placeholder="Vad händer?" aria-label="Händelse" .value=${this.evTitle} @input=${(e: InputEvent) => (this.evTitle = (e.target as HTMLInputElement).value)} />
                     <button class="btn1" type="submit">Lägg in</button>
-                  </form>`
+                  </form>
+                  <ch-vem .people=${s.people ?? []} .value=${this.evVem} ny @ny=${() => this.openSheet('familj')} @change=${(e: CustomEvent<string[]>) => (this.evVem = e.detail)}></ch-vem>`
               : html`<button class="btn2" @click=${() => (this.evOpen = true)}>+ Ny händelse</button>`
             : null}
           ${c.note
