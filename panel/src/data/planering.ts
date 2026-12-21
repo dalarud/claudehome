@@ -179,6 +179,11 @@ export function planFakta(dagar: PlanDag[], nu: Date, familj: string[]): string 
         `  - ${e.time ? `${e.time}${e.end ? `–${e.end}` : ''}` : 'heldag'} ${e.title}${e.vem.length ? ` [${e.vem.join(', ')}]` : ''}${e.plats ? ` @ ${e.plats}` : ''}${e.notering ? ` (kom ihåg: ${e.notering})` : ''}`,
       );
   }
+  const luckor = dagar.map((d) => ({ d, l: ledigt(d) })).filter((x) => x.l.length);
+  if (luckor.length) {
+    rader.push('Gemensam ledig tid (ingen har något inbokat):');
+    for (const { d, l } of luckor) rader.push(`  - ${d.date} (${dagNamn(d.date, nu)}): ${l.map(spann).join(', ')}`);
+  }
   const k = dagar.flatMap(krockar);
   if (k.length) {
     rader.push('Krockar som panelen hittat:');
@@ -193,6 +198,7 @@ export const PLAN_UPPGIFT = `Du hjälper familjen att planera de närmaste två 
 Regler:
 - Högst sex punkter, viktigast och närmast först. Hellre färre än luddiga.
 - Varje punkt ska vara konkret: vad, vem och när. Föreslå en lösning, inte bara ett problem (t.ex. vem som kan skjutsa, eller att flytta något).
+- Använd gärna den gemensamma lediga tiden till förslag (t.ex. när det passar att handla, baka eller göra något tillsammans), men bara när det hjälper.
 - "krock": bara krockar som står i fakta. "forbered": något som ska tas med, fixas eller köpas före en händelse. "handla": saker att köpa, med handling {"typ":"handla","saker":[...]}. "skjuts": vem som behöver skjuts vart. "tips": en lucka att använda eller något att planera.
 - En punkt kan föreslå en ny händelse med handling {"typ":"handelse","datum":"ÅÅÅÅ-MM-DD","tid":"HH:MM","titel":"...","vem":["namn"]}, t.ex. en påminnelse kvällen före. Bara när det verkligen hjälper.
 - Använd bara namn och händelser som står i fakta. Hitta inte på tider, platser eller personer.
@@ -244,4 +250,96 @@ export function planNyckel(dagar: PlanDag[]): string {
   let h = 0;
   for (let i = 0; i < s.length; i++) h = (Math.imul(h, 31) + s.charCodeAt(i)) | 0;
   return (h >>> 0).toString(36);
+}
+
+// ---- tidslinjen -------------------------------------------------------------
+
+export interface Block {
+  e: PlanEvent;
+  /** Minuter från midnatt. */
+  s: number;
+  slut: number;
+  /** Kolumn och antal kolumner när block överlappar. */
+  kol: number;
+  antal: number;
+}
+
+export interface Lucka {
+  s: number;
+  slut: number;
+}
+
+/** Händelserna med tid som block, sida vid sida där de överlappar. */
+export function block(events: PlanEvent[]): Block[] {
+  const b = events
+    .map((e) => {
+      const s = minuter(e.time);
+      if (s === null) return null;
+      const sl = e.end ? minuter(e.end) : null;
+      return { e, s, slut: sl !== null && sl > s ? sl : s + 60, kol: 0, antal: 1 };
+    })
+    .filter((x): x is Block => !!x)
+    .sort((a, b) => a.s - b.s || b.slut - a.slut);
+  // Grupper av block som hänger ihop; inom en grupp får varje block första lediga kolumn.
+  let grupp: Block[] = [];
+  let gruppSlut = -1;
+  const stang = () => {
+    const n = Math.max(1, ...grupp.map((x) => x.kol + 1));
+    for (const x of grupp) x.antal = n;
+    grupp = [];
+  };
+  for (const x of b) {
+    if (x.s >= gruppSlut) {
+      stang();
+      gruppSlut = -1;
+    }
+    const upptagna = new Set(grupp.filter((g) => g.slut > x.s).map((g) => g.kol));
+    let k = 0;
+    while (upptagna.has(k)) k++;
+    x.kol = k;
+    grupp.push(x);
+    gruppSlut = Math.max(gruppSlut, x.slut);
+  }
+  stang();
+  return b;
+}
+
+/** Den tid på dygnet då familjen brukar vara vaken och hemma: vardag efter skolan, helg hela dagen. */
+export function vakenTid(date: string): Lucka {
+  const [y, m, d] = date.split('-').map(Number);
+  const dag = new Date(y, m - 1, d).getDay();
+  return dag === 0 || dag === 6 ? { s: 9 * 60, slut: 20 * 60 } : { s: 16 * 60, slut: 21 * 60 };
+}
+
+/**
+ * Ledig tid en dag: luckor i den vakna tiden där ingen (eller den som valts) har något.
+ * Bara luckor på minst `minst` minuter räknas. Heldagar räknas inte som upptaget.
+ */
+export function ledigt(dag: PlanDag, vem = '', minst = 90): Lucka[] {
+  const v = vakenTid(dag.date);
+  const upptaget = block(dag.events.filter((e) => !vem || !e.vem.length || e.vem.includes(vem)))
+    .map((b) => ({ s: b.s, slut: b.slut }))
+    .sort((a, b) => a.s - b.s);
+  const ut: Lucka[] = [];
+  let t = v.s;
+  for (const u of upptaget) {
+    if (u.slut <= t) continue;
+    if (u.s >= v.slut) break;
+    if (u.s - t >= minst) ut.push({ s: t, slut: Math.min(u.s, v.slut) });
+    t = Math.max(t, u.slut);
+  }
+  if (v.slut - t >= minst) ut.push({ s: t, slut: v.slut });
+  return ut;
+}
+
+export const klocka = (min: number) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+/** "16–21" eller "16:30–21". */
+export const spann = (l: Lucka) => [l.s, l.slut].map((m) => (m % 60 ? klocka(m) : String(m / 60))).join('–');
+
+/** Timmarna tidslinjen visar: 7–21, utökat så att allt får plats. */
+export function timmar(dagar: PlanDag[]): { fran: number; till: number } {
+  const b = dagar.flatMap((d) => block(d.events));
+  const fran = Math.min(7, ...b.map((x) => Math.floor(x.s / 60)));
+  const till = Math.max(21, ...b.map((x) => Math.ceil(x.slut / 60)));
+  return { fran, till: Math.min(24, till) };
 }

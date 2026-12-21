@@ -1,9 +1,9 @@
-import { css, html, nothing } from 'lit';
+import { css, html, nothing, type TemplateResult } from 'lit';
 import { spark } from '../icons';
 import { shared, tokens } from '../styles';
 import { View } from './base';
 import '../components/ch-vem';
-import { dagNamn, krockar, type Krock, type PlanEvent, type PlanPunkt, type PunktTyp } from '../data/planering';
+import { block, dagNamn, klocka, krockar, ledigt, spann, timmar, vakenTid, type Lucka, type PlanDag, type PlanEvent, type PlanPunkt, type PunktTyp } from '../data/planering';
 
 const TYP: Record<PunktTyp, { ikon: string; namn: string }> = {
   krock: { ikon: '⚠︎', namn: 'Krock' },
@@ -14,17 +14,25 @@ const TYP: Record<PunktTyp, { ikon: string; namn: string }> = {
 };
 
 const hhmm = (ms: number) => new Date(ms).toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' });
+const KORT = ['sön', 'mån', 'tis', 'ons', 'tor', 'fre', 'lör'];
+const datum = (d: string) => new Date(d + 'T12:00');
 
-/** Familjeplaneringen: två veckor dag för dag, krockar och Claudes förslag med knappar. */
+/**
+ * Familjeplaneringen som schema: veckan med en tidsaxel (block i rätt höjd, krockar
+ * och gemensam ledig tid syns direkt) och en dag med en kolumn per familjemedlem.
+ * Till höger Claudes överblick och förslag, som bara görs när någon trycker.
+ */
 export class ChPlanering extends View {
-  static properties = { ...View.properties, vecka: { state: true }, filter: { state: true }, vald: { state: true }, msg: { state: true }, gjort: { state: true } };
+  static properties = { ...View.properties, vecka: { state: true }, filter: { state: true }, dag: { state: true }, vald: { state: true }, msg: { state: true }, gjort: { state: true } };
   vecka: 0 | 1 = 0;
   /** Bara det som gäller en person (namn), eller alla. */
   filter = '';
+  /** Dagsvyn för ett datum, eller veckan. */
+  dag = '';
   vald: PlanEvent | null = null;
   msg = '';
-  /** Punkter som just gjorts (texten), så att knappen visar att det är klart. */
   gjort: string[] = [];
+  private tick = 0;
 
   connectedCallback(): void {
     super.connectedCallback();
@@ -36,51 +44,88 @@ export class ChPlanering extends View {
     tokens,
     shared,
     css`
-      .cols { flex-grow: 1; display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 14px; min-height: 0; }
-      .cols > .tile { min-height: 0; overflow: hidden; gap: 12px; }
-      h1 { font-size: 26px; margin: 0; }
-      .topp { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+      :host { position: relative; display: block; }
+      .cols { flex-grow: 1; display: grid; grid-template-columns: minmax(0, 1fr) 330px; grid-template-rows: minmax(0, 1fr); gap: 14px; min-height: 0; }
+      @media (max-width: 1150px) { .cols { grid-template-columns: minmax(0, 1fr) 290px; } }
+      .cols > .tile { min-height: 0; overflow: hidden; gap: 10px; }
+      h1 { font-size: 26px; margin: 0; font-weight: 400; }
+      .topp { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+      .topp .grow { flex-grow: 1; }
       .seg { display: flex; gap: 6px; }
-      .seg button, .chips button {
+      .pill {
         min-height: 48px; padding: 0 16px; border-radius: 24px; border: 1px solid var(--line); background: transparent; color: var(--text2);
-        font: inherit; font-size: 16px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px;
+        font: inherit; font-size: 16px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap;
       }
-      .seg button[aria-pressed='true'], .chips button[aria-pressed='true'] { background: var(--surface2); color: var(--text); border-color: var(--accent); }
+      .pill[aria-pressed='true'] { background: var(--surface2); color: var(--text); border-color: var(--accent); }
+      .pil { width: 48px; padding: 0; justify-content: center; font-size: 20px; }
       .chips { display: flex; gap: 6px; flex-wrap: wrap; }
-      .dot { width: 10px; height: 10px; border-radius: 5px; flex-shrink: 0; }
-      .dots { display: inline-flex; gap: 3px; flex-shrink: 0; }
-      .dagar { display: flex; flex-direction: column; gap: 6px; overflow: auto; min-height: 0; -webkit-overflow-scrolling: touch; padding-right: 4px; }
-      .dag { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 12px; padding: 10px 0; border-top: 1px solid var(--divider); }
-      .dag:first-child { border-top: none; }
-      .dagnamn { display: flex; flex-direction: column; gap: 2px; padding-top: 12px; }
-      .dagnamn b { font-weight: 500; font-size: 17px; }
-      .dag.idag .dagnamn b { color: var(--accent-text); }
-      .lista { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-      .ledigt { color: var(--text3); font-size: 15px; padding-top: 13px; }
-      .ev {
-        min-height: 56px; border-radius: 14px; background: var(--surface2); border: 1px solid transparent; color: var(--text);
-        display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 10px; align-items: center; padding: 8px 14px; text-align: left; font: inherit; font-size: 17px; cursor: pointer; width: 100%;
+      .dot { width: 10px; height: 10px; border-radius: 5px; flex-shrink: 0; display: inline-block; }
+
+      /* Schemat */
+      .schema { flex-grow: 1; min-height: 0; display: grid; grid-template-columns: 40px minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); column-gap: 6px; }
+      .kolhuvud, .heldag, .kropp { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 4px; }
+      .kolhuvud { grid-column: 2; }
+      .kolhuvud button {
+        min-height: 52px; border: none; border-radius: 12px; background: transparent; color: var(--text2); font: inherit; cursor: pointer;
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; line-height: 1.2;
       }
-      .ev.krock { border-color: var(--accent); }
-      .ev .tid { color: var(--text2); font-variant-numeric: tabular-nums; font-size: 16px; }
-      .ev .txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-      .ev .rad { display: flex; align-items: center; gap: 8px; min-width: 0; }
-      .ev .rad > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .ev .sma { font-size: 15px; color: var(--text3); }
-      .ev .komihag { font-size: 15px; color: var(--accent-text); }
+      .kolhuvud button .n { font-size: 20px; color: var(--text); }
+      .kolhuvud button .d { font-size: 15px; }
+      .kolhuvud button.idag .n, .kolhuvud button.idag .d { color: var(--accent-text); }
+      .kolhuvud button:hover { background: var(--surface2); }
+      .kolhuvud .pers { flex-direction: row; gap: 8px; font-size: 16px; color: var(--text); cursor: default; }
+      .heldag { grid-column: 2; min-height: 6px; padding: 2px 0 4px; }
+      .heldag .hd { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+      .heldag button {
+        min-height: 28px; border-radius: 8px; border: none; background: var(--surface2); color: var(--text); font: inherit; font-size: 15px;
+        padding: 0 8px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; border-left: 4px solid var(--text3);
+      }
+      .axel { grid-column: 1; grid-row: 3; position: relative; }
+      .axel span { position: absolute; right: 0; transform: translateY(-50%); font-size: 15px; color: var(--text3); font-variant-numeric: tabular-nums; }
+      .kropp { grid-column: 2; grid-row: 3; position: relative; }
+      .linje { position: absolute; left: 0; right: 0; border-top: 1px solid var(--divider); pointer-events: none; }
+      .kol { position: relative; border-radius: 12px; background: rgba(255, 255, 255, 0.015); min-width: 0; }
+      .kol.helg { background: rgba(255, 255, 255, 0.035); }
+      .ledig {
+        position: absolute; left: 2px; right: 2px; border-radius: 10px; border: 1.5px dashed color-mix(in srgb, var(--ok) 40%, transparent);
+        background: color-mix(in srgb, var(--ok) 6%, transparent); color: var(--ok); font-size: 15px; padding: 4px 6px; overflow: hidden; line-height: 1.2;
+        display: flex; flex-direction: column; pointer-events: none;
+      }
+      .blk {
+        position: absolute; border-radius: 8px; border: none; background: var(--surface2); color: var(--text); font: inherit; text-align: left;
+        padding: 3px 6px 3px 9px; overflow: hidden; cursor: pointer; display: flex; flex-direction: column; gap: 0; line-height: 1.2; box-sizing: border-box;
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+      }
+      .blk::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--farg, var(--text3)); }
+      .blk > span { flex-shrink: 0; }
+      .blk .t { font-size: 15px; color: var(--text2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+      .blk .r { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .blk .r.titel { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: break-word; hyphens: auto; }
+      .blk.kort .r.titel { -webkit-line-clamp: 1; }
+      .blk.kort .t, .blk.kort .not { display: none; }
+      .blk.krock { box-shadow: inset 0 0 0 2px var(--accent); }
+      .blk.dim { opacity: 0.28; }
+      .blk.familj { background: color-mix(in srgb, var(--surface2) 70%, transparent); }
+      .nu { position: absolute; left: -3px; right: 0; height: 2px; background: var(--accent); pointer-events: none; z-index: 3; }
+      .kol:not(:first-child) .nu::before { display: none; }
+      .nu::before { content: ''; position: absolute; left: -4px; top: -4px; width: 10px; height: 10px; border-radius: 5px; background: var(--accent); }
+      .forklaring { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; color: var(--text3); font-size: 15px; }
+      .forklaring i { display: inline-block; width: 22px; height: 14px; border-radius: 4px; vertical-align: -2px; margin-right: 6px; }
+
+      /* Claude */
       .claude { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
       .punkter { display: flex; flex-direction: column; gap: 8px; overflow: auto; min-height: 0; -webkit-overflow-scrolling: touch; }
       .punkt { border-radius: 16px; background: var(--surface2); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
       .punkt .hu { display: flex; align-items: center; gap: 8px; color: var(--text3); font-size: 15px; }
+      .punkt .hu > span { white-space: nowrap; }
       .punkt .hu .grow { flex-grow: 1; }
+      .punkt .hu .daglank { border: none; background: transparent; color: var(--text2); font: inherit; font-size: 15px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; min-height: 32px; padding: 0 4px; }
       .punkt p { margin: 0; font-size: 17px; line-height: 1.4; }
       .punkt .krock { color: var(--accent-text); }
       .punkt .knappar { display: flex; gap: 8px; flex-wrap: wrap; }
-      .punkt .btn2, .punkt .btn1 { min-height: 48px; height: auto; font-size: 16px; padding: 10px 16px; white-space: normal; text-align: left; max-width: 100%; line-height: 1.3; }
-      .punkt .hu > span { white-space: nowrap; }
+      .punkt .btn2 { min-height: 48px; height: auto; font-size: 16px; padding: 10px 16px; white-space: normal; text-align: left; max-width: 100%; line-height: 1.3; }
       .x { width: 48px; height: 48px; border: none; background: transparent; color: var(--text3); font-size: 22px; cursor: pointer; flex-shrink: 0; margin: -10px -8px -10px 0; }
       .msg { color: var(--ok); font-size: 15px; }
-      :host { position: relative; display: block; }
       .scrim { position: absolute; inset: 0; background: rgba(20, 19, 18, 0.8); display: flex; align-items: center; justify-content: center; z-index: 10; }
       .sheet { width: 600px; max-height: 92%; overflow: auto; background: var(--surface); border-radius: 26px; padding: 26px 28px; display: flex; flex-direction: column; gap: 14px; }
     `,
@@ -94,67 +139,182 @@ export class ChPlanering extends View {
         <section class="tile" style="flex-grow:1;gap:12px"><h1>Planeringen</h1>
           <span class="muted">Planeringen finns i fristående läge. Med Home Assistant syns kalendern under Familjen.</span>
           <a class="btn2" href="#/familjen" style="align-self:flex-start">Till Familjen</a></section></div>`;
-    const people = s.people ?? [];
-    const dagar = p.dagar.slice(this.vecka * 7, this.vecka * 7 + 7);
-    const krockIds = new Set<PlanEvent>(p.dagar.flatMap((d) => krockar(d)).flatMap((k: Krock) => [k.a, k.b]));
-    const passar = (e: PlanEvent) => !this.filter || !e.vem.length || e.vem.includes(this.filter);
-    const nu = s.now;
-    const antal = (v: 0 | 1) => p.dagar.slice(v * 7, v * 7 + 7).reduce((n, d) => n + d.events.length, 0);
+    const dagIndex = this.dag ? p.dagar.findIndex((d) => d.date === this.dag) : -1;
     return html`<div class="screen">
       ${this.header('familjen')}
       <div class="cols">
-        <section class="tile">
-          <div class="topp">
-            <h1>Planeringen</h1>
-            <div class="seg" role="group" aria-label="Vecka">
-              <button aria-pressed=${this.vecka === 0 ? 'true' : 'false'} @click=${() => (this.vecka = 0)}>Närmaste 7 dagarna <span class="muted">${antal(0)}</span></button>
-              <button aria-pressed=${this.vecka === 1 ? 'true' : 'false'} @click=${() => (this.vecka = 1)}>Veckan efter <span class="muted">${antal(1)}</span></button>
-            </div>
-          </div>
-          ${people.length
-            ? html`<div class="chips" role="group" aria-label="Visa för">
-                <button aria-pressed=${!this.filter ? 'true' : 'false'} @click=${() => (this.filter = '')}>Alla</button>
-                ${people.map(
-                  (x) => html`<button aria-pressed=${this.filter === x.name ? 'true' : 'false'} @click=${() => (this.filter = this.filter === x.name ? '' : x.name)}>
-                    <span class="dot" style="background:${x.color}"></span>${x.name}</button>`,
-                )}
-              </div>`
-            : nothing}
-          <div class="dagar">
-            ${dagar.map((d) => {
-              const ev = d.events.filter(passar);
-              return html`<div class="dag ${d.date === p.dagar[0].date ? 'idag' : ''}">
-                <span class="dagnamn"><b>${dagNamn(d.date, nu, true)}</b>${dagNamn(d.date, nu).startsWith('i ') ? html`<span class="muted">${new Date(d.date + 'T12:00').toLocaleDateString('sv-SE', { weekday: 'long', day: 'numeric', month: 'numeric' })}</span>` : nothing}</span>
-                <div class="lista">
-                  ${ev.length ? ev.map((e) => this.handelse(e, krockIds.has(e))) : html`<span class="ledigt">${d.events.length ? `Inget för ${this.filter}` : 'Ledigt'}</span>`}
-                </div>
-              </div>`;
-            })}
-          </div>
-          <div class="topp">
-            <a class="btn2" href="#/familjen">← Familjen</a>
-            <span class="muted">Nytt läggs in under Familjen eller från ett delat brev.</span>
-          </div>
-        </section>
+        <section class="tile">${dagIndex >= 0 ? this.dagVy(p.dagar, dagIndex) : this.veckoVy(p.dagar)}</section>
         ${this.claudeRuta()}
       </div>
     </div>
     ${this.vald ? this.detaljer(this.vald) : nothing}`;
   }
 
-  private handelse(e: PlanEvent, krock: boolean) {
-    const fargar = e.colors ?? [];
-    const under = [e.vem.length ? e.vem.join(', ') : 'Hela familjen', e.plats, e.fran === 'telefon' ? 'telefonens kalender' : ''].filter(Boolean).join(' · ');
-    return html`<button class="ev ${krock ? 'krock' : ''}" @click=${() => (this.vald = e)}>
-      <span class="tid">${e.time ? e.time : 'Heldag'}</span>
-      <span class="txt">
-        <span class="rad">${fargar.length ? html`<span class="dots">${fargar.map((c) => html`<span class="dot" style="background:${c}"></span>`)}</span>` : nothing}<span>${e.title}</span></span>
-        <span class="sma">${krock ? html`<span style="color:var(--accent-text)">Krockar · </span>` : nothing}${under}${e.end ? ` · till ${e.end}` : ''}</span>
-        ${e.notering ? html`<span class="komihag">Kom ihåg: ${e.notering}</span>` : nothing}
-      </span>
+  // ---- veckan ---------------------------------------------------------------
+  private veckoVy(alla: PlanDag[]) {
+    const people = this.state.people ?? [];
+    const dagar = alla.slice(this.vecka * 7, this.vecka * 7 + 7);
+    const t = timmar(alla);
+    const krock = this.krockSet(alla);
+    const passar = (e: PlanEvent) => !this.filter || !e.vem.length || e.vem.includes(this.filter);
+    const idag = alla[0].date;
+    const fri = dagar.reduce((n, d) => n + ledigt(d, this.filter).reduce((m, l) => m + l.slut - l.s, 0), 0);
+    return html`
+      <div class="topp">
+        <h1>Planeringen</h1>
+        <span class="grow"></span>
+        <div class="seg" role="group" aria-label="Vecka">
+          <button class="pill" aria-pressed=${this.vecka === 0 ? 'true' : 'false'} @click=${() => (this.vecka = 0)}>Den här veckan</button>
+          <button class="pill" aria-pressed=${this.vecka === 1 ? 'true' : 'false'} @click=${() => (this.vecka = 1)}>Nästa vecka</button>
+        </div>
+      </div>
+      ${people.length
+        ? html`<div class="chips" role="group" aria-label="Visa för">
+            <button class="pill" aria-pressed=${!this.filter ? 'true' : 'false'} @click=${() => (this.filter = '')}>Alla</button>
+            ${people.map(
+              (x) => html`<button class="pill" aria-pressed=${this.filter === x.name ? 'true' : 'false'} @click=${() => (this.filter = this.filter === x.name ? '' : x.name)}>
+                <span class="dot" style="background:${x.color}"></span>${x.name}</button>`,
+            )}
+          </div>`
+        : nothing}
+      <div class="schema" style="--n:${dagar.length}">
+        <div class="kolhuvud">
+          ${dagar.map((d) => {
+            const dt = datum(d.date);
+            return html`<button class=${d.date === idag ? 'idag' : ''} aria-label="Visa ${dagNamn(d.date, this.state.now)}" @click=${() => (this.dag = d.date)}>
+              <span class="d">${d.date === idag ? 'i dag' : KORT[dt.getDay()]}</span><span class="n">${dt.getDate()}</span></button>`;
+          })}
+        </div>
+        <div class="heldag">
+          ${dagar.map((d) => html`<div class="hd">${d.events.filter((e) => !e.time && passar(e)).map((e) => this.heldagKnapp(e))}</div>`)}
+        </div>
+        ${this.axel(t)}
+        <div class="kropp">
+          ${this.linjer(t)}
+          ${dagar.map((d) => {
+            const wd = datum(d.date).getDay();
+            return html`<div class="kol ${wd === 0 || wd === 6 ? 'helg' : ''}">
+              ${ledigt(d, this.filter).map((l) => this.luckan(l, t))}
+              ${block(d.events).map((b) => this.blocket(b.e, b.s, b.slut, b.kol, b.antal, t, krock.has(b.e), !passar(b.e)))}
+              ${d.date === idag ? this.nuLinje(t) : nothing}
+            </div>`;
+          })}
+        </div>
+      </div>
+      <div class="forklaring">
+        <span><i style="border:1.5px dashed var(--ok);background:color-mix(in srgb,var(--ok) 9%,transparent)"></i>Ledigt${this.filter ? ` för ${this.filter}` : ' för alla'}: ${Math.round(fri / 60)} timmar ${this.vecka ? 'nästa vecka' : 'den här veckan'}</span>
+        <span><i style="box-shadow:inset 0 0 0 2px var(--accent)"></i>Krockar</span>
+        <span>Tryck på en dag för att se vem som gör vad.</span>
+      </div>`;
+  }
+
+  // ---- en dag, en kolumn per person ------------------------------------------
+  private dagVy(alla: PlanDag[], i: number) {
+    const d = alla[i];
+    const people = this.state.people ?? [];
+    const t = timmar(alla);
+    const krock = this.krockSet(alla);
+    const nu = this.state.now;
+    // Personerna som kolumner; utan familj en enda kolumn.
+    const banor: { namn: string; farg?: string }[] = people.length ? people.map((p) => ({ namn: p.name, farg: p.color })) : [{ namn: '' }];
+    const familj = d.events.filter((e) => !e.vem.length);
+    return html`
+      <div class="topp">
+        <button class="pill pil" aria-label="Föregående dag" ?disabled=${i === 0} @click=${() => (this.dag = alla[i - 1].date)}>‹</button>
+        <h1>${dagNamn(d.date, nu, true)}${dagNamn(d.date, nu).startsWith('i ') ? html` <span class="muted" style="font-size:18px">${datum(d.date).toLocaleDateString('sv-SE', { weekday: 'long', day: 'numeric', month: 'long' })}</span>` : nothing}</h1>
+        <button class="pill pil" aria-label="Nästa dag" ?disabled=${i === alla.length - 1} @click=${() => (this.dag = alla[i + 1].date)}>›</button>
+        <span class="grow"></span>
+        <button class="pill" @click=${() => { this.vecka = i >= 7 ? 1 : 0; this.dag = ''; }}>← Veckan</button>
+      </div>
+      <div class="schema" style="--n:${banor.length}">
+        <div class="kolhuvud">
+          ${banor.map((b) => html`<button class="pers" tabindex="-1">${b.farg ? html`<span class="dot" style="background:${b.farg}"></span>` : nothing}${b.namn || 'Alla'}</button>`)}
+        </div>
+        <div class="heldag">
+          ${banor.map((b) => html`<div class="hd">${d.events.filter((e) => !e.time && (!b.namn || !e.vem.length || e.vem.includes(b.namn))).map((e) => this.heldagKnapp(e))}</div>`)}
+        </div>
+        ${this.axel(t)}
+        <div class="kropp">
+          ${this.linjer(t)}
+          ${banor.map((b) => {
+            const egna = d.events.filter((e) => e.time && (!b.namn || e.vem.includes(b.namn) || !e.vem.length));
+            return html`<div class="kol">
+              ${ledigt(d, b.namn).map((l) => this.luckan(l, t))}
+              ${block(egna).map((x) => this.blocket(x.e, x.s, x.slut, x.kol, x.antal, t, krock.has(x.e), false, b.namn !== '' && familj.includes(x.e)))}
+              ${i === 0 ? this.nuLinje(t) : nothing}
+            </div>`;
+          })}
+        </div>
+      </div>
+      <div class="forklaring">
+        <span><i style="border:1.5px dashed var(--ok);background:color-mix(in srgb,var(--ok) 9%,transparent)"></i>Ledigt (${spann(vakenTid(d.date))} räknas)</span>
+        <span><i style="background:color-mix(in srgb,var(--surface2) 70%,transparent);border-left:4px solid var(--text3)"></i>Hela familjen</span>
+        <span><i style="box-shadow:inset 0 0 0 2px var(--accent)"></i>Krockar</span>
+      </div>`;
+  }
+
+  // ---- delar av schemat --------------------------------------------------------
+  private krockSet(alla: PlanDag[]) {
+    return new Set<PlanEvent>(alla.flatMap((d) => krockar(d)).flatMap((k) => [k.a, k.b]));
+  }
+
+  private pos(min: number, t: { fran: number; till: number }) {
+    return ((min - t.fran * 60) / ((t.till - t.fran) * 60)) * 100;
+  }
+
+  private axel(t: { fran: number; till: number }) {
+    const h: TemplateResult[] = [];
+    for (let x = t.fran + 1; x < t.till; x++) h.push(html`<span style="top:${this.pos(x * 60, t)}%">${String(x).padStart(2, '0')}</span>`);
+    return html`<div class="axel" aria-hidden="true">${h}</div>`;
+  }
+
+  private linjer(t: { fran: number; till: number }) {
+    const h: TemplateResult[] = [];
+    for (let x = t.fran + 1; x < t.till; x++) h.push(html`<div class="linje" style="top:${this.pos(x * 60, t)}%"></div>`);
+    return h;
+  }
+
+  private luckan(l: Lucka, t: { fran: number; till: number }) {
+    const top = this.pos(l.s, t);
+    return html`<div class="ledig" style="top:${top}%;height:${this.pos(l.slut, t) - top}%"><span>Ledigt</span><span>${spann(l)}</span></div>`;
+  }
+
+  private nuLinje(t: { fran: number; till: number }) {
+    const n = this.state.now;
+    const m = n.getHours() * 60 + n.getMinutes();
+    if (m < t.fran * 60 || m > t.till * 60) return nothing;
+    return html`<div class="nu" style="top:${this.pos(m, t)}%"></div>`;
+  }
+
+  private farg(e: PlanEvent) {
+    const c = e.colors ?? [];
+    if (!c.length) return 'var(--text3)';
+    if (c.length === 1) return c[0];
+    const steg = 100 / c.length;
+    return `linear-gradient(${c.map((x, i) => `${x} ${i * steg}% ${(i + 1) * steg}%`).join(', ')})`;
+  }
+
+  private blocket(e: PlanEvent, s: number, slut: number, kol: number, antal: number, t: { fran: number; till: number }, krock: boolean, dim: boolean, familj = false) {
+    const top = this.pos(s, t);
+    const h = this.pos(slut, t) - top;
+    // Överlapp läggs i kaskad (som i en kalenderapp): det senare blocket förskjuts och hamnar överst.
+    const steg = antal > 1 ? Math.min(35, 70 / (antal - 1)) : 0;
+    const left = kol * steg;
+    const w = 100 - left;
+    return html`<button class="blk ${slut - s < 75 ? 'kort' : ''} ${krock ? 'krock' : ''} ${dim ? 'dim' : ''} ${familj ? 'familj' : ''}"
+      style="top:${top}%;height:calc(${h}% - 2px);min-height:24px;left:calc(${left}% + 1px);width:calc(${w}% - 2px);z-index:${1 + kol};--farg:${this.farg(e)}"
+      aria-label="${e.time}${e.end ? `–${e.end}` : ''} ${e.title}${e.vem.length ? `, ${e.vem.join(', ')}` : ''}${krock ? ', krockar' : ''}" @click=${() => (this.vald = e)}>
+      <span class="r titel">${e.title}</span>
+      <span class="t">${klocka(s)}${e.end ? `–${e.end}` : ''}</span>
+      ${e.notering ? html`<span class="r not" style="color:var(--accent-text)">${e.notering}</span>` : nothing}
     </button>`;
   }
 
+  private heldagKnapp(e: PlanEvent) {
+    return html`<button style="border-left-color:${e.colors?.[0] ?? 'var(--text3)'}" @click=${() => (this.vald = e)}>${e.title}</button>`;
+  }
+
+  // ---- Claude ------------------------------------------------------------------
   private claudeRuta() {
     const p = this.state.planering!;
     const a = this.actions;
@@ -163,16 +323,14 @@ export class ChPlanering extends View {
       : p.av === 'claude'
         ? `Claude tittade kl ${hhmm(p.at)}.${p.inaktuell ? ' Kalendern har ändrats sedan dess.' : ''}`
         : p.claude
-          ? 'Panelens egna förslag. Tryck för att låta Claude titta.'
+          ? 'Panelens egna förslag. Låt Claude titta för fler.'
           : 'Panelens egna förslag (ingen Claude-nyckel).';
     return html`<section class="tile claude">
       <div class="claude-line">${spark(22)}<span style="font-size:22px">Claude planerar</span></div>
       ${p.plan.overblick ? html`<span class="serif" style="font-size:19px;line-height:1.45">${p.plan.overblick}</span>` : nothing}
       ${this.msg ? html`<span class="msg">${this.msg}</span>` : nothing}
       <div class="punkter">
-        ${p.plan.punkter.length
-          ? p.plan.punkter.map((x, i) => this.punkt(x, i, p.av === 'claude'))
-          : html`<span class="muted">Inget som behöver göras just nu.</span>`}
+        ${p.plan.punkter.length ? p.plan.punkter.map((x, i) => this.punkt(x, i, p.av === 'claude')) : html`<span class="muted">Inget som behöver göras just nu.</span>`}
       </div>
       <div class="grow"></div>
       <span class="muted">${status}</span>
@@ -187,7 +345,8 @@ export class ChPlanering extends View {
     const t = TYP[x.typ];
     const klar = this.gjort.includes(x.text);
     const h = x.handling;
-    let knapp = nothing as unknown;
+    const finns = !!x.dag && !!this.state.planering?.dagar.some((d) => d.date === x.dag);
+    let knapp: TemplateResult | null = null;
     if (h?.typ === 'handla' && a.addShop)
       knapp = html`<button class="btn2" ?disabled=${klar} @click=${() => this.gor(x, () => h.saker.forEach((n) => a.addShop!(n)), `${h.saker.join(', ')} på inköpslistan.`)}>
         ${klar ? '✓ På inköpslistan' : `Lägg på inköpslistan: ${h.saker.join(', ')}`}</button>`;
@@ -197,10 +356,12 @@ export class ChPlanering extends View {
         ${klar ? '✓ Inlagt' : `Lägg in: ${h.titel}, ${dagNamn(h.datum, this.state.now)}${h.tid ? ` ${h.tid}` : ''}`}</button>`;
     }
     return html`<div class="punkt">
-      <span class="hu"><span>${t.ikon}</span><span class=${x.typ === 'krock' ? 'krock' : ''}>${t.namn}</span>${x.dag ? html`<span>· ${dagNamn(x.dag, this.state.now)}</span>` : nothing}<span class="grow"></span>
+      <span class="hu"><span>${t.ikon}</span><span class=${x.typ === 'krock' ? 'krock' : ''}>${t.namn}</span>
+        ${x.dag ? (finns ? html`<button class="daglank" @click=${() => (this.dag = x.dag!)}>${dagNamn(x.dag, this.state.now)}</button>` : html`<span>· ${dagNamn(x.dag, this.state.now)}</span>`) : nothing}
+        <span class="grow"></span>
         ${avClaude && a.planBort ? html`<button class="x" aria-label="Ta bort förslaget" @click=${() => a.planBort!(i)}>×</button>` : nothing}</span>
       <p>${x.text}</p>
-      ${knapp !== nothing ? html`<div class="knappar">${knapp}</div>` : nothing}
+      ${knapp ? html`<div class="knappar">${knapp}</div>` : nothing}
     </div>`;
   }
 
@@ -209,7 +370,8 @@ export class ChPlanering extends View {
     fn();
     this.gjort = [...this.gjort, x.text];
     this.msg = text;
-    setTimeout(() => (this.msg = ''), 5000);
+    const n = ++this.tick;
+    setTimeout(() => n === this.tick && (this.msg = ''), 5000);
   }
 
   private detaljer(e: PlanEvent) {
@@ -227,13 +389,14 @@ export class ChPlanering extends View {
           ? html`<span class="label">Vem gäller det?</span>
               <ch-vem .people=${people} .value=${e.vemIds ?? []} @change=${(ev: CustomEvent<string[]>) => {
                 a.setEventVem!(e.id!, ev.detail);
-                this.vald = { ...e, vemIds: ev.detail, vem: people.filter((p) => ev.detail.includes(p.id)).map((p) => p.name), colors: people.filter((p) => ev.detail.includes(p.id)).map((p) => p.color) };
+                const valda = people.filter((p) => ev.detail.includes(p.id));
+                this.vald = { ...e, vemIds: ev.detail, vem: valda.map((p) => p.name), colors: valda.map((p) => p.color) };
               }}></ch-vem>`
-          : html`<span class="muted">${e.vem.length ? `Gäller ${e.vem.join(', ')}. ` : ''}${e.fran === 'telefon' ? 'Från telefonens kalender; ändras i telefonen.' : ''}</span>`}
+          : html`<span class="muted">${e.vem.length ? `Gäller ${e.vem.join(', ')}. ` : 'Gäller hela familjen. '}${e.fran === 'telefon' ? 'Från telefonens kalender; ändras i telefonen.' : ''}</span>`}
         <div class="topp" style="justify-content:flex-end">
-          ${kanAndra && a.removeEvent
-            ? html`<button class="btn2" @click=${() => { a.removeEvent!(e.id!); stang(); }}>Ta bort</button>`
-            : nothing}
+          ${!this.dag ? html`<button class="btn2" @click=${() => { this.dag = e.date; stang(); }}>Visa dagen</button>` : nothing}
+          <span class="grow"></span>
+          ${kanAndra && a.removeEvent ? html`<button class="btn2" @click=${() => { a.removeEvent!(e.id!); stang(); }}>Ta bort</button>` : nothing}
           <button class="btn1" @click=${stang}>Klar</button>
         </div>
       </div>

@@ -195,7 +195,13 @@ Samma mottagare tar emot fem saker till. Servern känner igen dem utan Claude; C
 
 ## Familjeplaneringen (panel/src/data/planering.ts, panel/src/views/ch-planering.ts)
 
-Kalendern på Familjen-vyn visar i dag, i morgon och några saker längre fram. Planeringen (`#/planering`, knappen *Planera* på kalenderrutan) visar i stället de närmaste 14 dagarna dag för dag i två veckor. Den har panelens egna händelser och telefonernas, med vem det gäller, plats, sluttid och *Kom ihåg* (`StoredEvent.notering`, som följer med från skolbrev). Lediga dagar står som *Ledigt*. Med personvalet visas bara det som gäller en person (och det som gäller alla). Tryck på en händelse för att välja vem den gäller eller ta bort den. Telefonernas händelser ändras i telefonen.
+Kalendern på Familjen-vyn visar i dag, i morgon och några saker längre fram. Planeringen (`#/planering`, knappen *Planera* på kalenderrutan) är ett schema över de närmaste 14 dagarna:
+
+- **Veckan** (*Den här veckan* / *Nästa vecka*): sju kolumner med en tidsaxel (07–21, längre om något ligger utanför). Varje händelse är ett block i rätt höjd med personens färg till vänster (flera personer: randigt). Block som överlappar läggs i kaskad som i en kalenderapp (`block()`), och krockar får en orange ram. Heldagar ligger i en rad överst och en linje visar klockan just nu. Väljer man en person tonas det andras händelser ner och den lediga tiden räknas för just den personen.
+- **Ledig tid** (`ledigt()`): luckor på minst 90 minuter i den tid familjen brukar vara vaken och hemma, vardagar 16–21 och helger 9–20 (`vakenTid`). De ritas som streckade gröna fält med tiden, och under schemat står hur många timmar som är lediga den veckan. Heldagar räknas inte som upptaget. Claude får den gemensamma lediga tiden i faktan och kan föreslå hur den används.
+- **En dag** (tryck på dagens rubrik, på *Visa dagen* eller på dagen i ett av Claudes förslag): en kolumn per familjemedlem med deras händelser och deras lediga tid. Det som gäller hela familjen syns i allas kolumner, tonat. Pilarna bläddrar dag för dag.
+
+Schemat har panelens egna händelser och telefonernas, med vem det gäller, plats, sluttid och *Kom ihåg* (`StoredEvent.notering`, som följer med från skolbrev). Tryck på en händelse för att välja vem den gäller eller ta bort den. Telefonernas händelser ändras i telefonen.
 
 Panelen räknar själv ut det som inte kräver omdöme (`enkelPlan`), även utan Claude-nyckel:
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { byggDagar, dagNamn, enkelPlan, krockar, planFakta, planNyckel, tolkaPlan, type PlanEvent } from './planering';
+import { block, byggDagar, dagNamn, enkelPlan, krockar, ledigt, planFakta, planNyckel, spann, timmar, tolkaPlan, type PlanEvent } from './planering';
 
 const nu = new Date(2026, 11, 21, 9, 0); // måndag 21/12
 const ev = (date: string, time: string, title: string, vem: string[] = [], extra: Partial<PlanEvent> = {}): PlanEvent => ({ date, time, title, vem, fran: 'panel', ...extra });
@@ -83,5 +83,29 @@ describe('planeringen', () => {
     const c = byggDagar([ev('2026-12-22', '17:30', 'Fotboll')], nu);
     expect(planNyckel(a)).toBe(planNyckel(b));
     expect(planNyckel(a)).not.toBe(planNyckel(c));
+  });
+});
+
+describe('tidslinjen', () => {
+  it('lägger överlappande block sida vid sida', () => {
+    const b = block([ev('2026-12-21', '17:00', 'A', [], { end: '18:30' }), ev('2026-12-21', '18:00', 'B'), ev('2026-12-21', '20:00', 'C')]);
+    expect(b.map((x) => [x.e.title, x.kol, x.antal])).toEqual([['A', 0, 2], ['B', 1, 2], ['C', 0, 1]]);
+  });
+
+  it('hittar ledig tid, för alla eller en person', () => {
+    const [d] = byggDagar([ev('2026-12-21', '17:00', 'Fotboll', ['Alma'], { end: '18:30' }), ev('2026-12-21', '', 'Lov')], nu, 1);
+    expect(ledigt(d).map(spann)).toEqual(['18:30–21']);
+    expect(ledigt(d, 'Sara').map(spann)).toEqual(['16–21']);
+    const [lor] = byggDagar([], new Date(2026, 11, 26), 1);
+    expect(ledigt(lor).map(spann)).toEqual(['9–20']);
+  });
+
+  it('visar 7–21 och mer om något ligger utanför', () => {
+    expect(timmar(byggDagar([ev('2026-12-21', '06:30', 'Flyg', [], { end: '22:15' })], nu, 1))).toEqual({ fran: 6, till: 23 });
+    expect(timmar(byggDagar([], nu, 1))).toEqual({ fran: 7, till: 21 });
+  });
+
+  it('ger Claude den lediga tiden', () => {
+    expect(planFakta(byggDagar([], nu, 1), nu, [])).toContain('2026-12-21 (i dag): 16–21');
   });
 });
