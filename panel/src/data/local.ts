@@ -46,7 +46,7 @@ import type {
   Actions, AlarmMode, AlarmState, CalEvent, DeviceView, HeatPlan, HomeState, JournalEntry, Machine, MusicInfo, Permission, Room, ShopItem, Usage,
   DefaInfo, SmartThingsInfo, SourceStatus, KiaInfo, PersonView, Planering,
 } from './model';
-import { byggDagar, enkelPlan, planFakta, planNyckel, type Plan as FamiljePlan, type PlanDag, type PlanEvent } from './planering';
+import { byggDagar, enkelPlan, utanUtlandskaHelgdagar, planFakta, planNyckel, type Plan as FamiljePlan, type PlanDag, type PlanEvent } from './planering';
 import { diag } from './diag';
 import { SmartThingsClient, SmartThingsError, stFriendly } from './smartthings';
 import { checkCode, hashCode, BRIEF_MODEL, isNightAt, loadSettings, onSettings, saveSettings, type LocalSettings } from './settings';
@@ -2749,9 +2749,9 @@ export class LocalBackend extends Backend {
       if (seen.has(k)) continue;
       seen.add(k);
       const ps = e.people.map((pid) => this.people.find((x) => x.id === pid)).filter(Boolean) as PlatsPerson[];
-      phone.push({ date: e.date, time, title: e.title, vem: ps.map((x) => x.name), colors: ps.map((x) => x.color), fran: 'telefon', ...(e.end && e.end !== '00:00' ? { end: e.end } : {}) });
+      phone.push({ date: e.date, time, title: e.title, vem: ps.map((x) => x.name), colors: ps.map((x) => x.color), fran: 'telefon', ...(e.end && e.end !== '00:00' ? { end: e.end } : {}), ...(e.cal ? { kalender: e.cal } : {}) });
     }
-    return byggDagar([...own, ...phone], now, 14);
+    return byggDagar(utanUtlandskaHelgdagar([...own, ...phone]), now, 14);
   }
 
   private planerar = false;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { block, byggDagar, dagNamn, enkelPlan, krockar, ledigt, planFakta, planNyckel, spann, timmar, tolkaPlan, type PlanEvent } from './planering';
+import { block, byggDagar, dagNamn, enkelPlan, helgdagar, utanUtlandskaHelgdagar, krockar, planFakta, planNyckel, timmar, tolkaPlan, type PlanEvent } from './planering';
 
 const nu = new Date(2026, 11, 21, 9, 0); // måndag 21/12
 const ev = (date: string, time: string, title: string, vem: string[] = [], extra: Partial<PlanEvent> = {}): PlanEvent => ({ date, time, title, vem, fran: 'panel', ...extra });
@@ -62,7 +62,7 @@ describe('planeringen', () => {
     const f = planFakta(byggDagar([ev('2026-12-21', '17:00', 'Fotboll', ['Alma'], { plats: 'Råslätt', notering: 'benskydd' })], nu, 2), nu, ['Alma', 'Erik']);
     expect(f).toContain('17:00 Fotboll [Alma] @ Råslätt (kom ihåg: benskydd)');
     expect(f).toContain('Familjen: Alma, Erik.');
-    expect(f).toContain('ledigt');
+    expect(f).toContain('inget inbokat');
   });
 
   it('tolkar Claudes plan och slänger det ogiltiga', () => {
@@ -92,12 +92,14 @@ describe('tidslinjen', () => {
     expect(b.map((x) => [x.e.title, x.kol, x.antal])).toEqual([['A', 0, 2], ['B', 1, 2], ['C', 0, 1]]);
   });
 
-  it('hittar ledig tid, för alla eller en person', () => {
-    const [d] = byggDagar([ev('2026-12-21', '17:00', 'Fotboll', ['Alma'], { end: '18:30' }), ev('2026-12-21', '', 'Lov')], nu, 1);
-    expect(ledigt(d).map(spann)).toEqual(['18:30–21']);
-    expect(ledigt(d, 'Sara').map(spann)).toEqual(['16–21']);
-    const [lor] = byggDagar([], new Date(2026, 11, 26), 1);
-    expect(ledigt(lor).map(spann)).toEqual(['9–20']);
+  it('visar helgdagar en gång, svenska först', () => {
+    const [d] = byggDagar(
+      [ev('2026-12-25', '', 'Christmas Day', [], { kalender: 'Holidays in Italy', fran: 'telefon' }), ev('2026-12-25', '', 'Juldagen', [], { kalender: 'Svenska helgdagar', fran: 'telefon' }), ev('2026-12-25', '', 'juldagen', [], { kalender: 'Helgdagar i Sverige', fran: 'telefon' }), ev('2026-12-25', '', 'Semester')],
+      new Date(2026, 11, 25),
+      1,
+    );
+    expect(helgdagar(d)).toEqual(['Juldagen', 'Christmas Day']);
+    expect(planFakta([d], new Date(2026, 11, 25), [])).toContain('[helgdag: Juldagen, Christmas Day]');
   });
 
   it('visar 7–21 och mer om något ligger utanför', () => {
@@ -105,7 +107,14 @@ describe('tidslinjen', () => {
     expect(timmar(byggDagar([], nu, 1))).toEqual({ fran: 7, till: 21 });
   });
 
-  it('ger Claude den lediga tiden', () => {
-    expect(planFakta(byggDagar([], nu, 1), nu, [])).toContain('2026-12-21 (i dag): 16–21');
+  it('tar bort andra länders helgdagar när det finns en svensk', () => {
+    const h = (t: string, k: string) => ev('2026-12-25', '', t, [], { kalender: k, fran: 'telefon' });
+    expect(utanUtlandskaHelgdagar([h('Juldagen', 'Svenska helgdagar'), h('Natale', 'Helgdagar i Italien'), ev('2026-12-25', '', 'Semester')]).map((e) => e.title)).toEqual(['Juldagen', 'Semester']);
+    expect(utanUtlandskaHelgdagar([h('Natale', 'Helgdagar i Italien')])).toHaveLength(1);
+  });
+
+  it('läser Claudes lediga tid och slänger det som inte går ihop', () => {
+    const p = tolkaPlan('{"overblick":"x","punkter":[],"ledigt":[{"dag":"2026-12-25","fran":"15:00","till":"20:00","vem":[],"text":"Juldagen, inget efter julbordet"},{"dag":"2026-12-26","fran":"18:00","till":"17:00"},{"dag":"x","fran":"10:00","till":"11:00"}]}');
+    expect(p?.ledigt).toEqual([{ dag: '2026-12-25', s: 900, slut: 1200, vem: [], text: 'Juldagen, inget efter julbordet' }]);
   });
 });

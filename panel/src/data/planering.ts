@@ -20,6 +20,8 @@ export interface PlanEvent {
   vemIds?: string[];
   colors?: string[];
   fran: 'panel' | 'telefon';
+  /** Kalenderns namn i telefonen, t.ex. "Svenska helgdagar". */
+  kalender?: string;
 }
 
 export interface PlanDag {
@@ -49,9 +51,50 @@ export interface PlanPunkt {
   handling?: Handling;
 }
 
+/** Ledig tid som Claude ser i kalendern, med varför. */
+export interface LedigTid {
+  dag: string;
+  /** Minuter från midnatt. */
+  s: number;
+  slut: number;
+  /** Vilka som är lediga (namn). Tomt: hela familjen. */
+  vem: string[];
+  text: string;
+}
+
 export interface Plan {
   overblick: string;
   punkter: PlanPunkt[];
+  /** Bara från Claude; panelen gissar aldrig själv när familjen är ledig. */
+  ledigt?: LedigTid[];
+}
+
+/** Helgdagskalendrar (Svenska helgdagar, Holidays in …) visas som en rad under datumet, inte som händelser. */
+export const arHelgdag = (e: PlanEvent) => !e.time && /helgdag|holiday|röda dagar|feriados|festivi/i.test(e.kalender ?? '');
+
+const SVENSK = /sverige|svensk/i;
+/**
+ * Finns en svensk helgdagskalender tas andra länders bort (Helgdagar i Italien och liknande):
+ * de skulle bara ta plats. Annars behålls allt.
+ */
+export function utanUtlandskaHelgdagar(events: PlanEvent[]): PlanEvent[] {
+  const svensk = events.some((e) => arHelgdag(e) && SVENSK.test(e.kalender ?? ''));
+  return svensk ? events.filter((e) => !arHelgdag(e) || SVENSK.test(e.kalender ?? '')) : events;
+}
+
+/** Dagens helgdagar, en gång var (samma dag finns ofta i flera kalendrar). Svenska först. */
+export function helgdagar(dag: PlanDag): string[] {
+  const sv = (e: PlanEvent) => Number(/sverige|svensk/i.test(e.kalender ?? '')) * 2 + Number(/^[A-ZÅÄÖ]/.test(e.title));
+  const h = dag.events.filter(arHelgdag).sort((a, b) => sv(b) - sv(a));
+  const sett = new Set<string>();
+  const ut: string[] = [];
+  for (const e of h) {
+    const k = e.title.toLowerCase().replace(/[^a-zåäö]/g, '');
+    if (sett.has(k)) continue;
+    sett.add(k);
+    ut.push(e.title);
+  }
+  return ut;
 }
 
 const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -159,11 +202,11 @@ export function enkelPlan(dagar: PlanDag[], nu: Date): Plan {
     if (tid.length >= 4) punkter.push({ dag: d.date, typ: 'tips', text: `${dagNamn(d.date, nu, true)} är full: ${tid.length} saker med tid. Planera maten dagen före.` });
   }
   const vecka = dagar.slice(0, 7);
-  const antal = vecka.reduce((n, d) => n + d.events.length, 0);
-  const lediga = vecka.filter((d) => !d.events.length).length;
+  const antal = vecka.reduce((n, d) => n + d.events.filter((e) => !arHelgdag(e)).length, 0);
+  const lediga = vecka.filter((d) => !d.events.some((e) => !arHelgdag(e))).length;
   const overblick = !antal
     ? 'Inget inplanerat den närmaste veckan.'
-    : `${antal} ${antal === 1 ? 'sak' : 'saker'} den närmaste veckan${lediga ? `, ${lediga} ${lediga === 1 ? 'dag' : 'dagar'} helt lediga` : ''}.${punkter.some((p) => p.typ === 'krock') ? ' Det finns krockar att lösa.' : ''}`;
+    : `${antal} ${antal === 1 ? 'sak' : 'saker'} den närmaste veckan${lediga ? `, ${lediga} ${lediga === 1 ? 'dag' : 'dagar'} utan något inbokat` : ''}.${punkter.some((p) => p.typ === 'krock') ? ' Det finns krockar att lösa.' : ''}`;
   return { overblick, punkter };
 }
 
@@ -173,16 +216,13 @@ export function planFakta(dagar: PlanDag[], nu: Date, familj: string[]): string 
   if (familj.length) rader.push(`Familjen: ${familj.join(', ')}.`);
   rader.push('Kalendern (vem: tomt betyder hela familjen):');
   for (const d of dagar) {
-    rader.push(`${d.date} (${dagNamn(d.date, nu)}):${d.events.length ? '' : ' ledigt'}`);
-    for (const e of d.events)
+    const hd = helgdagar(d);
+    const ev = d.events.filter((e) => !arHelgdag(e));
+    rader.push(`${d.date} (${dagNamn(d.date, nu)})${hd.length ? ` [helgdag: ${hd.join(', ')}]` : ''}:${ev.length ? '' : ' inget inbokat'}`);
+    for (const e of ev)
       rader.push(
         `  - ${e.time ? `${e.time}${e.end ? `–${e.end}` : ''}` : 'heldag'} ${e.title}${e.vem.length ? ` [${e.vem.join(', ')}]` : ''}${e.plats ? ` @ ${e.plats}` : ''}${e.notering ? ` (kom ihåg: ${e.notering})` : ''}`,
       );
-  }
-  const luckor = dagar.map((d) => ({ d, l: ledigt(d) })).filter((x) => x.l.length);
-  if (luckor.length) {
-    rader.push('Gemensam ledig tid (ingen har något inbokat):');
-    for (const { d, l } of luckor) rader.push(`  - ${d.date} (${dagNamn(d.date, nu)}): ${l.map(spann).join(', ')}`);
   }
   const k = dagar.flatMap(krockar);
   if (k.length) {
@@ -194,11 +234,12 @@ export function planFakta(dagar: PlanDag[], nu: Date, familj: string[]): string 
 
 export const PLAN_UPPGIFT = `Du hjälper familjen att planera de närmaste två veckorna. Svara ENDAST med JSON:
 {"overblick": "två eller tre korta meningar: hur veckan ser ut och det viktigaste att ta tag i",
+ "ledigt": [{"dag": "ÅÅÅÅ-MM-DD", "fran": "HH:MM", "till": "HH:MM", "vem": [], "text": "varför"}],
  "punkter": [{"dag": "ÅÅÅÅ-MM-DD", "typ": "krock|forbered|handla|skjuts|tips", "text": "en konkret mening", "handling": {"typ": "handla", "saker": ["lussebullar"]}}]}
 Regler:
 - Högst sex punkter, viktigast och närmast först. Hellre färre än luddiga.
 - Varje punkt ska vara konkret: vad, vem och när. Föreslå en lösning, inte bara ett problem (t.ex. vem som kan skjutsa, eller att flytta något).
-- Använd gärna den gemensamma lediga tiden till förslag (t.ex. när det passar att handla, baka eller göra något tillsammans), men bara när det hjälper.
+- "ledigt": den tid du bedömer att familjen (eller någon) verkligen är ledig och kan använda, högst tio luckor: {"dag":"ÅÅÅÅ-MM-DD","fran":"HH:MM","till":"HH:MM","vem":["namn"] eller [] för alla,"text":"kort varför, t.ex. 'Juldagen, inget inbokat efter julbordet'"}. Bygg bara på kalendern: heldagar (ledighet, resor, helgdagar), vad som ligger före och efter, och mönster som syns (t.ex. arbetspass, skola, träningar som återkommer). Räkna med restid och måltider. Ta inte med nätter eller tid du inte kan motivera; hellre färre luckor. Använd gärna luckorna i punkterna (när det passar att handla, baka eller göra något tillsammans).
 - "krock": bara krockar som står i fakta. "forbered": något som ska tas med, fixas eller köpas före en händelse. "handla": saker att köpa, med handling {"typ":"handla","saker":[...]}. "skjuts": vem som behöver skjuts vart. "tips": en lucka att använda eller något att planera.
 - En punkt kan föreslå en ny händelse med handling {"typ":"handelse","datum":"ÅÅÅÅ-MM-DD","tid":"HH:MM","titel":"...","vem":["namn"]}, t.ex. en påminnelse kvällen före. Bara när det verkligen hjälper.
 - Använd bara namn och händelser som står i fakta. Hitta inte på tider, platser eller personer.
@@ -240,8 +281,18 @@ export function tolkaPlan(text: string): Plan | null {
     }
     punkter.push({ ...(dag ? { dag } : {}), typ, text, ...(handling ? { handling } : {}) });
   }
-  if (!overblick && !punkter.length) return null;
-  return { overblick: overblick ?? '', punkter };
+  const ledigt: LedigTid[] = [];
+  for (const l of Array.isArray(o.ledigt) ? o.ledigt.slice(0, 14) : []) {
+    if (!l || typeof l !== 'object') continue;
+    const x = l as Record<string, unknown>;
+    const s = typeof x.fran === 'string' ? minuter(x.fran) : null;
+    const sl = typeof x.till === 'string' ? (x.till === '24:00' ? 1440 : minuter(x.till)) : null;
+    if (typeof x.dag !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(x.dag) || s === null || sl === null || sl <= s) continue;
+    const vem = Array.isArray(x.vem) ? x.vem.map((v) => str(v, 40)).filter((v): v is string => !!v) : [];
+    ledigt.push({ dag: x.dag, s, slut: sl, vem, text: str(x.text, 200) ?? '' });
+  }
+  if (!overblick && !punkter.length && !ledigt.length) return null;
+  return { overblick: overblick ?? '', punkter, ...(ledigt.length ? { ledigt } : {}) };
 }
 
 /** Ändras kalendern ska Claude titta igen; samma kalender ger samma nyckel. */
@@ -264,10 +315,6 @@ export interface Block {
   antal: number;
 }
 
-export interface Lucka {
-  s: number;
-  slut: number;
-}
 
 /** Händelserna med tid som block, sida vid sida där de överlappar. */
 export function block(events: PlanEvent[]): Block[] {
@@ -304,37 +351,9 @@ export function block(events: PlanEvent[]): Block[] {
   return b;
 }
 
-/** Den tid på dygnet då familjen brukar vara vaken och hemma: vardag efter skolan, helg hela dagen. */
-export function vakenTid(date: string): Lucka {
-  const [y, m, d] = date.split('-').map(Number);
-  const dag = new Date(y, m - 1, d).getDay();
-  return dag === 0 || dag === 6 ? { s: 9 * 60, slut: 20 * 60 } : { s: 16 * 60, slut: 21 * 60 };
-}
-
-/**
- * Ledig tid en dag: luckor i den vakna tiden där ingen (eller den som valts) har något.
- * Bara luckor på minst `minst` minuter räknas. Heldagar räknas inte som upptaget.
- */
-export function ledigt(dag: PlanDag, vem = '', minst = 90): Lucka[] {
-  const v = vakenTid(dag.date);
-  const upptaget = block(dag.events.filter((e) => !vem || !e.vem.length || e.vem.includes(vem)))
-    .map((b) => ({ s: b.s, slut: b.slut }))
-    .sort((a, b) => a.s - b.s);
-  const ut: Lucka[] = [];
-  let t = v.s;
-  for (const u of upptaget) {
-    if (u.slut <= t) continue;
-    if (u.s >= v.slut) break;
-    if (u.s - t >= minst) ut.push({ s: t, slut: Math.min(u.s, v.slut) });
-    t = Math.max(t, u.slut);
-  }
-  if (v.slut - t >= minst) ut.push({ s: t, slut: v.slut });
-  return ut;
-}
-
 export const klocka = (min: number) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
 /** "16–21" eller "16:30–21". */
-export const spann = (l: Lucka) => [l.s, l.slut].map((m) => (m % 60 ? klocka(m) : String(m / 60))).join('–');
+export const spann = (l: { s: number; slut: number }) => [l.s, l.slut].map((m) => (m % 60 ? klocka(m) : String(m / 60))).join('–');
 
 /** Timmarna tidslinjen visar: 7–21, utökat så att allt får plats. */
 export function timmar(dagar: PlanDag[]): { fran: number; till: number } {
