@@ -30,6 +30,8 @@ type Data = {
   bildram?: string[];
   /** Påminnelser om att åka (och förvärma bilen): id → tidpunkt. */
   paminn?: { id: string; at: number }[];
+  /** Det som öppnats på panelen (resten räknas som nytt i menyn). */
+  oppnade?: string[];
 };
 
 const NYCKEL = 'ch-kok';
@@ -39,7 +41,7 @@ const lyssnare = new Set<() => void>();
 function las(): Data {
   try {
     const d = JSON.parse(localStorage.getItem(NYCKEL) ?? '');
-    if (d && Array.isArray(d.saker)) return { saker: d.saker, sett: d.sett ?? [], lage: d.lage ?? null, provat: d.provat ?? [], bildram: d.bildram ?? [], paminn: d.paminn ?? [] };
+    if (d && Array.isArray(d.saker)) return { saker: d.saker, sett: d.sett ?? [], lage: d.lage ?? null, provat: d.provat ?? [], bildram: d.bildram ?? [], paminn: d.paminn ?? [], oppnade: d.oppnade ?? d.saker.map((x: Skickat) => x.id) };
   } catch {
     /* inget sparat */
   }
@@ -99,7 +101,45 @@ export function kokOppna(id: string, vy: KokLage['vy'] = 'oversikt') {
   if (!s) return;
   const samma = data.lage?.id === id;
   data.lage = samma ? { ...data.lage!, vy } : { id, steg: 0, portioner: s.recept?.portioner ?? 4, plockat: [], vy };
+  if (!(data.oppnade ?? []).includes(id)) data.oppnade = [...(data.oppnade ?? []), id].slice(-60);
   spara();
+}
+
+/** Flödet från telefonerna i grupper, i den ordning de visas. */
+export const KATEGORIER = [
+  ['recept', 'Recept'],
+  ['kalender', 'Datum'],
+  ['instruktion', 'Gör så här'],
+  ['bild', 'Foton'],
+  ['musik', 'Musik'],
+  ['plats', 'Platser'],
+  ['ovrigt', 'Länkar och lappar'],
+] as const;
+export type Kategori = (typeof KATEGORIER)[number][0];
+
+export function kokKategori(x: Skickat): Kategori {
+  if (x.kalender) return 'kalender';
+  if (x.typ === 'recept' || (x.typ === 'sida' && x.recept)) return 'recept';
+  if (x.typ === 'instruktion') return 'instruktion';
+  if (x.typ === 'bild') return 'bild';
+  if (x.typ === 'spotify') return 'musik';
+  if (x.typ === 'plats') return 'plats';
+  return 'ovrigt';
+}
+
+export const kokArOlast = (id: string): boolean => !(data.oppnade ?? []).includes(id);
+
+/** Hur många som inte öppnats på panelen än. */
+export const kokOlasta = (): number => data.saker.filter((x) => !(data.oppnade ?? []).includes(x.id)).length;
+
+/** "2 recept, 1 brev med datum, 3 foton" för kortet i Familjen. */
+export function kokSammanfattning(): string {
+  if (!data.saker.length) return 'Dela › Dela till hemmet på telefonen, så hamnar det här';
+  const n: Partial<Record<Kategori, number>> = {};
+  for (const x of data.saker) n[kokKategori(x)] = (n[kokKategori(x)] ?? 0) + 1;
+  const ord: Record<Kategori, [string, string]> = { recept: ['recept', 'recept'], kalender: ['brev med datum', 'brev med datum'], instruktion: ['instruktion', 'instruktioner'], bild: ['foto', 'foton'], musik: ['låt eller lista', 'låtar och listor'], plats: ['plats', 'platser'], ovrigt: ['länk eller lapp', 'länkar och lappar'] };
+  const olasta = kokOlasta();
+  return KATEGORIER.filter(([k]) => n[k]).map(([k]) => `${n[k]} ${ord[k][n[k] === 1 ? 0 : 1]}`).join(', ') + (olasta ? ` · ${olasta} nytt` : '');
 }
 
 export function kokAndra(f: (l: KokLage) => void) {

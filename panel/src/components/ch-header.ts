@@ -4,6 +4,9 @@ import type { AlarmState } from '../data/model';
 import { mapPin, moon, note, sliders, spark } from '../icons';
 import { shared, tokens } from '../styles';
 import { micLage, micTryck } from '../voice/lage';
+import { kokLyssna, kokOlasta } from '../data/kok';
+
+const inkorg = html`<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13.5V18a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4.5"/><path d="M4 13.5l2.2-7.1A2 2 0 0 1 8.1 5h7.8a2 2 0 0 1 1.9 1.4l2.2 7.1"/><path d="M4 13.5h4.5l1.2 2h4.6l1.2-2H20"/></svg>`;
 
 export const TABS: [string, string][] = [
   ['hem', 'Hem'],
@@ -46,11 +49,14 @@ export class ChHeader extends LitElement {
     super.connectedCallback();
     this.mic = micLage();
     window.addEventListener('ch-mic', this.onMic);
+    this.avKok = kokLyssna(() => this.requestUpdate());
   }
   disconnectedCallback(): void {
     super.disconnectedCallback();
     window.removeEventListener('ch-mic', this.onMic);
+    this.avKok?.();
   }
+  private avKok?: () => void;
   active = 'hem';
   now = new Date();
   outdoor: number | null = null;
@@ -72,15 +78,17 @@ export class ChHeader extends LitElement {
       .chip.on { color: var(--text); }
       .chip.alert { color: var(--accent-text); }
       .chip.demo { color: var(--text3); border: 1px dashed var(--line); background: transparent; }
-      .right { display: flex; align-items: center; gap: 6px; }
+      .right { display: flex; align-items: center; gap: 2px; }
       nav { display: flex; }
       nav a, .icon {
-        min-height: 48px; padding: 0 9px; display: flex; align-items: center; font-size: 17px; color: var(--text2);
+        min-height: 48px; padding: 0 7px; display: flex; align-items: center; font-size: 17px; color: var(--text2);
         border-bottom: 2px solid transparent;
       }
       nav a[aria-current='page'], .icon[aria-current='page'] { color: var(--text); border-bottom-color: var(--accent); }
       .icon.playing { color: var(--ok); }
       .icon { width: 48px; height: 48px; justify-content: center; padding: 0; flex: none; }
+      .inkorg { position: relative; }
+      .inkorg .nytt { position: absolute; top: 2px; right: 0; min-width: 22px; height: 22px; border-radius: 11px; background: var(--accent); color: var(--bg); font-size: 15px; font-weight: 600; display: flex; align-items: center; justify-content: center; padding: 0 5px; box-sizing: border-box; }
       .claude {
         width: 48px; height: 48px; margin-left: 6px; border-radius: 24px; background: #d97757; /* Claudes färg, oavsett tema */
         display: flex; align-items: center; justify-content: center;
@@ -135,6 +143,7 @@ export class ChHeader extends LitElement {
         </nav>
         ${this.micKnapp()}
         <a class="icon ${this.playing ? 'playing' : ''}" href="#/musik" aria-label="Musik" aria-current=${this.active === 'musik' ? 'page' : 'false'}>${note}</a>
+        <a class="icon inkorg" href="#/kok?lista" aria-label=${`Från telefonen${kokOlasta() ? `: ${kokOlasta()} nytt` : ''}`} aria-current=${this.active === 'kok' ? 'page' : 'false'}>${inkorg}${kokOlasta() ? html`<span class="nytt">${kokOlasta()}</span>` : null}</a>
         <a class="icon" href="#/karta" aria-label="Kartan: var familjen och bilen är" aria-current=${this.active === 'karta' ? 'page' : 'false'}>${mapPin}</a>
         <a class="icon" href="#/vila" aria-label="Vila nu">${moon}</a>
         <a class="icon" href="#/kopplingar" aria-label="Kopplingar och inställningar" aria-current=${this.active === 'kopplingar' ? 'page' : 'false'}>${sliders}</a>

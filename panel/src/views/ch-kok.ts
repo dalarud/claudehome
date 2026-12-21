@@ -1,7 +1,7 @@
 import { css, html, nothing } from 'lit';
 import { shared, tokens } from '../styles';
 import { View } from './base';
-import { kokAktuell, kokAndra, kokBildram, kokHittaDatum, kokIBildram, kokKanTolka, kokKurerar, kokLage, kokLyssna, kokOppna, kokPaminn, kokPaminnelse, kokPlatsKoordinater, kokSaker, kokStang, kokTaBort, kokTillagda, kokVisaOriginal, kokVisarOriginal, liknarRecept, receptVy, type ReceptVy, type Skickat } from '../data/kok';
+import { KATEGORIER, kokArOlast, kokKategori, type Kategori, kokAktuell, kokAndra, kokBildram, kokHittaDatum, kokIBildram, kokKanTolka, kokKurerar, kokLage, kokLyssna, kokOppna, kokPaminn, kokPaminnelse, kokPlatsKoordinater, kokSaker, kokStang, kokTaBort, kokTillagda, kokVisaOriginal, kokVisarOriginal, liknarRecept, receptVy, type ReceptVy, type Skickat } from '../data/kok';
 import { inkopsnamn, tidText, timerNamn, type Timer } from '../data/recept';
 import { narUrText } from '../../netlify/lib/dela';
 import { climateKey, type KiaClimateOpts } from '../data/devices';
@@ -45,7 +45,7 @@ const vard = (u?: string) => {
  * taget i stor text med timrar där receptet anger tider.
  */
 export class ChKok extends View {
-  static properties = { ...View.properties, msg: { state: true }, lista: { state: true }, avval: { state: true }, helskarm: { state: true }, hogtalare: { state: true }, rutt: { state: true }, ankomst: { state: true }, upptagen: { state: true }, andrat: { state: true }, redigerar: { state: true } };
+  static properties = { ...View.properties, msg: { state: true }, lista: { state: true }, avval: { state: true }, helskarm: { state: true }, hogtalare: { state: true }, rutt: { state: true }, ankomst: { state: true }, upptagen: { state: true }, andrat: { state: true }, redigerar: { state: true }, kategori: { state: true } };
   /** Förslag i kalendern som inte ska läggas in (index), för det som visas. */
   avval: { id: string; index: number[] } = { id: '', index: [] };
   helskarm = false;
@@ -61,18 +61,30 @@ export class ChKok extends View {
   msg = '';
   /** Visa listan över det som skickats, även när något är öppet. */
   lista = false;
+  /** Vald grupp i listan ('' = allt). */
+  kategori: Kategori | '' = '';
   private av?: () => void;
 
   connectedCallback(): void {
     super.connectedCallback();
     this.av = kokLyssna(() => this.requestUpdate());
     window.addEventListener('keydown', this.tangent);
+    window.addEventListener('hashchange', this.listaUrAdress);
+    this.listaUrAdress();
   }
   disconnectedCallback(): void {
     super.disconnectedCallback();
     this.av?.();
     window.removeEventListener('keydown', this.tangent);
+    window.removeEventListener('hashchange', this.listaUrAdress);
   }
+
+  /** #/kok?lista (menyn och Familjen) visar flödet, även när något är öppet. */
+  private listaUrAdress = () => {
+    if (!/^#\/kok\?lista/.test(location.hash)) return;
+    this.lista = true;
+    history.replaceState(null, '', '#/kok');
+  };
 
   private tangent = (e: KeyboardEvent) => {
     const l = kokLage();
@@ -168,6 +180,11 @@ export class ChKok extends View {
       .x { width: 48px; height: 48px; border: none; background: transparent; color: var(--text3); font-size: 24px; cursor: pointer; flex-shrink: 0; }
 
       /* Listan över det som skickats */
+      .flikar { display: flex; gap: 8px; flex-wrap: wrap; }
+      .flikar button { min-height: 48px; padding: 0 18px; border-radius: 24px; border: 1px solid var(--line); background: transparent; color: var(--text2); font: inherit; font-size: 16px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
+      .flikar button[aria-selected='true'] { background: var(--surface2); color: var(--text); border-color: var(--accent); }
+      .flikar .antal { color: var(--text3); font-size: 15px; }
+      .sak .ny { position: absolute; top: 10px; left: 10px; background: var(--accent); color: var(--bg); font-size: 15px; font-weight: 500; padding: 3px 10px; border-radius: 12px; }
       .saker { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-content: start; overflow: auto; flex-grow: 1; }
       .sak { background: var(--surface); border-radius: 20px; overflow: hidden; display: flex; flex-direction: column; border: none; color: var(--text); text-align: left; cursor: pointer; padding: 0; font: inherit; }
       .sak img, .sak .tom { width: 100%; height: 150px; object-fit: cover; background: var(--surface2); display: grid; place-items: center; font-size: 42px; }
@@ -211,18 +228,28 @@ export class ChKok extends View {
     else if (!s.recept) inner = this.sida(s);
     else if (l.vy === 'steg') inner = this.stegVy(s, receptVy(s.recept, l.portioner), l.steg);
     else inner = this.oversikt(s, receptVy(s.recept, l.portioner));
-    return html`<div class="screen">${this.header('familjen')}${inner}</div>
+    return html`<div class="screen">${this.header('kok')}${inner}</div>
       ${this.helskarm && s?.bild ? html`<div class="helskarm" role="button" aria-label="Stäng helskärm" @click=${() => (this.helskarm = false)}><img src="/skicka/bild/${s.bild.id}" alt=${s.titel} /></div>` : nothing}`;
   }
 
   private listan() {
-    const saker = kokSaker();
+    const alla = kokSaker();
     const nu = this.state.now.getTime();
+    const antal = (k: Kategori) => alla.filter((x) => kokKategori(x) === k).length;
+    const grupper = KATEGORIER.filter(([k]) => antal(k) > 0);
+    const kat = grupper.some(([k]) => k === this.kategori) ? this.kategori : '';
+    const saker = kat ? alla.filter((x) => kokKategori(x) === kat) : alla;
     return html`<div class="ctl" style="justify-content:space-between">
         <h1>Från telefonen</h1>
-        <span class="ctl">${kokAktuell() ? html`<button class="btn2" @click=${() => (this.lista = false)}>Tillbaka</button>` : nothing}
+        <span class="ctl">${kokAktuell() ? html`<button class="btn2" @click=${() => (this.lista = false)}>Tillbaka till ${kokAktuell()!.titel.length > 22 ? kokAktuell()!.titel.slice(0, 20) + '…' : kokAktuell()!.titel}</button>` : nothing}
           <a class="btn2" href="#/familjen">Familjen</a></span>
       </div>
+      ${grupper.length > 1
+        ? html`<div class="flikar" role="tablist" aria-label="Grupper">
+            <button role="tab" aria-selected=${kat === '' ? 'true' : 'false'} @click=${() => (this.kategori = '')}>Allt <span class="antal">${alla.length}</span></button>
+            ${grupper.map(([k, namn]) => html`<button role="tab" aria-selected=${kat === k ? 'true' : 'false'} @click=${() => (this.kategori = k)}>${namn} <span class="antal">${antal(k)}</span></button>`)}
+          </div>`
+        : nothing}
       ${saker.length
         ? html`<div class="saker">
             ${saker.map(
@@ -231,6 +258,7 @@ export class ChKok extends View {
                   ${this.bild(x)}
                   <span class="t"><span class="n">${x.titel}</span>
                     <span class="muted">${[this.slag(x), x.fran, nar(x.at, nu)].filter(Boolean).join(' · ')}</span></span>
+                  ${kokArOlast(x.id) ? html`<span class="ny">Nytt</span>` : nothing}
                 </button>
                 <button class="x" style="position:absolute;top:6px;right:6px;background:rgba(28,27,25,0.7);border-radius:24px" aria-label="Ta bort ${x.titel}" @click=${() => void kokTaBort(x.id)}>×</button>
               </div>`,

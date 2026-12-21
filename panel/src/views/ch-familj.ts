@@ -9,9 +9,10 @@ import { whenText } from '../data/hem';
 import '../components/ch-spel';
 import '../components/ch-vem';
 import { PERSON_COLORS } from '../data/plats';
+import { kokSammanfattning } from '../data/kok';
 import type { CalEvent } from '../data/model';
 
-type Sheet = '' | 'utrop' | 'rost' | 'ring' | 'hitta' | 'vack' | 'spel' | 'familj';
+type Sheet = '' | 'utrop' | 'rost' | 'ring' | 'hitta' | 'vack' | 'spel' | 'familj' | 'vem';
 const QUICK: { key: Sheet; label: string; hint: string }[] = [
   { key: 'utrop', label: 'Utrop', hint: 'Till allas telefoner' },
   { key: 'vack', label: 'Väckarklocka', hint: 'Musik i högtalaren' },
@@ -126,7 +127,19 @@ export class ChFamilj extends View {
     const close = html`<button class="btn2" @click=${() => (this.sheet = '')}>Stäng</button>`;
     const msg = this.msg ? html`<span class=${this.msg.startsWith('!') ? 'err' : 'okmsg'}>${this.msg.replace(/^!/, '')}</span>` : nothing;
     let body;
-    if (this.sheet === 'familj') {
+    if (this.sheet === 'vem') {
+      const c = this.state.calendar;
+      const e = [...c.today, ...c.tomorrow, ...(c.later ?? [])].find((x) => x.id === this.evEdit);
+      const people = this.state.people ?? [];
+      body = e
+        ? html`<h1>${e.title}</h1>
+            <span class="muted">${'date' in e ? new Date(`${(e as CalEvent & { date: string }).date}T12:00`).toLocaleDateString('sv-SE', { weekday: 'long', day: 'numeric', month: 'long' }) + ' · ' : ''}${e.time}</span>
+            <span style="font-size:18px">Vem gäller det?</span>
+            <ch-vem .people=${people} .value=${e.vem ?? []} @change=${(ev: CustomEvent<string[]>) => this.actions.setEventVem?.(e.id!, ev.detail)}></ch-vem>
+            <span class="muted" style="font-size:15px">${e.vem?.length ? `Står som ”${e.title} (${people.filter((p) => e.vem!.includes(p.id)).map((p) => p.name).join(', ')})” i telefonernas kalender.` : 'Inget valt: gäller hela familjen.'}</span>
+            <div class="seg"><button class="btn1" @click=${() => (this.sheet = '')}>Klar</button><button class="btn2" @click=${() => this.openSheet('familj')}>+ Familjemedlem</button></div>`
+        : html`<span class="muted">Händelsen finns inte längre.</span>${close}`;
+    } else if (this.sheet === 'familj') {
       const people = this.state.people ?? [];
       body = html`<h1>Familjen</h1>
         <span class="muted">Händelser kan gälla en eller flera av er. Det syns med färgen här och med namnet i telefonernas kalender.</span>
@@ -261,19 +274,14 @@ export class ChFamilj extends View {
     const kanAndra = (e: CalEvent) => !!e.id && !!this.actions.setEventVem && people.length > 0;
     return list.map((e) => {
       const fargar = e.colors ?? (e.color ? [e.color] : []);
-      const oppen = this.evEdit === e.id && kanAndra(e);
       return html`<div class="row ev">
           <span>${e.time}</span>
-          <button class="evt" ?disabled=${!kanAndra(e)} aria-expanded=${oppen ? 'true' : 'false'} @click=${() => (this.evEdit = oppen ? '' : e.id!)}>
+          <button class="evt" ?disabled=${!kanAndra(e)} aria-label=${kanAndra(e) ? `${e.title}: välj vem det gäller` : e.title} @click=${() => { this.evEdit = e.id!; this.openSheet('vem'); }}>
             ${fargar.length ? html`<span class="dots">${fargar.map((c) => html`<span class="dot" style="background:${c}"></span>`)}</span>` : nothing}
             <span class="evtxt"><span>${e.title}</span>${e.who ? html`<span class="vem">${e.who}</span>` : nothing}</span>
           </button>
           ${rm && e.id ? html`<button class="x" aria-label="Ta bort ${e.title}" @click=${() => rm(e.id!)}>×</button>` : null}
-        </div>
-        ${oppen
-          ? html`<div class="evvem"><span class="muted" style="font-size:15px">Vem gäller det?</span>
-              <ch-vem .people=${people} .value=${e.vem ?? []} ny @ny=${() => this.openSheet('familj')} @change=${(ev: CustomEvent<string[]>) => this.actions.setEventVem!(e.id!, ev.detail)}></ch-vem></div>`
-          : nothing}`;
+        </div>`;
     });
   }
 
@@ -319,7 +327,6 @@ export class ChFamilj extends View {
       .evt:disabled { cursor: default; color: var(--text); }
       .evtxt { display: flex; flex-direction: column; min-width: 0; }
       .vem { font-size: 15px; color: var(--text3); }
-      .evvem { display: flex; flex-direction: column; gap: 8px; padding: 4px 0 12px; }
       .swatches { display: flex; gap: 10px; flex-wrap: wrap; }
       .sw { width: 48px; height: 48px; border-radius: 24px; border: 3px solid transparent; cursor: pointer; }
       .sw[aria-pressed='true'] { border-color: var(--text); }
@@ -404,9 +411,9 @@ export class ChFamilj extends View {
             : null}
           ${s.timers.length === 0 ? html`<span class="muted">Inga timers igång</span>` : null}
           <div class="grow"></div>
-          <a class="cook" href="#/kok">
+          <a class="cook" href="#/kok?lista">
             ${spark(22)}
-            <span style="display:flex;flex-direction:column;gap:3px"><span style="font-size:18px">Recept från telefonen</span><span class="muted">Dela › Till hemmet, så visas det här steg för steg</span></span>
+            <span style="display:flex;flex-direction:column;gap:3px"><span style="font-size:18px">Från telefonen</span><span class="muted">${kokSammanfattning()}</span></span>
           </a>
         </section>
 
