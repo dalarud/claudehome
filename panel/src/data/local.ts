@@ -50,7 +50,7 @@ import { byggDagar, enkelPlan, medKopplingar, namnITitel, type VemKalla, spann, 
 import { diag } from './diag';
 
 /** Versionen av Claudes planeringsuppgift. Höjs när den ändras, så att gamla planer görs om. */
-const PLAN_V = 2;
+const PLAN_V = 3;
 import { SmartThingsClient, SmartThingsError, stFriendly } from './smartthings';
 import { checkCode, hashCode, BRIEF_MODEL, isNightAt, loadSettings, onSettings, saveSettings, type LocalSettings } from './settings';
 import { describePlan, type HomePlan } from './beskriv';
