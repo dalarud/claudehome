@@ -201,7 +201,7 @@ Kalendern på Familjen-vyn visar i dag, i morgon och några saker längre fram. 
 - **Ledig tid** (`ledigt()`): luckor på minst 90 minuter i den tid familjen brukar vara vaken och hemma, vardagar 16–21 och helger 9–20 (`vakenTid`). De ritas som streckade gröna fält med tiden, och under schemat står hur många timmar som är lediga den veckan. Heldagar räknas inte som upptaget. Claude får den gemensamma lediga tiden i faktan och kan föreslå hur den används.
 - **En dag** (tryck på dagens rubrik, på *Visa dagen* eller på dagen i ett av Claudes förslag): en kolumn per familjemedlem med deras händelser och deras lediga tid. Det som gäller hela familjen syns i allas kolumner, tonat. Pilarna bläddrar dag för dag.
 
-Schemat har panelens egna händelser och telefonernas, med vem det gäller, plats, sluttid och *Kom ihåg* (`StoredEvent.notering`, som följer med från skolbrev). Tryck på en händelse för att välja vem den gäller eller ta bort den. Telefonernas händelser ändras i telefonen.
+Under veckan står vilka telefoner som skickat sin kalender (genvägen *Synka hemmet*), hur många händelser och när. Har ingen telefon synkat, eller är det mer än två dygn sedan, finns en länk till Kopplingar › Telefonerna. Servern loggar varje synkning i diagnosen (`synk`: person, antal, kalendrarnas namn) och anrop med en okänd nyckel (`okänd nyckel`, utan själva nyckeln), som när en genväg har en gammal adress. Schemat har panelens egna händelser och telefonernas, med vem det gäller, plats, sluttid och *Kom ihåg* (`StoredEvent.notering`, som följer med från skolbrev). Tryck på en händelse för att välja vem den gäller eller ta bort den. Telefonernas händelser ändras i telefonen.
 
 Panelen räknar själv ut det som inte kräver omdöme (`enkelPlan`), även utan Claude-nyckel:
 

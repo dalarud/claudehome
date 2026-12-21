@@ -218,6 +218,8 @@ export interface Planering {
   /** Kalendern har ändrats sedan Claude tittade. */
   inaktuell: boolean;
   claude: boolean;
+  /** Telefonernas kalendrar: när de senast synkade och hur många händelser de skickade. */
+  telefoner: { namn: string; farg: string; at: number | null; antal: number }[];
 }
 
 export interface CalEvent {

@@ -181,7 +181,7 @@ export class ChPlanering extends View {
         <div class="kolhuvud">
           ${dagar.map((d) => {
             const dt = datum(d.date);
-            return html`<button class=${d.date === idag ? 'idag' : ''} aria-label="Visa ${dagNamn(d.date, this.state.now)}" @click=${() => (this.dag = d.date)}>
+            return html`<button class=${d.date === idag ? 'idag' : ''} aria-label="Visa ${dagNamn(d.date, this.state.now)}, vem som gör vad" title="Visa dagen" @click=${() => (this.dag = d.date)}>
               <span class="d">${d.date === idag ? 'i dag' : KORT[dt.getDay()]}</span><span class="n">${dt.getDate()}</span></button>`;
           })}
         </div>
@@ -204,8 +204,8 @@ export class ChPlanering extends View {
       <div class="forklaring">
         <span><i style="border:1.5px dashed var(--ok);background:color-mix(in srgb,var(--ok) 9%,transparent)"></i>Ledigt${this.filter ? ` för ${this.filter}` : ' för alla'}: ${Math.round(fri / 60)} timmar ${this.vecka ? 'nästa vecka' : 'den här veckan'}</span>
         <span><i style="box-shadow:inset 0 0 0 2px var(--accent)"></i>Krockar</span>
-        <span>Tryck på en dag för att se vem som gör vad.</span>
-      </div>`;
+      </div>
+      ${this.telefoner()}`;
   }
 
   // ---- en dag, en kolumn per person ------------------------------------------
@@ -251,6 +251,27 @@ export class ChPlanering extends View {
         <span><i style="background:color-mix(in srgb,var(--surface2) 70%,transparent);border-left:4px solid var(--text3)"></i>Hela familjen</span>
         <span><i style="box-shadow:inset 0 0 0 2px var(--accent)"></i>Krockar</span>
       </div>`;
+  }
+
+  /** Vilka telefoners kalendrar som finns med, och vilka som saknas. */
+  private telefoner() {
+    const t = this.state.planering?.telefoner ?? [];
+    if (!t.length) return nothing;
+    const nu = this.state.now.getTime();
+    const nar = (at: number) => {
+      const min = Math.round((nu - at) / 60_000);
+      return min < 60 ? `för ${Math.max(1, min)} min sedan` : min < 36 * 60 ? `kl ${hhmm(at)}` : `${Math.round(min / 1440)} dagar sedan`;
+    };
+    // Barn utan telefon synkar aldrig: visa bara de telefoner som skickat något, och en länk om ingen har det.
+    const synkade = t.filter((x) => x.at);
+    const gammal = synkade.some((x) => nu - x.at! > 2 * 86_400_000);
+    return html`<div class="forklaring">
+      ${synkade.length
+        ? html`<span>Från telefonerna:</span>
+            ${synkade.map((x) => html`<span style="display:inline-flex;align-items:center;gap:6px;${nu - x.at! > 2 * 86_400_000 ? 'color:var(--accent-text)' : ''}"><span class="dot" style="background:${x.farg}"></span>${x.namn} ${x.antal} st, ${nar(x.at!)}</span>`)}`
+        : html`<span style="color:var(--accent-text)">Inga kalendrar från telefonerna än, bara det som lagts in här.</span>`}
+      ${!synkade.length || gammal ? html`<a href="#/kopplingar" style="color:var(--text);text-decoration:underline;text-underline-offset:3px;min-height:48px;display:inline-flex;align-items:center">Koppla telefonens kalender</a>` : nothing}
+    </div>`;
   }
 
   // ---- delar av schemat --------------------------------------------------------

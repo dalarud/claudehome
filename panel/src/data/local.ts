@@ -2770,6 +2770,10 @@ export class LocalBackend extends Backend {
       arbetar: this.planerar,
       inaktuell: avClaude ? sparad.nyckel !== nyckel : false,
       claude: !!this.cfg.apiKey,
+      telefoner: this.people.map((x) => {
+        const s = this.hemData?.synk.find((y) => y.person === x.id);
+        return { namn: x.name, farg: x.color, at: s?.at ?? null, antal: s?.cal ?? 0 };
+      }),
     };
   }
 

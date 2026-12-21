@@ -297,6 +297,8 @@ export default async (req: Request) => {
     const token = parts[1] ?? '';
     const p = token.length >= 32 ? (await people()).find((x) => x.token === token) : undefined;
     if (!p) {
+      // Vanligast: genvägen har en gammal adress (personen lades till på nytt). Nyckeln loggas inte.
+      await logga('okänd nyckel', `${req.method} /hem/g/…/${parts.slice(2).join('/')}`).catch(() => undefined);
       await new Promise((r) => setTimeout(r, 500));
       return json({ error: 'Okänd nyckel.' }, 404);
     }
@@ -390,6 +392,8 @@ export default async (req: Request) => {
         await put(`kal:${p.id}`, events);
         sync.cal = events.length;
         said.push(`${events.length} händelser`);
+        const kal = [...new Set(events.map((e) => e.cal).filter(Boolean))];
+        await logga('synk', `${p.name} · ${events.length} händelser${kal.length ? ` · ${kal.join(', ')}` : ''} · ${asText(b.kalender).split(/\n/).filter(Boolean).length} rader från telefonen`).catch(() => undefined);
       }
       if ('inkop' in b || 'handla' in b) {
         const r = syncPhone(list, splitItems(asText(b.inkop ?? b.handla)), sync.seen, now, p.name, () => rid());
