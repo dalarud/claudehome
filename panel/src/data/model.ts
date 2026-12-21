@@ -1,5 +1,5 @@
 // Panelens datamodell. Både demoläget och Home Assistant-läget fyller i samma form,
-import type { Plan, PlanDag } from './planering';
+import type { Plan, PlanDag, PlanSvar } from './planering';
 // så vyerna vet inte varifrån datan kommer.
 
 import type { Device, DeviceKind, DeviceVia } from './devices';
@@ -536,6 +536,8 @@ export interface Actions {
   planera?(tvinga?: boolean): Promise<void>;
   /** Ta bort en av planens punkter (klar, eller inte intressant). */
   planBort?(index: number): void;
+  /** Fråga Claude om kalendern. Svaret kan föreslå händelser, som läggs in med addEvent. */
+  fragaPlan?(fraga: string): Promise<PlanSvar | null>;
   /** Vilka i familjen en av panelens händelser gäller. */
   setEventVem?(id: string, vem: string[]): void;
   /** Vem en händelse från telefonen gäller (nyckeln från PlanEvent.nyckel). Tomt: tillbaka till det automatiska. */

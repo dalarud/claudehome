@@ -9,7 +9,7 @@
 // Claude vill göra visas som steg som familjen säger ja eller nej till.
 
 import Anthropic from '@anthropic-ai/sdk';
-import { PLAN_UPPGIFT, tolkaPlan, type Plan } from './planering';
+import { FRAGA_UPPGIFT, PLAN_UPPGIFT, tolkaPlan, tolkaSvar, type Plan, type PlanSvar } from './planering';
 import type { BetaContentBlock, BetaContentBlockParam, BetaMessageParam, BetaToolUnion, BetaMessage } from '@anthropic-ai/sdk/resources/beta/messages/messages';
 
 export interface ToolCall {
@@ -514,6 +514,12 @@ export class ClaudeClient {
     // Syns i diagnosen (planera fel): varför svaret inte gick att läsa.
     if (!plan) throw new Error(`svaret gick inte att läsa (${res.stop_reason ?? '?'}, ${text.length} tecken): ${text.slice(0, 120)} … ${text.slice(-80)}`);
     return plan;
+  }
+
+  /** En fråga om familjens kalender ("Hitta tid för middag tillsammans"). */
+  async fragaPlan(fakta: string, fraga: string): Promise<PlanSvar | null> {
+    const res = await this.create('Familjens kalender, från panelen (det enda du vet):\n' + fakta, [{ role: 'user', content: `${FRAGA_UPPGIFT}\n\nFrågan: ${fraga}` }], undefined, 1200);
+    return tolkaSvar(textOf(res.content));
   }
 
   /** Veckans sammanfattning till familjen, bara från panelens siffror. */

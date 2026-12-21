@@ -58,6 +58,8 @@ export interface PlanPunkt {
   dag?: string;
   typ: PunktTyp;
   text: string;
+  /** Två till fyra ord, för knappen i schemat ("Skjuts till pianot"). */
+  rubrik?: string;
   handling?: Handling;
 }
 
@@ -195,7 +197,7 @@ function forberedelser(dagar: PlanDag[]): PlanPunkt[] {
   return dagar
     .slice(0, 4)
     .flatMap((d) => d.events.filter((e) => e.notering).map((e) => ({ dag: d.date, e })))
-    .map(({ dag, e }) => ({ dag, typ: 'forbered' as const, text: `${e.title}: ${e.notering}` }));
+    .map(({ dag, e }) => ({ dag, typ: 'forbered' as const, rubrik: e.title, text: `${e.title}: ${e.notering}` }));
 }
 
 /** Det panelen kan säga utan Claude: krockar, förberedelser och fullspäckade dagar. */
@@ -206,12 +208,13 @@ export function enkelPlan(dagar: PlanDag[], nu: Date): Plan {
       punkter.push({
         dag: d.date,
         typ: 'krock',
+        rubrik: `${k.a.title} och ${k.b.title}`,
         text: `${dagNamn(d.date, nu, true)}: ${k.a.title} (${k.a.time}) och ${k.b.title} (${k.b.time}) krockar${k.vem.length ? ` för ${namnLista(k.vem)}` : ''}. Någon annan behöver ta en av dem, eller så flyttas den ena.`,
       });
   punkter.push(...forberedelser(dagar));
   for (const d of dagar.slice(0, 7)) {
     const tid = d.events.filter((e) => e.time);
-    if (tid.length >= 4) punkter.push({ dag: d.date, typ: 'tips', text: `${dagNamn(d.date, nu, true)} är full: ${tid.length} saker med tid. Planera maten dagen före.` });
+    if (tid.length >= 4) punkter.push({ dag: d.date, typ: 'tips', rubrik: 'Full dag', text: `${dagNamn(d.date, nu, true)} är full: ${tid.length} saker med tid. Planera maten dagen före.` });
   }
   const vecka = dagar.slice(0, 7);
   const antal = vecka.reduce((n, d) => n + d.events.filter((e) => !arHelgdag(e)).length, 0);
@@ -247,10 +250,11 @@ export function planFakta(dagar: PlanDag[], nu: Date, familj: string[]): string 
 export const PLAN_UPPGIFT = `Du hjälper familjen att planera de närmaste två veckorna. Svara ENDAST med JSON:
 {"overblick": "två eller tre korta meningar: hur veckan ser ut och det viktigaste att ta tag i",
  "ledigt": [{"dag": "ÅÅÅÅ-MM-DD", "fran": "HH:MM", "till": "HH:MM", "vem": [], "text": "varför"}],
- "punkter": [{"dag": "ÅÅÅÅ-MM-DD", "typ": "krock|forbered|handla|skjuts|tips", "text": "en konkret mening", "handling": {"typ": "handla", "saker": ["lussebullar"]}}],
+ "punkter": [{"dag": "ÅÅÅÅ-MM-DD", "typ": "krock|forbered|handla|skjuts|tips", "rubrik": "två till fyra ord", "text": "en konkret mening", "handling": {"typ": "handla", "saker": ["lussebullar"]}}],
  "koppla": [{"titel": "exakt titel ur kalendern", "vem": ["namn"]}]}
 Regler:
 - Högst sex punkter, viktigast och närmast först. Hellre färre än luddiga.
+- "rubrik": två till fyra ord som säger vad punkten gäller, t.ex. "Skjuts till pianot" eller "Lussebullar till Sara".
 - Varje punkt ska vara konkret: vad, vem och när. Föreslå en lösning, inte bara ett problem (t.ex. vem som kan skjutsa, eller att flytta något).
 - "ledigt": den tid du bedömer att familjen (eller någon) verkligen är ledig och kan använda, högst tio luckor: {"dag":"ÅÅÅÅ-MM-DD","fran":"HH:MM","till":"HH:MM","vem":["namn"] eller [] för alla,"text":"kort varför, t.ex. 'Juldagen, inget inbokat efter julbordet'"}. Bygg bara på kalendern: heldagar (ledighet, resor, helgdagar), vad som ligger före och efter, och mönster som syns (t.ex. arbetspass, skola, träningar som återkommer). Räkna med restid och måltider. Ta inte med nätter eller tid du inte kan motivera; hellre färre luckor. Använd gärna luckorna i punkterna (när det passar att handla, baka eller göra något tillsammans).
 - "krock": bara krockar som står i fakta. "forbered": något som ska tas med, fixas eller köpas före en händelse. "handla": saker att köpa, med handling {"typ":"handla","saker":[...]}. "skjuts": vem som behöver skjuts vart. "tips": en lucka att använda eller något att planera.
@@ -317,7 +321,8 @@ export function tolkaPlan(text: string): Plan | null {
       const vem = Array.isArray(h.vem) ? h.vem.map((v) => str(v, 40)).filter((v): v is string => !!v) : [];
       handling = { typ: 'handelse', datum: h.datum, tid, titel: str(h.titel, 120)!, vem };
     }
-    punkter.push({ ...(dag ? { dag } : {}), typ, text, ...(handling ? { handling } : {}) });
+    const rubrik = str(x.rubrik, 40);
+    punkter.push({ ...(dag ? { dag } : {}), typ, text, ...(rubrik ? { rubrik } : {}), ...(handling ? { handling } : {}) });
   }
   const ledigt: LedigTid[] = [];
   for (const l of Array.isArray(o.ledigt) ? o.ledigt.slice(0, 14) : []) {
@@ -527,4 +532,50 @@ export function punktensHandelser(p: { dag?: string; text: string }, dagar: Plan
     const forsta = kortTitel(e.title).split(' ').filter((w) => w.length >= 4);
     return forsta.some((w) => ord.some((o) => o.length >= 4 && o.startsWith(w.slice(0, 5))));
   });
+}
+
+/** Punktens korta rubrik: Claudes, annars början av texten. */
+export function rubrikFor(p: PlanPunkt): string {
+  if (p.rubrik) return p.rubrik;
+  const ord = p.text.replace(/[.:,;!?].*$/, '').split(/\s+/);
+  return ord.length <= 5 ? ord.join(' ') : `${ord.slice(0, 4).join(' ')} …`;
+}
+
+// ---- fråga Claude om veckan ----------------------------------------------------
+
+export interface PlanSvar {
+  svar: string;
+  /** Händelser Claude föreslår; läggs in först när någon trycker. */
+  handelser: { datum: string; tid: string; slut?: string; titel: string; vem: string[] }[];
+}
+
+export const FRAGA_UPPGIFT = `Svara på familjens fråga om kalendern. Svara ENDAST med JSON:
+{"svar": "två till fyra korta meningar, konkret: vilken dag, tid och vem", "handelser": [{"datum": "ÅÅÅÅ-MM-DD", "tid": "HH:MM", "slut": "HH:MM", "titel": "...", "vem": ["namn"]}]}
+Regler:
+- Bygg bara på kalendern i fakta. Hitta inte på tider eller personer. Säg det om något inte går att veta.
+- "handelser": bara när frågan ber om att planera in något och du föreslår en konkret tid som är ledig. Högst tre. Annars [].
+- Svenska, vardagligt, utan hälsning.`;
+
+/** Claudes svar på en fråga om kalendern, eller null. */
+export function tolkaSvar(text: string): PlanSvar | null {
+  const j = forstaJson(text);
+  if (!j || typeof j !== 'object') {
+    const t = text.trim();
+    return t ? { svar: t.slice(0, 800), handelser: [] } : null;
+  }
+  const o = j as Record<string, unknown>;
+  const svar = str(o.svar, 800);
+  if (!svar) return null;
+  const handelser: PlanSvar['handelser'] = [];
+  for (const h of Array.isArray(o.handelser) ? o.handelser.slice(0, 3) : []) {
+    if (!h || typeof h !== 'object') continue;
+    const x = h as Record<string, unknown>;
+    const titel = str(x.titel, 120);
+    if (!titel || typeof x.datum !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(x.datum)) continue;
+    const tid = typeof x.tid === 'string' && /^\d{1,2}:\d{2}$/.test(x.tid) ? x.tid.padStart(5, '0') : '';
+    const slut = typeof x.slut === 'string' && /^\d{1,2}:\d{2}$/.test(x.slut) ? x.slut.padStart(5, '0') : undefined;
+    const vem = Array.isArray(x.vem) ? x.vem.map((v) => str(v, 40)).filter((v): v is string => !!v) : [];
+    handelser.push({ datum: x.datum, tid, ...(slut ? { slut } : {}), titel, vem });
+  }
+  return { svar, handelser };
 }

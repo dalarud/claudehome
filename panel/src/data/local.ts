@@ -46,11 +46,11 @@ import type {
   Actions, AlarmMode, AlarmState, CalEvent, DeviceView, HeatPlan, HomeState, JournalEntry, Machine, MusicInfo, Permission, Room, ShopItem, Usage,
   DefaInfo, SmartThingsInfo, SourceStatus, KiaInfo, PersonView, Planering,
 } from './model';
-import { byggDagar, enkelPlan, medKopplingar, namnITitel, type VemKalla, spann, utanUtlandskaHelgdagar, planFakta, planNyckel, type Plan as FamiljePlan, type PlanDag, type PlanEvent } from './planering';
+import { byggDagar, enkelPlan, medKopplingar, namnITitel, type VemKalla, spann, utanUtlandskaHelgdagar, planFakta, planNyckel, type Plan as FamiljePlan, type PlanDag, type PlanEvent, type PlanSvar } from './planering';
 import { diag } from './diag';
 
 /** Versionen av Claudes planeringsuppgift. Höjs när den ändras, så att gamla planer görs om. */
-const PLAN_V = 3;
+const PLAN_V = 4;
 import { SmartThingsClient, SmartThingsError, stFriendly } from './smartthings';
 import { checkCode, hashCode, BRIEF_MODEL, isNightAt, loadSettings, onSettings, saveSettings, type LocalSettings } from './settings';
 import { describePlan, type HomePlan } from './beskriv';
@@ -2827,6 +2827,21 @@ export class LocalBackend extends Backend {
     }
   }
 
+  /** En fråga om kalendern till Claude. Loggas (frågan kort) i diagnosen. */
+  private async fragaPlan(now: Date, fraga: string): Promise<PlanSvar | null> {
+    if (!this.cfg.apiKey) return null;
+    const dagar = this.planeringVy(now).dagar;
+    diag('planfråga', fraga.slice(0, 80));
+    try {
+      const svar = await new ClaudeClient(this.cfg.apiKey, BRIEF_MODEL).fragaPlan(planFakta(dagar, now, this.people.map((x) => x.name)), fraga.slice(0, 300));
+      diag('planfråga svar', svar ? `${svar.svar.length} tecken · ${svar.handelser.length} förslag` : 'kunde inte läsas');
+      return svar;
+    } catch (e) {
+      diag('planfråga fel', String(e).slice(0, 200));
+      return null;
+    }
+  }
+
   /** Veckans sammanfattning: Dagboken, Hem och telefonerna. Returnerar texten. */
   private veckanPagar = false;
   private async veckan(now = new Date(), manuell = false): Promise<string> {
@@ -3514,6 +3529,7 @@ export class LocalBackend extends Backend {
         const gräns = ymd(new Date(Date.now() - 14 * 86_400_000));
         for (const k of Object.keys(p.vemTelefon)) if (k.slice(0, 10) < gräns) delete p.vemTelefon[k];
       }),
+    fragaPlan: (fraga) => this.fragaPlan(new Date(), fraga),
     planBort: (i) =>
       this.mut((p) => {
         if (p.planering) p.planering.plan.punkter.splice(i, 1);

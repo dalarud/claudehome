@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { block, byggDagar, heldagsband, dagNamn, enkelPlan, helgdagar, utanUtlandskaHelgdagar, krockar, medKopplingar, namnITitel, planFakta, planNyckel, punktensHandelser, timmar, tolkaPlan, type PlanEvent } from './planering';
+import { block, byggDagar, heldagsband, dagNamn, enkelPlan, helgdagar, utanUtlandskaHelgdagar, krockar, medKopplingar, namnITitel, planFakta, planNyckel, punktensHandelser, rubrikFor, timmar, tolkaPlan, tolkaSvar, type PlanEvent } from './planering';
 
 const nu = new Date(2026, 11, 21, 9, 0); // måndag 21/12
 const ev = (date: string, time: string, title: string, vem: string[] = [], extra: Partial<PlanEvent> = {}): PlanEvent => ({ date, time, title, vem, fran: 'panel', ...extra });
@@ -174,5 +174,18 @@ describe('vem gäller det', () => {
     expect(p?.koppla).toEqual([{ titel: 'Fotboll', vem: ['Alma'] }]);
     const d = [{ date: '2026-12-21', events: [ev('2026-12-21', '17:00', 'Fotboll'), ev('2026-12-21', '18:00', 'Pianolektion'), ev('2026-12-21', '19:00', 'Simning')] }];
     expect(punktensHandelser({ dag: '2026-12-21', text: 'Fotbollen slutar 18:30 men pianot börjar 18:00.' }, d).map((e) => e.title)).toEqual(['Fotboll', 'Pianolektion']);
+  });
+});
+
+describe('rubriker och frågor', () => {
+  it('kortar punktens text när Claude inte gett någon rubrik', () => {
+    expect(rubrikFor({ typ: 'tips', text: 'Baka. Sedan något annat.', rubrik: 'Julbak' })).toBe('Julbak');
+    expect(rubrikFor({ typ: 'tips', text: 'Hämta julgranen hos Bengtssons på förmiddagen.' })).toBe('Hämta julgranen hos Bengtssons …');
+  });
+  it('läser Claudes svar på en fråga', () => {
+    const s = tolkaSvar('{"svar":"Söndag 13–16 är alla lediga.","handelser":[{"datum":"2026-12-27","tid":"13:00","slut":"16:00","titel":"Pulka","vem":[]},{"datum":"x","titel":"fel"}]}');
+    expect(s?.svar).toBe('Söndag 13–16 är alla lediga.');
+    expect(s?.handelser).toEqual([{ datum: '2026-12-27', tid: '13:00', slut: '16:00', titel: 'Pulka', vem: [] }]);
+    expect(tolkaSvar('Bara text')?.handelser).toEqual([]);
   });
 });
