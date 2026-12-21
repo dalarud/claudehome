@@ -40,6 +40,8 @@ export type Skickat = {
   tolkad?: boolean;
   /** Claude såg att sidan är ett recept, fast texten inte liknade ett. */
   arRecept?: boolean;
+  /** När det sparades i receptboken. */
+  sparad?: number;
   url?: string;
   recept?: Recept;
   sida?: Sida;

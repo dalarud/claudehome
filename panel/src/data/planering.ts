@@ -1,0 +1,247 @@
+/**
+ * Familjeplaneringen: de närmaste två veckorna dag för dag, krockar som panelen själv hittar,
+ * och Claudes överblick med konkreta förslag. Inget här ändrar något: förslagen blir knappar
+ * som någon måste trycka på.
+ */
+
+export interface PlanEvent {
+  /** Panelens egna händelser har id (kan ändras och tas bort). Telefonernas saknar. */
+  id?: string;
+  date: string;
+  /** "HH:MM", eller tom för heldag. */
+  time: string;
+  end?: string;
+  title: string;
+  plats?: string;
+  /** "Kom ihåg", t.ex. från ett skolbrev. */
+  notering?: string;
+  /** Namnen på de det gäller. Tomt: hela familjen. */
+  vem: string[];
+  vemIds?: string[];
+  colors?: string[];
+  fran: 'panel' | 'telefon';
+}
+
+export interface PlanDag {
+  date: string;
+  events: PlanEvent[];
+}
+
+export interface Krock {
+  date: string;
+  a: PlanEvent;
+  b: PlanEvent;
+  /** Vilka som skulle behöva vara på två ställen. Tomt: hela familjen. */
+  vem: string[];
+}
+
+export type PunktTyp = 'krock' | 'forbered' | 'handla' | 'skjuts' | 'tips';
+
+export type Handling =
+  | { typ: 'handla'; saker: string[] }
+  | { typ: 'handelse'; datum: string; tid: string; titel: string; vem: string[] };
+
+export interface PlanPunkt {
+  /** ÅÅÅÅ-MM-DD om punkten gäller en viss dag. */
+  dag?: string;
+  typ: PunktTyp;
+  text: string;
+  handling?: Handling;
+}
+
+export interface Plan {
+  overblick: string;
+  punkter: PlanPunkt[];
+}
+
+const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const minuter = (t: string) => {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(t);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+};
+
+const VECKODAG = ['söndag', 'måndag', 'tisdag', 'onsdag', 'torsdag', 'fredag', 'lördag'];
+
+/** "måndag 22/12", eller "i dag"/"i morgon". */
+export function dagNamn(date: string, nu: Date, stor = false): string {
+  const [y, m, d] = date.split('-').map(Number);
+  const dag = new Date(y, m - 1, d);
+  const idag = new Date(nu.getFullYear(), nu.getMonth(), nu.getDate());
+  const diff = Math.round((dag.getTime() - idag.getTime()) / 86_400_000);
+  const s = diff === 0 ? 'i dag' : diff === 1 ? 'i morgon' : `${VECKODAG[dag.getDay()]} ${d}/${m}`;
+  return stor ? s[0].toUpperCase() + s.slice(1) : s;
+}
+
+/** Händelserna i dagar från och med i dag, heldagar först och sedan i tidsordning. */
+export function byggDagar(events: PlanEvent[], nu: Date, antal = 14): PlanDag[] {
+  const dagar: PlanDag[] = [];
+  for (let i = 0; i < antal; i++) {
+    const date = ymd(new Date(nu.getFullYear(), nu.getMonth(), nu.getDate() + i));
+    const ev = events
+      .filter((e) => e.date === date)
+      .sort((a, b) => (a.time || '').localeCompare(b.time || '') || a.title.localeCompare(b.title, 'sv'));
+    dagar.push({ date, events: ev });
+  }
+  return dagar;
+}
+
+/**
+ * Vilka två händelser delar. Tom lista betyder hela familjen; saknar båda namn vet panelen
+ * inte vem de gäller (ofta två saker ur samma skolbrev) och räknar det inte som krock.
+ */
+function gemensamma(a: string[], b: string[]): string[] | null {
+  if (!a.length && !b.length) return null;
+  if (!a.length) return b;
+  if (!b.length) return a;
+  const s = a.filter((x) => b.includes(x));
+  return s.length ? s : null;
+}
+
+/**
+ * Krockar: två händelser med tid som överlappar och gäller samma person
+ * (eller hela familjen). Utan sluttid räknas en timme.
+ */
+export function krockar(dag: PlanDag): Krock[] {
+  const tidsatta = dag.events
+    .map((e) => {
+      const s = minuter(e.time);
+      if (s === null) return null;
+      const slut = e.end ? minuter(e.end) : null;
+      return { e, s, slut: slut !== null && slut > s ? slut : s + 60 };
+    })
+    .filter((x): x is { e: PlanEvent; s: number; slut: number } => !!x);
+  const ut: Krock[] = [];
+  for (let i = 0; i < tidsatta.length; i++)
+    for (let j = i + 1; j < tidsatta.length; j++) {
+      const a = tidsatta[i];
+      const b = tidsatta[j];
+      if (a.s >= b.slut || b.s >= a.slut) continue;
+      if (sammaHandelse(a.e, b.e)) continue;
+      const vem = gemensamma(a.e.vem, b.e.vem);
+      if (vem === null) continue;
+      ut.push({ date: dag.date, a: a.e, b: b.e, vem });
+    }
+  return ut;
+}
+
+const enkel = (t: string) => t.toLowerCase().replace(/[^a-zåäö0-9]+/g, ' ').trim();
+/** Samma sak från två kalendrar ("Julavslutning" och "Julavslutning · Kyrkan") är ingen krock. */
+function sammaHandelse(a: PlanEvent, b: PlanEvent): boolean {
+  if (a.time !== b.time) return false;
+  const x = enkel(a.title);
+  const y = enkel(b.title);
+  return !!x && !!y && (x.startsWith(y) || y.startsWith(x));
+}
+
+const namnLista = (n: string[]) => (n.length < 2 ? (n[0] ?? '') : `${n.slice(0, -1).join(', ')} och ${n[n.length - 1]}`);
+
+/** Händelser med "kom ihåg" som infaller inom tre dagar. */
+function forberedelser(dagar: PlanDag[]): PlanPunkt[] {
+  return dagar
+    .slice(0, 4)
+    .flatMap((d) => d.events.filter((e) => e.notering).map((e) => ({ dag: d.date, e })))
+    .map(({ dag, e }) => ({ dag, typ: 'forbered' as const, text: `${e.title}: ${e.notering}` }));
+}
+
+/** Det panelen kan säga utan Claude: krockar, förberedelser och fullspäckade dagar. */
+export function enkelPlan(dagar: PlanDag[], nu: Date): Plan {
+  const punkter: PlanPunkt[] = [];
+  for (const d of dagar)
+    for (const k of krockar(d))
+      punkter.push({
+        dag: d.date,
+        typ: 'krock',
+        text: `${dagNamn(d.date, nu, true)}: ${k.a.title} (${k.a.time}) och ${k.b.title} (${k.b.time}) krockar${k.vem.length ? ` för ${namnLista(k.vem)}` : ''}. Någon annan behöver ta en av dem, eller så flyttas den ena.`,
+      });
+  punkter.push(...forberedelser(dagar));
+  for (const d of dagar.slice(0, 7)) {
+    const tid = d.events.filter((e) => e.time);
+    if (tid.length >= 4) punkter.push({ dag: d.date, typ: 'tips', text: `${dagNamn(d.date, nu, true)} är full: ${tid.length} saker med tid. Planera maten dagen före.` });
+  }
+  const vecka = dagar.slice(0, 7);
+  const antal = vecka.reduce((n, d) => n + d.events.length, 0);
+  const lediga = vecka.filter((d) => !d.events.length).length;
+  const overblick = !antal
+    ? 'Inget inplanerat den närmaste veckan.'
+    : `${antal} ${antal === 1 ? 'sak' : 'saker'} den närmaste veckan${lediga ? `, ${lediga} ${lediga === 1 ? 'dag' : 'dagar'} helt lediga` : ''}.${punkter.some((p) => p.typ === 'krock') ? ' Det finns krockar att lösa.' : ''}`;
+  return { overblick, punkter };
+}
+
+/** Faktan Claude får: dagarna, krockarna och familjen. */
+export function planFakta(dagar: PlanDag[], nu: Date, familj: string[]): string {
+  const rader: string[] = [`I dag är det ${dagNamn(ymd(nu), nu)} ${ymd(nu)}, klockan ${String(nu.getHours()).padStart(2, '0')}:${String(nu.getMinutes()).padStart(2, '0')}.`];
+  if (familj.length) rader.push(`Familjen: ${familj.join(', ')}.`);
+  rader.push('Kalendern (vem: tomt betyder hela familjen):');
+  for (const d of dagar) {
+    rader.push(`${d.date} (${dagNamn(d.date, nu)}):${d.events.length ? '' : ' ledigt'}`);
+    for (const e of d.events)
+      rader.push(
+        `  - ${e.time ? `${e.time}${e.end ? `–${e.end}` : ''}` : 'heldag'} ${e.title}${e.vem.length ? ` [${e.vem.join(', ')}]` : ''}${e.plats ? ` @ ${e.plats}` : ''}${e.notering ? ` (kom ihåg: ${e.notering})` : ''}`,
+      );
+  }
+  const k = dagar.flatMap(krockar);
+  if (k.length) {
+    rader.push('Krockar som panelen hittat:');
+    for (const x of k) rader.push(`  - ${x.date}: ${x.a.title} ${x.a.time} och ${x.b.title} ${x.b.time}${x.vem.length ? ` (${x.vem.join(', ')})` : ''}`);
+  }
+  return rader.join('\n');
+}
+
+export const PLAN_UPPGIFT = `Du hjälper familjen att planera de närmaste två veckorna. Svara ENDAST med JSON:
+{"overblick": "två eller tre korta meningar: hur veckan ser ut och det viktigaste att ta tag i",
+ "punkter": [{"dag": "ÅÅÅÅ-MM-DD", "typ": "krock|forbered|handla|skjuts|tips", "text": "en konkret mening", "handling": {"typ": "handla", "saker": ["lussebullar"]}}]}
+Regler:
+- Högst sex punkter, viktigast och närmast först. Hellre färre än luddiga.
+- Varje punkt ska vara konkret: vad, vem och när. Föreslå en lösning, inte bara ett problem (t.ex. vem som kan skjutsa, eller att flytta något).
+- "krock": bara krockar som står i fakta. "forbered": något som ska tas med, fixas eller köpas före en händelse. "handla": saker att köpa, med handling {"typ":"handla","saker":[...]}. "skjuts": vem som behöver skjuts vart. "tips": en lucka att använda eller något att planera.
+- En punkt kan föreslå en ny händelse med handling {"typ":"handelse","datum":"ÅÅÅÅ-MM-DD","tid":"HH:MM","titel":"...","vem":["namn"]}, t.ex. en påminnelse kvällen före. Bara när det verkligen hjälper.
+- Använd bara namn och händelser som står i fakta. Hitta inte på tider, platser eller personer.
+- Svenska, vardagligt, utan hälsning.`;
+
+const TYPER: PunktTyp[] = ['krock', 'forbered', 'handla', 'skjuts', 'tips'];
+const str = (x: unknown, max = 300) => (typeof x === 'string' && x.trim() ? x.trim().slice(0, max) : undefined);
+
+/** Läs Claudes svar. Ogiltiga delar tas bort; inget giltigt alls ger null. */
+export function tolkaPlan(text: string): Plan | null {
+  const m = /\{[\s\S]*\}/.exec(text);
+  if (!m) return null;
+  let j: unknown;
+  try {
+    j = JSON.parse(m[0]);
+  } catch {
+    return null;
+  }
+  if (!j || typeof j !== 'object') return null;
+  const o = j as Record<string, unknown>;
+  const overblick = str(o.overblick, 600);
+  const punkter: PlanPunkt[] = [];
+  for (const p of Array.isArray(o.punkter) ? o.punkter.slice(0, 8) : []) {
+    if (!p || typeof p !== 'object') continue;
+    const x = p as Record<string, unknown>;
+    const text = str(x.text);
+    if (!text) continue;
+    const typ = TYPER.includes(x.typ as PunktTyp) ? (x.typ as PunktTyp) : 'tips';
+    const dag = typeof x.dag === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x.dag) ? x.dag : undefined;
+    let handling: Handling | undefined;
+    const h = x.handling as Record<string, unknown> | undefined;
+    if (h?.typ === 'handla' && Array.isArray(h.saker)) {
+      const saker = h.saker.map((s) => str(s, 60)).filter((s): s is string => !!s).slice(0, 10);
+      if (saker.length) handling = { typ: 'handla', saker };
+    } else if (h?.typ === 'handelse' && typeof h.datum === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(h.datum) && str(h.titel)) {
+      const tid = typeof h.tid === 'string' && /^\d{1,2}:\d{2}$/.test(h.tid) ? h.tid.padStart(5, '0') : '';
+      const vem = Array.isArray(h.vem) ? h.vem.map((v) => str(v, 40)).filter((v): v is string => !!v) : [];
+      handling = { typ: 'handelse', datum: h.datum, tid, titel: str(h.titel, 120)!, vem };
+    }
+    punkter.push({ ...(dag ? { dag } : {}), typ, text, ...(handling ? { handling } : {}) });
+  }
+  if (!overblick && !punkter.length) return null;
+  return { overblick: overblick ?? '', punkter };
+}
+
+/** Ändras kalendern ska Claude titta igen; samma kalender ger samma nyckel. */
+export function planNyckel(dagar: PlanDag[]): string {
+  const s = dagar.map((d) => d.date + d.events.map((e) => `${e.time}${e.end ?? ''}${e.title}${e.vem.join()}${e.notering ?? ''}`).join('|')).join('#');
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (Math.imul(h, 31) + s.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+}

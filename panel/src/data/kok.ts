@@ -32,6 +32,8 @@ type Data = {
   paminn?: { id: string; at: number }[];
   /** Det som öppnats på panelen (resten räknas som nytt i menyn). */
   oppnade?: string[];
+  /** Receptboken: sparat för gott, från servern. */
+  bok?: Skickat[];
 };
 
 const NYCKEL = 'ch-kok';
@@ -41,7 +43,7 @@ const lyssnare = new Set<() => void>();
 function las(): Data {
   try {
     const d = JSON.parse(localStorage.getItem(NYCKEL) ?? '');
-    if (d && Array.isArray(d.saker)) return { saker: d.saker, sett: d.sett ?? [], lage: d.lage ?? null, provat: d.provat ?? [], bildram: d.bildram ?? [], paminn: d.paminn ?? [], oppnade: d.oppnade ?? d.saker.map((x: Skickat) => x.id) };
+    if (d && Array.isArray(d.saker)) return { saker: d.saker, sett: d.sett ?? [], lage: d.lage ?? null, provat: d.provat ?? [], bildram: d.bildram ?? [], paminn: d.paminn ?? [], oppnade: d.oppnade ?? d.saker.map((x: Skickat) => x.id), bok: d.bok ?? [] };
   } catch {
     /* inget sparat */
   }
@@ -65,7 +67,7 @@ export function kokLyssna(f: () => void): () => void {
 export const kokSaker = (): Skickat[] => data.saker;
 export const kokLage = (): KokLage | null => data.lage;
 export const kokAktuell = (): Skickat | null => {
-  const x = data.lage ? (data.saker.find((s) => s.id === data.lage!.id) ?? null) : null;
+  const x = data.lage ? (alla().find((s) => s.id === data.lage!.id) ?? null) : null;
   // "Visa originalet": samma sak men med receptet som det stod på sidan.
   return x && x.original && data.visaOriginal === x.id ? { ...x, recept: x.original } : x;
 };
@@ -96,8 +98,28 @@ export function receptVy(r: Recept, portioner?: number): ReceptVy {
   };
 }
 
+/** Flödet och receptboken (det som bara finns i boken sist). */
+function alla(): Skickat[] {
+  const bok = data.bok ?? [];
+  return [...data.saker, ...bok.filter((b) => !data.saker.some((x) => x.id === b.id))];
+}
+
+export const kokReceptbok = (): Skickat[] => data.bok ?? [];
+export const kokIReceptboken = (id: string): boolean => (data.bok ?? []).some((x) => x.id === id);
+
+/** Spara i receptboken, eller ta bort därifrån. */
+export async function kokSpara(id: string, pa: boolean): Promise<string | null> {
+  const res = await fetch(`/skicka/receptbok/${encodeURIComponent(id)}`, { method: pa ? 'PUT' : 'DELETE', credentials: 'same-origin' }).catch(() => null);
+  const j = (await res?.json().catch(() => null)) as { receptbok?: Skickat[]; error?: string } | null;
+  if (!res?.ok || !j?.receptbok) return j?.error ?? 'Det gick inte att spara.';
+  data.bok = j.receptbok;
+  if (!pa && data.lage?.id === id && !data.saker.some((x) => x.id === id)) data.lage = null;
+  spara();
+  return null;
+}
+
 export function kokOppna(id: string, vy: KokLage['vy'] = 'oversikt') {
-  const s = data.saker.find((x) => x.id === id);
+  const s = alla().find((x) => x.id === id);
   if (!s) return;
   const samma = data.lage?.id === id;
   data.lage = samma ? { ...data.lage!, vy } : { id, steg: 0, portioner: s.recept?.portioner ?? 4, plockat: [], vy };
@@ -167,7 +189,7 @@ export function kokTillSteg(n: number): string | null {
 
 export async function kokTaBort(id: string) {
   data.saker = data.saker.filter((x) => x.id !== id);
-  if (data.lage?.id === id) data.lage = null;
+  if (data.lage?.id === id && !kokIReceptboken(id)) data.lage = null;
   spara();
   await fetch(`/skicka/${encodeURIComponent(id)}`, { method: 'DELETE', credentials: 'same-origin' }).catch(() => null);
 }
@@ -201,13 +223,14 @@ let igang = false;
 export async function kokHamta(): Promise<void> {
   const res = await fetch('/skicka', { credentials: 'same-origin', cache: 'no-store' }).catch(() => null);
   if (!res?.ok) return;
-  const j = (await res.json().catch(() => null)) as { saker?: Skickat[] } | null;
+  const j = (await res.json().catch(() => null)) as { saker?: Skickat[]; receptbok?: Skickat[] } | null;
   if (!j?.saker) return;
+  if (j.receptbok) data.bok = j.receptbok;
   const forsta = !data.sett.length && !data.saker.length;
   const nya = j.saker.filter((x) => !data.sett.includes(x.id));
   data.saker = j.saker;
   data.sett = j.saker.map((x) => x.id);
-  if (data.lage && !data.saker.some((x) => x.id === data.lage!.id)) data.lage = null;
+  if (data.lage && !alla().some((x) => x.id === data.lage!.id)) data.lage = null;
   // Första gången panelen startar ska inte gamla saker hoppa upp, bara det som nyss skickats.
   const ny = nya.filter((x) => Date.now() - x.at < (forsta ? 2 * 60_000 : 30 * 60_000))[0];
   if (ny) {

@@ -1,4 +1,5 @@
 // Panelens datamodell. Både demoläget och Home Assistant-läget fyller i samma form,
+import type { Plan, PlanDag } from './planering';
 // så vyerna vet inte varifrån datan kommer.
 
 import type { Device, DeviceKind, DeviceVia } from './devices';
@@ -205,6 +206,18 @@ export interface HeatPlan {
   rooms: HeatRoom[];
   note?: string;
   usage?: Usage;
+}
+
+export interface Planering {
+  dagar: PlanDag[];
+  plan: Plan;
+  /** Vem som skrev planen: Claude, eller panelen själv (ingen nyckel, eller Claude svarade inte). */
+  av: 'claude' | 'panel';
+  at: number;
+  arbetar: boolean;
+  /** Kalendern har ändrats sedan Claude tittade. */
+  inaktuell: boolean;
+  claude: boolean;
 }
 
 export interface CalEvent {
@@ -428,6 +441,8 @@ export interface HomeState {
   /** Claude på panelens server (reseplanering i telefonen). */
   claudeServer?: { configured: boolean; model: string; available: boolean };
   people?: PersonView[];
+  /** Familjeplaneringen (fristående läge): två veckor dag för dag och Claudes förslag. */
+  planering?: Planering;
   plats?: PlatsInfo;
   claude?: ClaudeHub;
   /** En stor knapp på panelen för något som bara kan köras med ett tryck (kortkommando på iPaden). */
@@ -514,7 +529,11 @@ export interface Actions {
   removeTimer?(id: string): void;
   addShop?(name: string): void;
   clearDoneShop?(): void;
-  addEvent?(date: string, time: string, title: string, extra?: { end?: string; plats?: string; vem?: string[] }): void;
+  addEvent?(date: string, time: string, title: string, extra?: { end?: string; plats?: string; vem?: string[]; notering?: string }): void;
+  /** Be Claude planera de närmaste två veckorna. `tvinga`: även om kalendern inte ändrats. */
+  planera?(tvinga?: boolean): Promise<void>;
+  /** Ta bort en av planens punkter (klar, eller inte intressant). */
+  planBort?(index: number): void;
   /** Vilka i familjen en av panelens händelser gäller. */
   setEventVem?(id: string, vem: string[]): void;
   removeEvent?(id: string): void;

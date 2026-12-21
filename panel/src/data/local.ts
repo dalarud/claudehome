@@ -44,8 +44,10 @@ import { deg } from './format';
 import type {
   ActiveTrip,
   Actions, AlarmMode, AlarmState, CalEvent, DeviceView, HeatPlan, HomeState, JournalEntry, Machine, MusicInfo, Permission, Room, ShopItem, Usage,
-  DefaInfo, SmartThingsInfo, SourceStatus, KiaInfo, PersonView,
+  DefaInfo, SmartThingsInfo, SourceStatus, KiaInfo, PersonView, Planering,
 } from './model';
+import { byggDagar, enkelPlan, planFakta, planNyckel, type Plan as FamiljePlan, type PlanDag, type PlanEvent } from './planering';
+import { diag } from './diag';
 import { SmartThingsClient, SmartThingsError, stFriendly } from './smartthings';
 import { checkCode, hashCode, BRIEF_MODEL, isNightAt, loadSettings, onSettings, saveSettings, type LocalSettings } from './settings';
 import { describePlan, type HomePlan } from './beskriv';
@@ -145,6 +147,8 @@ interface StoredEvent {
   plats?: string;
   /** Vilka i familjen den gäller (personernas id). Tom: hela familjen. */
   vem?: string[];
+  /** Kom ihåg, t.ex. "ta med lussebulle" från ett skolbrev. */
+  notering?: string;
 }
 
 /** Spotify ser bara högtalare som nyligen använts. Så väcker man en. */
@@ -231,6 +235,8 @@ interface Persisted {
   /** Veckans sammanfattning som redan gjorts (ISO-vecka) och den senaste texten. */
   veckaSagd?: string;
   vecka?: { nyckel: string; text: string; at: number };
+  /** Familjeplaneringen som Claude (eller panelen) senast gjorde, och för vilken kalender. */
+  planering?: { nyckel: string; at: number; plan: FamiljePlan; av: 'claude' | 'panel' };
 }
 
 const ROOMS: { key: string; name: string; lamps: string; rule?: string }[] = [
@@ -941,6 +947,7 @@ export class LocalBackend extends Backend {
       resor: this.trips,
       claudeServer: this.claudeSrv,
       people: this.peopleViews(now),
+      planering: this.planeringVy(now),
       vack: this.vackInfo(),
       genvagar: this.hemData?.filer,
       plats: { ...this.platsInfo, home: this.home(), claudeSees: !!this.p.claudeSeesPlaces },
@@ -2722,6 +2729,71 @@ export class LocalBackend extends Backend {
     }));
   }
 
+  // ---- familjeplaneringen --------------------------------------------------
+  /** Panelens och telefonernas händelser de närmaste två veckorna, med namnen på dem det gäller. */
+  private planDagar(now: Date): PlanDag[] {
+    const fran = ymd(now);
+    const till = ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 13));
+    const inom = (d: string) => d >= fran && d <= till;
+    const own: PlanEvent[] = this.p.events.filter((e) => inom(e.date)).map((e) => {
+      const v = this.vemVy(e);
+      const ps = (v.vem ?? []).map((pid) => this.people.find((x) => x.id === pid)!).filter(Boolean);
+      return { id: e.id, date: e.date, time: e.time === 'Heldag' ? '' : e.time, title: e.title, vem: ps.map((x) => x.name), vemIds: v.vem, colors: v.colors, fran: 'panel', ...(e.end ? { end: e.end } : {}), ...(e.plats ? { plats: e.plats } : {}), ...(e.notering ? { notering: e.notering } : {}) };
+    });
+    const seen = new Set(own.map((o) => o.date + calKey(o.title, o.time)));
+    const phone: PlanEvent[] = [];
+    for (const e of this.hemData?.kalender ?? []) {
+      if (!inom(e.date)) continue;
+      const time = !e.time || e.time === '00:00' ? '' : e.time;
+      const k = e.date + calKey(e.title, time);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const ps = e.people.map((pid) => this.people.find((x) => x.id === pid)).filter(Boolean) as PlatsPerson[];
+      phone.push({ date: e.date, time, title: e.title, vem: ps.map((x) => x.name), colors: ps.map((x) => x.color), fran: 'telefon', ...(e.end && e.end !== '00:00' ? { end: e.end } : {}) });
+    }
+    return byggDagar([...own, ...phone], now, 14);
+  }
+
+  private planerar = false;
+  private planeringVy(now: Date): Planering {
+    const dagar = this.planDagar(now);
+    const nyckel = planNyckel(dagar);
+    const sparad = this.p.planering;
+    const enkel = enkelPlan(dagar, now);
+    // Panelens egen plan följer alltid kalendern; Claudes står kvar tills någon ber om en ny.
+    const avClaude = sparad?.av === 'claude' && sparad.at > now.getTime() - 3 * 86_400_000;
+    return {
+      dagar,
+      plan: avClaude ? sparad.plan : enkel,
+      av: avClaude ? 'claude' : 'panel',
+      at: avClaude ? sparad.at : now.getTime(),
+      arbetar: this.planerar,
+      inaktuell: avClaude ? sparad.nyckel !== nyckel : false,
+      claude: !!this.cfg.apiKey,
+    };
+  }
+
+  /** Claude tittar på två veckor och föreslår. Utan `tvinga` bara om kalendern ändrats (högst var tionde minut). */
+  private async planera(now: Date, tvinga: boolean): Promise<void> {
+    if (this.planerar || !this.cfg.apiKey) return;
+    const dagar = this.planDagar(now);
+    const nyckel = planNyckel(dagar);
+    const s = this.p.planering;
+    if (!tvinga && s?.av === 'claude' && (s.nyckel === nyckel || s.at > now.getTime() - 10 * 60_000)) return;
+    this.planerar = true;
+    this.refreshState();
+    try {
+      const fakta = planFakta(dagar, now, this.people.map((x) => x.name));
+      const plan = await new ClaudeClient(this.cfg.apiKey, BRIEF_MODEL).planera(fakta);
+      if (plan) this.mut((p) => (p.planering = { nyckel, at: Date.now(), plan, av: 'claude' }));
+    } catch (e) {
+      diag('planera fel', String(e).slice(0, 200));
+    } finally {
+      this.planerar = false;
+      this.refreshState();
+    }
+  }
+
   /** Veckans sammanfattning: Dagboken, Hem och telefonerna. Returnerar texten. */
   private veckanPagar = false;
   private async veckan(now = new Date(), manuell = false): Promise<string> {
@@ -3401,6 +3473,11 @@ export class LocalBackend extends Backend {
       if (cid === 'code') location.hash = '#/installningar';
     },
     veckan: () => this.veckan(new Date(), true),
+    planera: (tvinga) => this.planera(new Date(), !!tvinga),
+    planBort: (i) =>
+      this.mut((p) => {
+        if (p.planering) p.planering.plan.punkter.splice(i, 1);
+      }),
     tryckKlar: (tid, gjort) => {
       const t = this.tryck;
       if (!t || t.id !== tid) return;
@@ -3469,7 +3546,7 @@ export class LocalBackend extends Backend {
     addEvent: (date, time, title, extra) =>
       this.mut((p) => {
         const vem = (extra?.vem ?? []).filter((v) => this.people.some((x) => x.id === v));
-        const e: StoredEvent = { id: id(), date, time, title: title.trim(), ...(extra?.end ? { end: extra.end } : {}), ...(extra?.plats ? { plats: extra.plats } : {}), ...(vem.length ? { vem } : {}) };
+        const e: StoredEvent = { id: id(), date, time, title: title.trim(), ...(extra?.end ? { end: extra.end } : {}), ...(extra?.plats ? { plats: extra.plats } : {}), ...(vem.length ? { vem } : {}), ...(extra?.notering ? { notering: extra.notering.slice(0, 300) } : {}) };
         if (!e.title) return;
         p.events.push(e);
         this.log(`”${e.title}” lades in i kalendern.`, 'I panelen', { kind: 'event', id: e.id });

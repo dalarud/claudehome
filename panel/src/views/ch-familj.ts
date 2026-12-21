@@ -361,7 +361,8 @@ export class ChFamilj extends View {
       ${this.header('familjen')}
       <div class="cols">
         <section class="tile" style="gap:4px">
-          <h1>Kalendern</h1>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px"><h1 style="margin:0">Kalendern</h1>
+            ${s.planering ? html`<a class="btn2" href="#/planering" style="min-height:48px;font-size:16px;padding:0 14px">Planera ${spark(16)}</a>` : nothing}</div>
           <div class="kal">
           <span class="label" style="margin-top:4px">I dag</span>
           ${this.events(c.today)}

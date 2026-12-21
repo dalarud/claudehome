@@ -192,18 +192,48 @@ export async function taEmot(b: Record<string, unknown>, fran?: string): Promise
 }
 
 /** Spara och svara (används också av telefonernas öppna adress i hem.ts). */
+const MAX_BOK = 300;
+/** Receptboken, nyast sparad först. */
+async function receptbok(): Promise<Skickat[]> {
+  return ((await store().get('receptbok', { type: 'json' })) as Skickat[] | null) ?? [];
+}
+
 export async function sparaSkickat(b: Record<string, unknown>, fran?: string): Promise<Skickat | string> {
   const sak = await taEmot(b, fran);
   if (typeof sak === 'string') return sak;
   const alla = [sak, ...(await lista())];
   await store().setJSON('saker', alla.slice(0, 20));
-  for (const gammal of alla.slice(20)) if (gammal.bild) await taBortBild(gammal.bild.id);
+  const bok = alla.length > 20 ? new Set((await receptbok()).map((x) => x.id)) : new Set<string>();
+  for (const gammal of alla.slice(20)) if (gammal.bild && !bok.has(gammal.id)) await taBortBild(gammal.bild.id);
   return sak;
 }
 
 export default async (req: Request): Promise<Response> => {
   const parts = new URL(req.url).pathname.replace(/\/+$/, '').split('/').slice(2);
-  if (req.method === 'GET' && !parts.length) return json({ saker: await lista() });
+  if (req.method === 'GET' && !parts.length) return json({ saker: await lista(), receptbok: await receptbok() });
+  // Receptboken: recept och instruktioner som familjen sparat. Rensas aldrig av sig själv.
+  if (parts[0] === 'receptbok') {
+    const bok = await receptbok();
+    if (req.method === 'GET' && !parts[1]) return json({ receptbok: bok });
+    const id = parts[1] ?? '';
+    if (req.method === 'PUT' && id) {
+      const sak = (await lista()).find((x) => x.id === id) ?? bok.find((x) => x.id === id);
+      if (!sak) return json({ error: 'Finns inte.' }, 404);
+      if (!sak.recept) return json({ error: 'Bara recept och instruktioner kan sparas i receptboken.' }, 400);
+      const ny = [{ ...sak, sparad: Date.now() }, ...bok.filter((x) => x.id !== id)].slice(0, MAX_BOK);
+      await store().setJSON('receptbok', ny);
+      return json({ ok: true, receptbok: ny });
+    }
+    if (req.method === 'DELETE' && id) {
+      const ny = bok.filter((x) => x.id !== id);
+      const borta = bok.find((x) => x.id === id);
+      // Bilden behövs inte längre om saken inte heller ligger i flödet.
+      if (borta?.bild && !(await lista()).some((x) => x.id === id)) await taBortBild(borta.bild.id);
+      await store().setJSON('receptbok', ny);
+      return json({ ok: true, receptbok: ny });
+    }
+    return json({ error: 'Fel metod.' }, 405);
+  }
   if (req.method === 'GET' && parts[0] === 'bild' && /^[0-9a-f]{12}$/.test(parts[1] ?? '')) {
     const m = (await store().get(`bild:${parts[1]}`, { type: 'json' })) as { typ: string; n: number; storlek: number } | null;
     if (!m) return json({ error: 'Bilden finns inte.' }, 404);
@@ -225,7 +255,7 @@ export default async (req: Request): Promise<Response> => {
   if (req.method === 'PUT' && parts[0]) {
     // Panelen har låtit Claude tolka det: ett enklare recept (originalet sparas), en
     // instruktion, förslag på kalenderhändelser eller en plats. Eller markerat vad som lagts in.
-    const b = (await req.json().catch(() => ({}))) as { recept?: Recept; original?: Recept; instruktion?: Recept; kalender?: { sammanfattning?: string; handelser?: Handelse[] }; titel?: string; tillagda?: number[]; plats?: Plats; tolkad?: boolean };
+    const b = (await req.json().catch(() => ({}))) as { recept?: Recept; original?: Recept; instruktion?: Recept; kalender?: { sammanfattning?: string; handelser?: Handelse[] }; titel?: string; tillagda?: number[]; plats?: Plats; tolkad?: boolean; arRecept?: boolean };
     const lista2 = await lista();
     const sak = lista2.find((x) => x.id === parts[0]);
     if (!sak) return json({ error: 'Finns inte.' }, 404);
@@ -248,7 +278,7 @@ export default async (req: Request): Promise<Response> => {
   if (req.method === 'DELETE' && parts[0]) {
     const alla = await lista();
     const sak = alla.find((x) => x.id === parts[0]);
-    if (sak?.bild) await taBortBild(sak.bild.id);
+    if (sak?.bild && !(await receptbok()).some((x) => x.id === parts[0])) await taBortBild(sak.bild.id);
     await store().setJSON('saker', alla.filter((x) => x.id !== parts[0]));
     return json({ ok: true });
   }

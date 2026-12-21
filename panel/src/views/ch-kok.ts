@@ -1,7 +1,7 @@
 import { css, html, nothing } from 'lit';
 import { shared, tokens } from '../styles';
 import { View } from './base';
-import { KATEGORIER, kokArOlast, kokKategori, type Kategori, kokAktuell, kokAndra, kokBildram, kokHittaDatum, kokIBildram, kokKanTolka, kokKurerar, kokLage, kokLyssna, kokOppna, kokPaminn, kokPaminnelse, kokPlatsKoordinater, kokSaker, kokStang, kokTaBort, kokTillagda, kokVisaOriginal, kokVisarOriginal, liknarRecept, receptVy, type ReceptVy, type Skickat } from '../data/kok';
+import { KATEGORIER, kokArOlast, kokIReceptboken, kokReceptbok, kokSpara, kokKategori, type Kategori, kokAktuell, kokAndra, kokBildram, kokHittaDatum, kokIBildram, kokKanTolka, kokKurerar, kokLage, kokLyssna, kokOppna, kokPaminn, kokPaminnelse, kokPlatsKoordinater, kokSaker, kokStang, kokTaBort, kokTillagda, kokVisaOriginal, kokVisarOriginal, liknarRecept, receptVy, type ReceptVy, type Skickat } from '../data/kok';
 import { inkopsnamn, tidText, timerNamn, type Timer } from '../data/recept';
 import { narUrText } from '../../netlify/lib/dela';
 import { climateKey, type KiaClimateOpts } from '../data/devices';
@@ -62,7 +62,7 @@ export class ChKok extends View {
   /** Visa listan över det som skickats, även när något är öppet. */
   lista = false;
   /** Vald grupp i listan ('' = allt). */
-  kategori: Kategori | '' = '';
+  kategori: Kategori | '' | 'bok' = '';
   private av?: () => void;
 
   connectedCallback(): void {
@@ -237,19 +237,24 @@ export class ChKok extends View {
     const nu = this.state.now.getTime();
     const antal = (k: Kategori) => alla.filter((x) => kokKategori(x) === k).length;
     const grupper = KATEGORIER.filter(([k]) => antal(k) > 0);
-    const kat = grupper.some(([k]) => k === this.kategori) ? this.kategori : '';
-    const saker = kat ? alla.filter((x) => kokKategori(x) === kat) : alla;
+    const bok = kokReceptbok();
+    const iBok = this.kategori === 'bok' && bok.length > 0;
+    const kat = grupper.some(([k]) => k === this.kategori) ? (this.kategori as Kategori) : '';
+    const saker = iBok ? bok : kat ? alla.filter((x) => kokKategori(x) === kat) : alla;
     return html`<div class="ctl" style="justify-content:space-between">
         <h1>Från telefonen</h1>
         <span class="ctl">${kokAktuell() ? html`<button class="btn2" @click=${() => (this.lista = false)}>Tillbaka till ${kokAktuell()!.titel.length > 22 ? kokAktuell()!.titel.slice(0, 20) + '…' : kokAktuell()!.titel}</button>` : nothing}
           <a class="btn2" href="#/familjen">Familjen</a></span>
       </div>
-      ${grupper.length > 1
+      ${grupper.length > 1 || bok.length
         ? html`<div class="flikar" role="tablist" aria-label="Grupper">
-            <button role="tab" aria-selected=${kat === '' ? 'true' : 'false'} @click=${() => (this.kategori = '')}>Allt <span class="antal">${alla.length}</span></button>
-            ${grupper.map(([k, namn]) => html`<button role="tab" aria-selected=${kat === k ? 'true' : 'false'} @click=${() => (this.kategori = k)}>${namn} <span class="antal">${antal(k)}</span></button>`)}
+            <button role="tab" aria-selected=${!iBok && kat === '' ? 'true' : 'false'} @click=${() => (this.kategori = '')}>Allt <span class="antal">${alla.length}</span></button>
+            ${grupper.length > 1 ? grupper.map(([k, namn]) => html`<button role="tab" aria-selected=${!iBok && kat === k ? 'true' : 'false'} @click=${() => (this.kategori = k)}>${namn} <span class="antal">${antal(k)}</span></button>`) : nothing}
+            ${bok.length ? html`<button role="tab" aria-selected=${iBok ? 'true' : 'false'} @click=${() => (this.kategori = 'bok')}>📖 Receptboken <span class="antal">${bok.length}</span></button>` : nothing}
           </div>`
         : nothing}
+      ${this.msg ? html`<span class="msg">${this.msg}</span>` : nothing}
+      ${iBok ? html`<span class="muted">Sparat för gott. Det här rensas aldrig bort, även när flödet gör det.</span>` : nothing}
       ${saker.length
         ? html`<div class="saker">
             ${saker.map(
@@ -258,9 +263,12 @@ export class ChKok extends View {
                   ${this.bild(x)}
                   <span class="t"><span class="n">${x.titel}</span>
                     <span class="muted">${[this.slag(x), x.fran, nar(x.at, nu)].filter(Boolean).join(' · ')}</span></span>
-                  ${kokArOlast(x.id) ? html`<span class="ny">Nytt</span>` : nothing}
+                  ${!iBok && kokArOlast(x.id) ? html`<span class="ny">Nytt</span>` : nothing}
+                  ${!iBok && kokIReceptboken(x.id) ? html`<span class="muted" title="I receptboken">📖</span>` : nothing}
                 </button>
-                <button class="x" style="position:absolute;top:6px;right:6px;background:rgba(28,27,25,0.7);border-radius:24px" aria-label="Ta bort ${x.titel}" @click=${() => void kokTaBort(x.id)}>×</button>
+                ${iBok
+                  ? html`<button class="x" style="position:absolute;top:6px;right:6px;background:rgba(28,27,25,0.7);border-radius:24px" aria-label="Ta bort ${x.titel} ur receptboken" @click=${() => void this.spara(x.id, false)}>×</button>`
+                  : html`<button class="x" style="position:absolute;top:6px;right:6px;background:rgba(28,27,25,0.7);border-radius:24px" aria-label="Ta bort ${x.titel}" @click=${() => void kokTaBort(x.id)}>×</button>`}
               </div>`,
             )}
           </div>`
@@ -269,6 +277,20 @@ export class ChKok extends View {
             <span>Inget har skickats hit än.</span>
             <span class="muted" style="max-width:560px">Läser du ett recept på telefonen: tryck <b>Dela › Till hemmet</b> (eller bokmärket Till hemmet i Safari). Då visas det här, steg för steg med timrar. Ställ in det under Kopplingar › Telefonerna › Telefonen.</span>
           </div>`}`;
+  }
+
+  private async spara(id: string, pa: boolean) {
+    const fel = await kokSpara(id, pa);
+    this.msg = fel ?? (pa ? 'Sparat i receptboken.' : 'Borttaget ur receptboken.');
+    setTimeout(() => (this.msg = ''), 4000);
+    this.requestUpdate();
+  }
+
+  /** Spara-knappen för recept och Gör så här. */
+  private sparaKnapp(x: Skickat) {
+    if (!x.recept) return nothing;
+    const i = kokIReceptboken(x.id);
+    return html`<button class="btn2" aria-pressed=${i ? 'true' : 'false'} @click=${() => void this.spara(x.id, !i)}>${i ? '✓ I receptboken' : 'Spara i receptboken'}</button>`;
   }
 
   /** Claude gör receptet enklare, eller har gjort det (då kan man se originalet). */
@@ -345,7 +367,7 @@ export class ChKok extends View {
         const h = this.handelse(x, i);
         const titel = h.titel.trim();
         if (!titel || !/^\d{4}-\d{2}-\d{2}$/.test(h.datum)) continue;
-        this.actions.addEvent(h.datum, h.tid ?? '', titel, { end: h.slut, plats: h.plats, vem: h.vem });
+        this.actions.addEvent(h.datum, h.tid ?? '', titel, { end: h.slut, plats: h.plats, vem: h.vem, notering: h.notering });
       }
       await kokTillagda(x.id, valda);
       this.visa(`${valda.length} ${valda.length === 1 ? 'händelse' : 'händelser'} ligger nu i hemmets kalender (Familjen). Telefoner som prenumererar på Hemmet får dem inom en kvart.`);
@@ -657,6 +679,7 @@ export class ChKok extends View {
         <div class="grow"></div>
         <button class="btn1 stor" ?disabled=${!v.steg.length} @click=${() => this.steg(l.steg || 0)}>${l.steg ? `Fortsätt på steg ${l.steg + 1}` : x.typ === 'instruktion' ? 'Börja →' : 'Börja laga →'}</button>
         <div class="ctl">
+          ${this.sparaKnapp(x)}
           <button class="btn2" style="flex:1" @click=${() => (this.lista = true)}>Allt som skickats</button>
           <button class="btn2" @click=${() => { kokStang(); this.lista = true; }}>Stäng</button>
         </div>

@@ -9,6 +9,7 @@
 // Claude vill göra visas som steg som familjen säger ja eller nej till.
 
 import Anthropic from '@anthropic-ai/sdk';
+import { PLAN_UPPGIFT, tolkaPlan, type Plan } from './planering';
 import type { BetaContentBlock, BetaContentBlockParam, BetaMessageParam, BetaToolUnion, BetaMessage } from '@anthropic-ai/sdk/resources/beta/messages/messages';
 
 export interface ToolCall {
@@ -503,6 +504,12 @@ export class ClaudeClient {
   async short(fakta: string, uppgift: string, maxTokens = 300): Promise<string> {
     const res = await this.create('Fakta från panelen (det enda du vet om saken):\n' + fakta, [{ role: 'user', content: uppgift + ' Svara med högst två korta meningar, utan hälsning. Hitta inte på något som inte står i fakta.' }], undefined, maxTokens);
     return textOf(res.content);
+  }
+
+  /** Familjeplaneringen: överblick och konkreta förslag för två veckor, som JSON. */
+  async planera(fakta: string): Promise<Plan | null> {
+    const res = await this.create('Familjens kalender, från panelen (det enda du vet):\n' + fakta, [{ role: 'user', content: PLAN_UPPGIFT }], undefined, 1500);
+    return tolkaPlan(textOf(res.content));
   }
 
   /** Veckans sammanfattning till familjen, bara från panelens siffror. */

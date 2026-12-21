@@ -141,4 +141,21 @@ describe('Servern tar emot', () => {
     expect(j.sak).toMatchObject({ typ: 'instruktion', titel: 'Avkalka' });
     expect((await put({})).status).toBe(400);
   });
+
+  it('receptboken sparar recept permanent, också när flödet rensas', async () => {
+    const { default: skicka, sparaSkickat } = await import('../edge-functions/skicka');
+    const s = await sparaSkickat({ text: 'Avkalka kaffebryggaren' });
+    if (typeof s === 'string') throw new Error(s);
+    const anrop = (metod: string, sti: string, b?: unknown) => skicka(new Request(`https://x/skicka/${sti}`, { method: metod, ...(b ? { body: JSON.stringify(b) } : {}) }));
+    expect((await anrop('PUT', `receptbok/${s.id}`)).status).toBe(400);
+    await anrop('PUT', s.id, { instruktion: { namn: 'Avkalka', ingredienser: ['Ättika'], steg: [{ text: 'Häll i.' }], kalla: '' } });
+    const j = await (await anrop('PUT', `receptbok/${s.id}`)).json();
+    expect(j.receptbok[0]).toMatchObject({ id: s.id, titel: 'Avkalka' });
+    expect(j.receptbok[0].sparad).toBeGreaterThan(0);
+    for (let i = 0; i < 21; i++) await sparaSkickat({ text: `Lapp nummer ${i}` });
+    const g = await (await skicka(new Request('https://x/skicka'))).json();
+    expect(g.saker.some((x: { id: string }) => x.id === s.id)).toBe(false);
+    expect(g.receptbok.map((x: { id: string }) => x.id)).toEqual([s.id]);
+    expect((await (await anrop('DELETE', `receptbok/${s.id}`)).json()).receptbok).toEqual([]);
+  });
 });
