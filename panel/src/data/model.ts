@@ -538,6 +538,8 @@ export interface Actions {
   planBort?(index: number): void;
   /** Vilka i familjen en av panelens händelser gäller. */
   setEventVem?(id: string, vem: string[]): void;
+  /** Vem en händelse från telefonen gäller (nyckeln från PlanEvent.nyckel). Tomt: tillbaka till det automatiska. */
+  setTelefonVem?(nyckel: string, vem: string[]): void;
   removeEvent?(id: string): void;
   refresh?(): void;
   /** Sätt larmkod första gången (fristående läge). */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { block, byggDagar, heldagsband, dagNamn, enkelPlan, helgdagar, utanUtlandskaHelgdagar, krockar, planFakta, planNyckel, timmar, tolkaPlan, type PlanEvent } from './planering';
+import { block, byggDagar, heldagsband, dagNamn, enkelPlan, helgdagar, utanUtlandskaHelgdagar, krockar, medKopplingar, namnITitel, planFakta, planNyckel, punktensHandelser, timmar, tolkaPlan, type PlanEvent } from './planering';
 
 const nu = new Date(2026, 11, 21, 9, 0); // måndag 21/12
 const ev = (date: string, time: string, title: string, vem: string[] = [], extra: Partial<PlanEvent> = {}): PlanEvent => ({ date, time, title, vem, fran: 'panel', ...extra });
@@ -147,5 +147,32 @@ describe('heldagar som band', () => {
     ]);
     expect(dolda[2].map((e) => e.title)).toEqual(['Pyssel']);
     expect(rader).toBe(4);
+  });
+});
+
+describe('vem gäller det', () => {
+  it('hittar namn som egna ord, med genitiv', () => {
+    const f = ['Alma', 'Sara', 'Erik'];
+    expect(namnITitel('Fotboll Alma', f)).toEqual(['Alma']);
+    expect(namnITitel('Almas pianolektion', f)).toEqual(['Alma']);
+    expect(namnITitel('alma: tandläkare', f)).toEqual(['Alma']);
+    expect(namnITitel('Erik och Sara på bio', f)).toEqual(['Sara', 'Erik']);
+    expect(namnITitel('Palmaresa', f)).toEqual([]);
+    expect(namnITitel('Almasson kommer', f)).toEqual([]);
+    expect(namnITitel('Saras födelsedag', f)).toEqual(['Sara']);
+  });
+  it('lägger på Claudes kopplingar bara där ingen person finns', () => {
+    const folk = [{ namn: 'Alma', id: 'a', farg: '#0f0' }];
+    const d = [{ date: '2026-12-21', events: [ev('2026-12-21', '17:00', 'Fotboll'), ev('2026-12-21', '18:00', 'Fotboll', ['Sara'], { vemKalla: 'vald' })] }];
+    const ut = medKopplingar(d, [{ titel: 'fotboll', vem: ['Alma'] }], folk);
+    expect(ut[0].events[0].vem).toEqual(['Alma']);
+    expect(ut[0].events[0].vemKalla).toBe('claude');
+    expect(ut[0].events[1].vem).toEqual(['Sara']);
+  });
+  it('tolkar koppla och hittar punktens händelser', () => {
+    const p = tolkaPlan('{"overblick":"x","punkter":[],"koppla":[{"titel":"Fotboll","vem":["Alma"]},{"titel":"","vem":["x"]}]}');
+    expect(p?.koppla).toEqual([{ titel: 'Fotboll', vem: ['Alma'] }]);
+    const d = [{ date: '2026-12-21', events: [ev('2026-12-21', '17:00', 'Fotboll'), ev('2026-12-21', '18:00', 'Pianolektion'), ev('2026-12-21', '19:00', 'Simning')] }];
+    expect(punktensHandelser({ dag: '2026-12-21', text: 'Fotbollen slutar 18:30 men pianot börjar 18:00.' }, d).map((e) => e.title)).toEqual(['Fotboll', 'Pianolektion']);
   });
 });

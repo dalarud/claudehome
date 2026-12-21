@@ -22,7 +22,17 @@ export interface PlanEvent {
   fran: 'panel' | 'telefon';
   /** Kalenderns namn i telefonen, t.ex. "Svenska helgdagar". */
   kalender?: string;
+  /** Varför händelsen gäller just de personerna (visas i detaljerna). */
+  vemKalla?: VemKalla;
+  /** Telefonens händelse: nyckel för att välja vem den gäller i panelen. */
+  nyckel?: string;
 }
+
+/**
+ * vald: någon har valt i panelen. namn: namnet står i titeln. claude: Claude
+ * kopplade den utifrån mönster i kalendern. telefon: från den personens telefon.
+ */
+export type VemKalla = 'vald' | 'namn' | 'claude' | 'telefon';
 
 export interface PlanDag {
   date: string;
@@ -67,6 +77,8 @@ export interface Plan {
   punkter: PlanPunkt[];
   /** Bara från Claude; panelen gissar aldrig själv när familjen är ledig. */
   ledigt?: LedigTid[];
+  /** Claudes koppling av händelser utan namn till personer (bara när kalendern visar det tydligt). */
+  koppla?: { titel: string; vem: string[] }[];
 }
 
 /** Helgdagskalendrar (Svenska helgdagar, Holidays in …) visas som en rad under datumet, inte som händelser. */
@@ -235,13 +247,15 @@ export function planFakta(dagar: PlanDag[], nu: Date, familj: string[]): string 
 export const PLAN_UPPGIFT = `Du hjälper familjen att planera de närmaste två veckorna. Svara ENDAST med JSON:
 {"overblick": "två eller tre korta meningar: hur veckan ser ut och det viktigaste att ta tag i",
  "ledigt": [{"dag": "ÅÅÅÅ-MM-DD", "fran": "HH:MM", "till": "HH:MM", "vem": [], "text": "varför"}],
- "punkter": [{"dag": "ÅÅÅÅ-MM-DD", "typ": "krock|forbered|handla|skjuts|tips", "text": "en konkret mening", "handling": {"typ": "handla", "saker": ["lussebullar"]}}]}
+ "punkter": [{"dag": "ÅÅÅÅ-MM-DD", "typ": "krock|forbered|handla|skjuts|tips", "text": "en konkret mening", "handling": {"typ": "handla", "saker": ["lussebullar"]}}],
+ "koppla": [{"titel": "exakt titel ur kalendern", "vem": ["namn"]}]}
 Regler:
 - Högst sex punkter, viktigast och närmast först. Hellre färre än luddiga.
 - Varje punkt ska vara konkret: vad, vem och när. Föreslå en lösning, inte bara ett problem (t.ex. vem som kan skjutsa, eller att flytta något).
 - "ledigt": den tid du bedömer att familjen (eller någon) verkligen är ledig och kan använda, högst tio luckor: {"dag":"ÅÅÅÅ-MM-DD","fran":"HH:MM","till":"HH:MM","vem":["namn"] eller [] för alla,"text":"kort varför, t.ex. 'Juldagen, inget inbokat efter julbordet'"}. Bygg bara på kalendern: heldagar (ledighet, resor, helgdagar), vad som ligger före och efter, och mönster som syns (t.ex. arbetspass, skola, träningar som återkommer). Räkna med restid och måltider. Ta inte med nätter eller tid du inte kan motivera; hellre färre luckor. Använd gärna luckorna i punkterna (när det passar att handla, baka eller göra något tillsammans).
 - "krock": bara krockar som står i fakta. "forbered": något som ska tas med, fixas eller köpas före en händelse. "handla": saker att köpa, med handling {"typ":"handla","saker":[...]}. "skjuts": vem som behöver skjuts vart. "tips": en lucka att använda eller något att planera.
 - En punkt kan föreslå en ny händelse med handling {"typ":"handelse","datum":"ÅÅÅÅ-MM-DD","tid":"HH:MM","titel":"...","vem":["namn"]}, t.ex. en påminnelse kvällen före. Bara när det verkligen hjälper.
+- "koppla": händelser som saknar person men där kalendern tydligt visar vem de gäller (t.ex. "Fotboll" när samma aktivitet står med ett namn en annan dag, eller "Pianolektion" när det är Almas). Titeln exakt som i fakta. Gissa inte: hellre tomt.
 - Använd bara namn och händelser som står i fakta. Hitta inte på tider, platser eller personer.
 - Svenska, vardagligt, utan hälsning.`;
 
@@ -315,8 +329,16 @@ export function tolkaPlan(text: string): Plan | null {
     const vem = Array.isArray(x.vem) ? x.vem.map((v) => str(v, 40)).filter((v): v is string => !!v) : [];
     ledigt.push({ dag: x.dag, s, slut: sl, vem, text: str(x.text, 200) ?? '' });
   }
+  const koppla: { titel: string; vem: string[] }[] = [];
+  for (const k of Array.isArray(o.koppla) ? o.koppla.slice(0, 30) : []) {
+    if (!k || typeof k !== 'object') continue;
+    const x = k as Record<string, unknown>;
+    const titel = str(x.titel, 120);
+    const vem = Array.isArray(x.vem) ? x.vem.map((v) => str(v, 40)).filter((v): v is string => !!v) : [];
+    if (titel && vem.length) koppla.push({ titel, vem });
+  }
   if (!overblick && !punkter.length && !ledigt.length) return null;
-  return { overblick: overblick ?? '', punkter, ...(ledigt.length ? { ledigt } : {}) };
+  return { overblick: overblick ?? '', punkter, ...(ledigt.length ? { ledigt } : {}), ...(koppla.length ? { koppla } : {}) };
 }
 
 /** Ändras kalendern ska Claude titta igen; samma kalender ger samma nyckel. */
@@ -439,4 +461,70 @@ export function heldagsband(dagar: PlanDag[], visa: (e: PlanEvent) => boolean = 
   }
   const rader = radSlut.length + (dolda.some((x) => x.length) ? 1 : 0);
   return { band: synliga, dolda, rader };
+}
+
+// ---- vem gäller det ----------------------------------------------------------
+
+const BOKSTAV = /[\p{L}\p{N}]/u;
+
+/**
+ * Familjemedlemmar vars namn står i titeln, som ett eget ord ("Alma", "Almas",
+ * "alma:", "Fotboll – Alma"), inte inuti ett annat ord ("Palmaresa").
+ */
+export function namnITitel(titel: string, namn: string[]): string[] {
+  const t = titel.toLocaleLowerCase('sv-SE');
+  const hit: string[] = [];
+  for (const n of namn) {
+    const m = n.trim().toLocaleLowerCase('sv-SE');
+    if (m.length < 2) continue;
+    for (let i = t.indexOf(m); i >= 0; i = t.indexOf(m, i + 1)) {
+      const fore = i > 0 ? t[i - 1] : '';
+      let efter = t.slice(i + m.length, i + m.length + 2);
+      // Genitiv: "Almas" (men inte "Almasson").
+      if (efter[0] === 's' && !BOKSTAV.test(efter[1] ?? '')) efter = efter.slice(1);
+      if ((!fore || !BOKSTAV.test(fore)) && !BOKSTAV.test(efter[0] ?? '')) {
+        hit.push(n);
+        break;
+      }
+    }
+  }
+  return hit;
+}
+
+/** Titel utan namn och skiljetecken, för att jämföra "Fotboll" med "Almas fotboll". */
+const kortTitel = (t: string) => t.toLocaleLowerCase('sv-SE').replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim();
+
+/**
+ * Claudes kopplingar på händelser som saknar person. Händelser där någon valt
+ * eller namnet står i titeln rörs inte.
+ */
+export function medKopplingar(dagar: PlanDag[], koppla: { titel: string; vem: string[] }[] | undefined, folk: { namn: string; id: string; farg: string }[]): PlanDag[] {
+  if (!koppla?.length) return dagar;
+  const k = new Map(koppla.map((x) => [kortTitel(x.titel), x.vem]));
+  return dagar.map((d) => ({
+    ...d,
+    events: d.events.map((e) => {
+      if (e.vemKalla === 'vald' || e.vemKalla === 'namn' || (e.vem.length && e.vemKalla !== 'telefon')) return e;
+      const vem = k.get(kortTitel(e.title));
+      const ps = (vem ?? []).map((n) => folk.find((f) => f.namn.toLowerCase() === n.toLowerCase())).filter((f): f is { namn: string; id: string; farg: string } => !!f);
+      if (!ps.length) return e;
+      return { ...e, vem: ps.map((p) => p.namn), vemIds: ps.map((p) => p.id), colors: ps.map((p) => p.farg), vemKalla: 'claude' as const };
+    }),
+  }));
+}
+
+/**
+ * Händelserna en av Claudes punkter handlar om: samma dag, och titelns första
+ * ord (minst fyra bokstäver) står i punktens text. Används för att lysa upp dem i schemat.
+ */
+export function punktensHandelser(p: { dag?: string; text: string }, dagar: PlanDag[]): PlanEvent[] {
+  if (!p.dag) return [];
+  const d = dagar.find((x) => x.date === p.dag);
+  if (!d) return [];
+  const text = kortTitel(p.text);
+  const ord = text.split(' ');
+  return d.events.filter((e) => {
+    const forsta = kortTitel(e.title).split(' ').filter((w) => w.length >= 4);
+    return forsta.some((w) => ord.some((o) => o.length >= 4 && o.startsWith(w.slice(0, 5))));
+  });
 }
