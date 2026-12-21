@@ -338,7 +338,7 @@ export class ChPlanering extends View {
     const p = this.state.planering!;
     if (p.av === 'claude' && p.plan.ledigt?.length)
       return html`<span><i style="border:1.5px dashed var(--ok);background:color-mix(in srgb,var(--ok) 9%,transparent)"></i>Ledigt enligt Claude</span>`;
-    return html`<span>${p.claude ? (p.arbetar ? 'Claude letar efter ledig tid …' : 'Ledig tid visas när Claude har tittat.') : 'Ledig tid kräver Claude.'}</span>`;
+    return html`<span>${p.claude ? (p.arbetar ? 'Claude letar efter ledig tid …' : p.av === 'claude' ? 'Claude såg ingen ledig tid att föreslå.' : 'Ledig tid visas när Claude har tittat.') : 'Ledig tid kräver Claude.'}</span>`;
   }
 
   /** Helgdagen som en rad under datumet, i stället för en heldag i schemat. */

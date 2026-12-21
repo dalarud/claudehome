@@ -46,8 +46,11 @@ import type {
   Actions, AlarmMode, AlarmState, CalEvent, DeviceView, HeatPlan, HomeState, JournalEntry, Machine, MusicInfo, Permission, Room, ShopItem, Usage,
   DefaInfo, SmartThingsInfo, SourceStatus, KiaInfo, PersonView, Planering,
 } from './model';
-import { byggDagar, enkelPlan, utanUtlandskaHelgdagar, planFakta, planNyckel, type Plan as FamiljePlan, type PlanDag, type PlanEvent } from './planering';
+import { byggDagar, enkelPlan, spann, utanUtlandskaHelgdagar, planFakta, planNyckel, type Plan as FamiljePlan, type PlanDag, type PlanEvent } from './planering';
 import { diag } from './diag';
+
+/** Versionen av Claudes planeringsuppgift. Höjs när den ändras, så att gamla planer görs om. */
+const PLAN_V = 2;
 import { SmartThingsClient, SmartThingsError, stFriendly } from './smartthings';
 import { checkCode, hashCode, BRIEF_MODEL, isNightAt, loadSettings, onSettings, saveSettings, type LocalSettings } from './settings';
 import { describePlan, type HomePlan } from './beskriv';
@@ -236,7 +239,8 @@ interface Persisted {
   veckaSagd?: string;
   vecka?: { nyckel: string; text: string; at: number };
   /** Familjeplaneringen som Claude (eller panelen) senast gjorde, och för vilken kalender. */
-  planering?: { nyckel: string; at: number; plan: FamiljePlan; av: 'claude' | 'panel' };
+  /** v: vilken version av Claudes uppgift planen gjordes med (2: med ledig tid). */
+  planering?: { nyckel: string; at: number; plan: FamiljePlan; av: 'claude' | 'panel'; v?: number };
 }
 
 const ROOMS: { key: string; name: string; lamps: string; rule?: string }[] = [
@@ -2730,6 +2734,7 @@ export class LocalBackend extends Backend {
   }
 
   // ---- familjeplaneringen --------------------------------------------------
+  /** Höjs när Claudes uppgift ändras, så att gamla planer görs om. */
   /** Panelens och telefonernas händelser de närmaste två veckorna, med namnen på dem det gäller. */
   private planDagar(now: Date): PlanDag[] {
     const fran = ymd(now);
@@ -2761,7 +2766,7 @@ export class LocalBackend extends Backend {
     const sparad = this.p.planering;
     const enkel = enkelPlan(dagar, now);
     // Panelens egen plan följer alltid kalendern; Claudes står kvar tills någon ber om en ny.
-    const avClaude = sparad?.av === 'claude' && sparad.at > now.getTime() - 3 * 86_400_000;
+    const avClaude = sparad?.av === 'claude' && sparad.v === PLAN_V && sparad.at > now.getTime() - 3 * 86_400_000;
     return {
       dagar,
       plan: avClaude ? sparad.plan : enkel,
@@ -2783,13 +2788,21 @@ export class LocalBackend extends Backend {
     const dagar = this.planDagar(now);
     const nyckel = planNyckel(dagar);
     const s = this.p.planering;
-    if (!tvinga && s?.av === 'claude' && (s.nyckel === nyckel || s.at > now.getTime() - 10 * 60_000)) return;
+    if (!tvinga && s?.av === 'claude' && s.v === PLAN_V && (s.nyckel === nyckel || s.at > now.getTime() - 10 * 60_000)) return;
     this.planerar = true;
     this.refreshState();
     try {
       const fakta = planFakta(dagar, now, this.people.map((x) => x.name));
+      const dagarMed = dagar.filter((d) => d.events.length).length;
+      diag('planera', `${tvinga ? 'knapp' : 'auto'} · ${dagar.reduce((n, d) => n + d.events.length, 0)} händelser på ${dagarMed} dagar · ${fakta.length} tecken`);
       const plan = await new ClaudeClient(this.cfg.apiKey, BRIEF_MODEL).planera(fakta);
-      if (plan) this.mut((p) => (p.planering = { nyckel, at: Date.now(), plan, av: 'claude' }));
+      diag(
+        'planera svar',
+        plan
+          ? `${plan.punkter.length} punkter · ${plan.ledigt?.length ?? 0} lediga: ${(plan.ledigt ?? []).map((l) => `${l.dag.slice(5)} ${spann(l)}${l.vem.length ? ` (${l.vem.join(', ')})` : ''}`).join(', ').slice(0, 300)}`
+          : 'kunde inte läsas',
+      );
+      if (plan) this.mut((p) => (p.planering = { nyckel, at: Date.now(), plan, av: 'claude', v: PLAN_V }));
     } catch (e) {
       diag('planera fel', String(e).slice(0, 200));
     } finally {

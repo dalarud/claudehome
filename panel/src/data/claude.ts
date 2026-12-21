@@ -508,7 +508,7 @@ export class ClaudeClient {
 
   /** Familjeplaneringen: överblick och konkreta förslag för två veckor, som JSON. */
   async planera(fakta: string): Promise<Plan | null> {
-    const res = await this.create('Familjens kalender, från panelen (det enda du vet):\n' + fakta, [{ role: 'user', content: PLAN_UPPGIFT }], undefined, 1500);
+    const res = await this.create('Familjens kalender, från panelen (det enda du vet):\n' + fakta, [{ role: 'user', content: PLAN_UPPGIFT }], undefined, 3000);
     return tolkaPlan(textOf(res.content));
   }
 
