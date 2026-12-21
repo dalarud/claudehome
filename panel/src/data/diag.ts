@@ -73,7 +73,8 @@ export function startaDiag(info: () => string): void {
   if (startad || typeof window === 'undefined' || import.meta.env?.MODE === 'test') return;
   startad = true;
   const sa = window.matchMedia?.('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone;
-  diag('start', `${sa ? 'hemskärmsapp' : 'webbläsare'} · ${navigator.userAgent.replace(/^Mozilla\/5\.0 /, '').slice(0, 160)}`);
+  const version = [...document.querySelectorAll<HTMLScriptElement>('script[type=module][src]')].map((x) => x.src.match(/index-([\w-]+)\.js/)?.[1]).find(Boolean) ?? '?';
+  diag('start', `${sa ? 'hemskärmsapp' : 'webbläsare'} · kod ${version} · ${navigator.userAgent.replace(/^Mozilla\/5\.0 /, '').slice(0, 160)}`);
   let forra = Date.now();
   window.setInterval(() => {
     const nu = Date.now();

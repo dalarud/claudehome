@@ -1,3 +1,4 @@
+import { diag } from './diag';
 // Köket: det som skickats från telefonerna ("Skicka till hemmet") och receptet som lagas just nu.
 // Panelen frågar servern var 15:e sekund. Något nytt öppnas direkt i köksvyn (#/kok).
 // Läget (vilket steg, portioner, vad som plockats fram) sparas på plattan.
@@ -239,7 +240,8 @@ async function kureraNasta(): Promise<void> {
     data.saker = data.saker.map((s) => (s.id === x.id ? ny : s));
     // Ändrade Claude antalet portioner och ingen har rört dem: följ med.
     if (data.lage?.id === x.id && recept.portioner && data.lage.portioner === (x.recept?.portioner ?? 4)) data.lage.portioner = recept.portioner;
-  } catch {
+  } catch (err) {
+    diag('tolka fel', `${x.id} · ${(err as Error).message}`.slice(0, 200));
     data.provat = [...(data.provat ?? []), x.id].slice(-50);
   } finally {
     kurerar = '';
@@ -325,8 +327,10 @@ async function tolkaNasta(x: Skickat): Promise<void> {
     const bild = x.typ === 'bild' && x.bild ? await bildSomJpeg(x.bild.id) : undefined;
     const text = [x.titel !== 'Foto' && x.titel !== 'Brev att läsa' ? x.titel : '', x.text, x.sida?.text].filter(Boolean).join('\n\n');
     data.provat = [...(data.provat ?? []), x.id].slice(-50);
-    if (x.typ === 'bild' && !bild) return;
+    if (x.typ === 'bild' && !bild) return void diag('tolka fel', `${x.id} · bilden gick inte att hämta`);
+    diag('tolka', `${x.id} · ${x.typ}${x.avsikt ? ' · ' + x.avsikt : ''}`);
     const t = await tolkare!({ text: text || undefined, ...(bild ? { bild } : {}) }, x.avsikt === 'kalender' ? 'kalender' : undefined);
+    diag('tolka svar', `${x.id} · ${t ? t.typ + (t.typ === 'kalender' ? ` · ${t.handelser.length} datum` : '') : 'oläsbart'}`);
     if (!t) return;
     const { sak, put } = medTolkning(x, t);
     if (t.typ === 'recept') data.provat = (data.provat ?? []).filter((id) => id !== x.id);
