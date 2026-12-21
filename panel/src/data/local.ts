@@ -39,18 +39,21 @@ import { ResaClient } from './resa';
 import { kvarNu, PsClient, psMin, type PsChild } from './ps';
 import { dagsForVeckan, veckoFakta, veckoNyckel } from './vecka';
 import { HemClient, HemError, whenText, type HemServer } from './hem';
-import { ageText, distanceM, PlatsClient, PlatsError, whereIs, type PlatsPerson, type Where } from './plats';
+import { ageText, distanceM, PERSON_COLORS, PlatsClient, PlatsError, whereIs, type PlatsPerson, type Where } from './plats';
 import { deg } from './format';
 import type {
   ActiveTrip,
   Actions, AlarmMode, AlarmState, CalEvent, DeviceView, HeatPlan, HomeState, JournalEntry, Machine, MusicInfo, Permission, Room, ShopItem, Usage,
   DefaInfo, SmartThingsInfo, SourceStatus, KiaInfo, PersonView, Planering,
 } from './model';
-import { byggDagar, enkelPlan, medKopplingar, namnITitel, type VemKalla, spann, utanUtlandskaHelgdagar, planFakta, planNyckel, type Plan as FamiljePlan, type PlanDag, type PlanEvent, type PlanSvar } from './planering';
+import { byggDagar, enkelPlan, medKopplingar, namnITitel, namnKandidater, type VemKalla, spann, utanUtlandskaHelgdagar, planFakta, planNyckel, type Plan as FamiljePlan, type PlanDag, type PlanEvent, type PlanSvar } from './planering';
+
+/** En person i planeringen: i familjen, eller ett namn i kalendern som inte är tillagt (`ny`). */
+type Folk = { id: string; name: string; color: string; ny?: boolean };
 import { diag } from './diag';
 
 /** Versionen av Claudes planeringsuppgift. Höjs när den ändras, så att gamla planer görs om. */
-const PLAN_V = 4;
+const PLAN_V = 5;
 import { SmartThingsClient, SmartThingsError, stFriendly } from './smartthings';
 import { checkCode, hashCode, BRIEF_MODEL, isNightAt, loadSettings, onSettings, saveSettings, type LocalSettings } from './settings';
 import { describePlan, type HomePlan } from './beskriv';
@@ -152,6 +155,8 @@ interface StoredEvent {
   vem?: string[];
   /** Kom ihåg, t.ex. "ta med lussebulle" från ett skolbrev. */
   notering?: string;
+  /** Flera dagar i rad (t.ex. semester): samma id på alla dagarna, som tas bort tillsammans. */
+  serie?: string;
 }
 
 /** Spotify ser bara högtalare som nyligen använts. Så väcker man en. */
@@ -1644,16 +1649,29 @@ export class LocalBackend extends Backend {
   }
 
   /**
-   * Vem en händelse gäller, och varför: valt i panelen, namnet i titeln, eller
-   * telefonen den kom från. Utan något av det: hela familjen.
+   * Vem en händelse gäller, och varför: valt i panelen, namnen i titeln, eller
+   * en kalender som heter som personen. Vems telefon den kom från räknas inte:
+   * familjekalendrar delas mellan telefonerna. Utan något av det: hela familjen.
+   * `folk` kan också ha namn i kalendern som inte är tillagda i familjen än.
    */
-  private vemFor(title: string, valda: string[] | undefined, telefon: string[] = []): { ps: PlatsPerson[]; kalla?: VemKalla } {
-    const hitta = (ids: string[]) => ids.map((pid) => this.people.find((x) => x.id === pid)).filter(Boolean) as PlatsPerson[];
-    if (valda?.length) return { ps: hitta(valda), kalla: 'vald' };
-    const namn = namnITitel(title, this.people.map((x) => x.name));
-    if (namn.length) return { ps: this.people.filter((x) => namn.includes(x.name)), kalla: 'namn' };
-    const t = hitta(telefon);
-    return t.length ? { ps: t, kalla: 'telefon' } : { ps: [] };
+  private vemFor(title: string, valda: string[] | undefined, kalender?: string, folk: Folk[] = this.folk()): { ps: Folk[]; kalla?: VemKalla } {
+    if (valda?.length) {
+      const ps = valda.map((pid) => folk.find((x) => x.id === pid)).filter((x): x is Folk => !!x);
+      if (ps.length) return { ps, kalla: 'vald' };
+    }
+    const namn = namnITitel(title, folk.map((x) => x.name));
+    if (namn.length) return { ps: folk.filter((x) => namn.includes(x.name)), kalla: 'namn' };
+    const kal = kalender ? namnITitel(kalender, folk.map((x) => x.name)) : [];
+    if (kal.length === 1) return { ps: folk.filter((x) => kal.includes(x.name)), kalla: 'kalender' };
+    return { ps: [] };
+  }
+
+  /** Familjen, och namn i kalendern som inte är tillagda än (`ny:` + namnet, egen färg, kan läggas till). */
+  private folk(nya: string[] = []): Folk[] {
+    const kanda: Folk[] = this.people.map((x) => ({ id: x.id, name: x.name, color: x.color }));
+    const lediga = PERSON_COLORS.filter((c) => !kanda.some((k) => k.color === c));
+    const farger = lediga.length ? lediga : PERSON_COLORS;
+    return [...kanda, ...nya.filter((n) => !kanda.some((k) => k.name.toLowerCase() === n.toLowerCase())).map((n, i) => ({ id: `ny:${n}`, name: n, color: farger[i % farger.length], ny: true }))];
   }
 
   private calendar(now: Date) {
@@ -1672,7 +1690,7 @@ export class LocalBackend extends Backend {
         const key = calKey(e.title, e.time);
         if (seen.has(key)) continue;
         seen.add(key);
-        const { ps } = this.vemFor(e.title, this.p.vemTelefon?.[d + key], e.people);
+        const { ps } = this.vemFor(e.title, this.p.vemTelefon?.[d + key], e.cal, this.folk(this.p.planering?.plan.personer ?? []));
         phone.push({ time: e.time || 'Heldag', title: e.title, k: e.time || '00:00', color: ps[0]?.color, who: ps.map((x) => x.name).join(' och ') });
       }
       // Heldagar först, sedan i tidsordning.
@@ -2257,9 +2275,11 @@ export class LocalBackend extends Backend {
       case 'timer':
         this.p.timers = this.p.timers.filter((x) => x.id !== u.id);
         break;
-      case 'event':
-        this.p.events = this.p.events.filter((x) => x.id !== u.id);
+      case 'event': {
+        const serie = this.p.events.find((x) => x.id === u.id)?.serie;
+        this.p.events = this.p.events.filter((x) => x.id !== u.id && (!serie || x.serie !== serie));
         break;
+      }
       case 'device':
         this.p.devices = (this.p.devices ?? []).filter((x) => x.id !== u.id);
         break;
@@ -2751,37 +2771,58 @@ export class LocalBackend extends Backend {
   // ---- familjeplaneringen --------------------------------------------------
   /** Höjs när Claudes uppgift ändras, så att gamla planer görs om. */
   /** Panelens och telefonernas händelser de närmaste två veckorna, med namnen på dem det gäller. */
-  private planDagar(now: Date): PlanDag[] {
+  private planDagar(now: Date, nya: string[] = []): PlanDag[] {
     const fran = ymd(now);
     const till = ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 13));
     const inom = (d: string) => d >= fran && d <= till;
-    const own: PlanEvent[] = this.p.events.filter((e) => inom(e.date)).map((e) => {
-      const { ps, kalla } = this.vemFor(e.title, e.vem);
-      return { id: e.id, date: e.date, time: e.time === 'Heldag' ? '' : e.time, title: e.title, vem: ps.map((x) => x.name), vemIds: ps.map((x) => x.id), colors: ps.map((x) => x.color), ...(kalla ? { vemKalla: kalla } : {}), fran: 'panel', ...(e.end ? { end: e.end } : {}), ...(e.plats ? { plats: e.plats } : {}), ...(e.notering ? { notering: e.notering } : {}) };
-    });
+    type Rå = Omit<PlanEvent, 'vem'> & { valda?: string[] };
+    const own: Rå[] = this.p.events.filter((e) => inom(e.date)).map((e) => ({
+      id: e.id, date: e.date, time: e.time === 'Heldag' ? '' : e.time, title: e.title, fran: 'panel' as const,
+      ...(e.vem?.length ? { valda: e.vem } : {}), ...(e.end ? { end: e.end } : {}), ...(e.plats ? { plats: e.plats } : {}), ...(e.notering ? { notering: e.notering } : {}), ...(e.serie ? { serie: e.serie } : {}),
+    }));
     const seen = new Set(own.map((o) => o.date + calKey(o.title, o.time)));
-    const phone: PlanEvent[] = [];
+    const phone: Rå[] = [];
     for (const e of this.hemData?.kalender ?? []) {
       if (!inom(e.date)) continue;
       const time = !e.time || e.time === '00:00' ? '' : e.time;
       const k = e.date + calKey(e.title, time);
       if (seen.has(k)) continue;
       seen.add(k);
-      const { ps, kalla } = this.vemFor(e.title, this.p.vemTelefon?.[k], e.people);
-      phone.push({ date: e.date, time, title: e.title, vem: ps.map((x) => x.name), vemIds: ps.map((x) => x.id), colors: ps.map((x) => x.color), ...(kalla ? { vemKalla: kalla } : {}), nyckel: k, fran: 'telefon', ...(e.end && e.end !== '00:00' ? { end: e.end } : {}), ...(e.cal ? { kalender: e.cal } : {}) });
+      const valda = this.p.vemTelefon?.[k];
+      phone.push({ date: e.date, time, title: e.title, nyckel: k, fran: 'telefon', ...(valda?.length ? { valda } : {}), ...(e.end && e.end !== '00:00' && e.end !== '23:59' ? { end: e.end } : {}), ...(e.cal ? { kalender: e.cal } : {}) });
     }
-    return byggDagar(utanUtlandskaHelgdagar([...own, ...phone]), now, 14);
+    const alla = [...own, ...phone];
+    // Namn i kalendern som inte finns i familjen ("Sofia jobbar"): panelens egna fynd och Claudes.
+    const utan = byggDagar(alla.map((e) => ({ ...e, vem: [] })), now, 14);
+    const folk = this.folk([...new Set([...namnKandidater(utan, this.people.map((x) => x.name)), ...nya])]);
+    const med: PlanEvent[] = alla.map(({ valda, ...e }) => {
+      const { ps, kalla } = this.vemFor(e.title, valda, e.kalender, folk);
+      return { ...e, vem: ps.map((x) => x.name), vemIds: ps.map((x) => x.id), colors: ps.map((x) => x.color), ...(kalla ? { vemKalla: kalla } : {}) };
+    });
+    return byggDagar(utanUtlandskaHelgdagar(med), now, 14);
+  }
+
+  /** Namnen i kalendern som inte är tillagda i familjen, med färgerna de visas med. */
+  private nyaNamn(dagar: PlanDag[]): { namn: string; farg: string }[] {
+    const ids = new Set(dagar.flatMap((d) => d.events.flatMap((e) => e.vemIds ?? [])).filter((x) => x.startsWith('ny:')));
+    return dagar
+      .flatMap((d) => d.events.flatMap((e) => (e.vemIds ?? []).map((id, i) => ({ id, namn: e.vem[i], farg: e.colors?.[i] ?? '' }))))
+      .filter((x, i, a) => ids.has(x.id) && a.findIndex((y) => y.id === x.id) === i)
+      .map(({ namn, farg }) => ({ namn, farg }))
+      .sort((a, b) => a.namn.localeCompare(b.namn, 'sv'));
   }
 
   private planerar = false;
   private planeringVy(now: Date): Planering {
-    const rå = this.planDagar(now);
-    const nyckel = planNyckel(rå);
+    const nyckel = planNyckel(this.planDagar(now));
     const sparad = this.p.planering;
     // Panelens egen plan följer alltid kalendern; Claudes står kvar tills någon ber om en ny.
     const avClaude = sparad?.av === 'claude' && sparad.v === PLAN_V && sparad.at > now.getTime() - 3 * 86_400_000;
-    // Claudes kopplingar (händelser utan namn som tydligt gäller någon).
-    const dagar = avClaude ? medKopplingar(rå, sparad.plan.koppla, this.people.map((x) => ({ namn: x.name, id: x.id, farg: x.color }))) : rå;
+    // Med Claudes namn (personer i kalendern som inte är tillagda) och kopplingar (händelser utan namn som tydligt gäller någon).
+    const personer = avClaude ? (sparad.plan.personer ?? []) : [];
+    const rå = this.planDagar(now, personer);
+    const folk = this.folk([...personer, ...this.nyaNamn(rå).map((x) => x.namn)]);
+    const dagar = avClaude ? medKopplingar(rå, sparad.plan.koppla, folk.map((x) => ({ namn: x.name, id: x.id, farg: x.color }))) : rå;
     const enkel = enkelPlan(dagar, now);
     return {
       dagar,
@@ -2791,6 +2832,7 @@ export class LocalBackend extends Backend {
       arbetar: this.planerar,
       inaktuell: avClaude ? sparad.nyckel !== nyckel : false,
       claude: !!this.cfg.apiKey,
+      nya: this.nyaNamn(dagar),
       telefoner: this.people.map((x) => {
         const s = this.hemData?.synk.find((y) => y.person === x.id);
         return { namn: x.name, farg: x.color, at: s?.at ?? null, antal: s?.cal ?? 0 };
@@ -2801,6 +2843,8 @@ export class LocalBackend extends Backend {
   /** Claude tittar på två veckor och föreslår. Utan `tvinga` bara om kalendern ändrats (högst var tionde minut). */
   private async planera(now: Date, tvinga: boolean): Promise<void> {
     if (this.planerar || !this.cfg.apiKey) return;
+    // Inte innan telefonernas kalendrar har hämtats: då ser Claude bara panelens egna händelser.
+    if (!tvinga && !this.hemData) return;
     const dagar = this.planDagar(now);
     const nyckel = planNyckel(dagar);
     const s = this.p.planering;
@@ -3530,6 +3574,18 @@ export class LocalBackend extends Backend {
         for (const k of Object.keys(p.vemTelefon)) if (k.slice(0, 10) < gräns) delete p.vemTelefon[k];
       }),
     fragaPlan: (fraga) => this.fragaPlan(new Date(), fraga),
+    tolkaHandelse: async (text) => {
+      if (!this.cfg.apiKey) return null;
+      const now = new Date();
+      const fakta = `I dag är det ${now.toLocaleDateString('sv-SE', { weekday: 'long' })} ${ymd(now)}.\nFamiljen: ${this.people.map((x) => x.name).join(', ') || 'okänd'}.`;
+      diag('ny händelse', text.slice(0, 80));
+      try {
+        return await new ClaudeClient(this.cfg.apiKey, BRIEF_MODEL).nyHandelse(fakta, text.slice(0, 300));
+      } catch (e) {
+        diag('ny händelse fel', String(e).slice(0, 200));
+        return null;
+      }
+    },
     planBort: (i) =>
       this.mut((p) => {
         if (p.planering) p.planering.plan.punkter.splice(i, 1);
@@ -3602,12 +3658,30 @@ export class LocalBackend extends Backend {
     addEvent: (date, time, title, extra) =>
       this.mut((p) => {
         const vem = (extra?.vem ?? []).filter((v) => this.people.some((x) => x.id === v));
-        const e: StoredEvent = { id: id(), date, time, title: title.trim(), ...(extra?.end ? { end: extra.end } : {}), ...(extra?.plats ? { plats: extra.plats } : {}), ...(vem.length ? { vem } : {}), ...(extra?.notering ? { notering: extra.notering.slice(0, 300) } : {}) };
-        if (!e.title) return;
-        p.events.push(e);
-        this.log(`”${e.title}” lades in i kalendern.`, 'I panelen', { kind: 'event', id: e.id });
+        const bas = { title: title.trim(), ...(extra?.end ? { end: extra.end } : {}), ...(extra?.plats ? { plats: extra.plats } : {}), ...(vem.length ? { vem } : {}), ...(extra?.notering ? { notering: extra.notering.slice(0, 300) } : {}) };
+        if (!bas.title) return;
+        // Flera dagar (semester, resa): en heldag per dag med samma serie, högst 60 dagar.
+        const dagar: string[] = [date];
+        if (extra?.tillDatum && extra.tillDatum > date) {
+          const d = new Date(date + 'T12:00');
+          while (dagar.length < 60) {
+            d.setDate(d.getDate() + 1);
+            const x = ymd(d);
+            if (x > extra.tillDatum) break;
+            dagar.push(x);
+          }
+        }
+        const serie = dagar.length > 1 ? id() : undefined;
+        const nya: StoredEvent[] = dagar.map((dag) => ({ id: id(), date: dag, time: serie ? '' : time, ...bas, ...(serie ? { serie } : {}) }));
+        p.events.push(...nya);
+        const nar = serie ? ` ${date.slice(8)}/${Number(date.slice(5, 7))}–${dagar[dagar.length - 1].slice(8)}/${Number(dagar[dagar.length - 1].slice(5, 7))}` : '';
+        this.log(`”${bas.title}” lades in i kalendern${nar}.`, 'I panelen', { kind: 'event', id: nya[0].id });
       }),
-    removeEvent: (eid) => this.mut((p) => (p.events = p.events.filter((e) => e.id !== eid))),
+    removeEvent: (eid) =>
+      this.mut((p) => {
+        const serie = p.events.find((e) => e.id === eid)?.serie;
+        p.events = p.events.filter((e) => e.id !== eid && (!serie || e.serie !== serie));
+      }),
     setEventVem: (eid, vem) =>
       this.mut((p) => {
         const e = p.events.find((x) => x.id === eid);

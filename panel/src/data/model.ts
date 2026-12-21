@@ -1,5 +1,5 @@
 // Panelens datamodell. Både demoläget och Home Assistant-läget fyller i samma form,
-import type { Plan, PlanDag, PlanSvar } from './planering';
+import type { NyHandelse, Plan, PlanDag, PlanSvar } from './planering';
 // så vyerna vet inte varifrån datan kommer.
 
 import type { Device, DeviceKind, DeviceVia } from './devices';
@@ -220,6 +220,8 @@ export interface Planering {
   claude: boolean;
   /** Telefonernas kalendrar: när de senast synkade och hur många händelser de skickade. */
   telefoner: { namn: string; farg: string; at: number | null; antal: number }[];
+  /** Namn i kalendern som inte är tillagda i familjen än (visas med egen färg och kan läggas till). */
+  nya: { namn: string; farg: string }[];
 }
 
 export interface CalEvent {
@@ -531,13 +533,15 @@ export interface Actions {
   removeTimer?(id: string): void;
   addShop?(name: string): void;
   clearDoneShop?(): void;
-  addEvent?(date: string, time: string, title: string, extra?: { end?: string; plats?: string; vem?: string[]; notering?: string }): void;
+  addEvent?(date: string, time: string, title: string, extra?: { end?: string; plats?: string; vem?: string[]; notering?: string; tillDatum?: string }): void;
   /** Be Claude planera de närmaste två veckorna. `tvinga`: även om kalendern inte ändrats. */
   planera?(tvinga?: boolean): Promise<void>;
   /** Ta bort en av planens punkter (klar, eller inte intressant). */
   planBort?(index: number): void;
   /** Fråga Claude om kalendern. Svaret kan föreslå händelser, som läggs in med addEvent. */
   fragaPlan?(fraga: string): Promise<PlanSvar | null>;
+  /** Claude gör om en mening till en händelse (fyller i bladet; inget läggs in förrän någon trycker). */
+  tolkaHandelse?(text: string): Promise<NyHandelse | null>;
   /** Vilka i familjen en av panelens händelser gäller. */
   setEventVem?(id: string, vem: string[]): void;
   /** Vem en händelse från telefonen gäller (nyckeln från PlanEvent.nyckel). Tomt: tillbaka till det automatiska. */

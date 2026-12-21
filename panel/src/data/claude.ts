@@ -9,7 +9,7 @@
 // Claude vill göra visas som steg som familjen säger ja eller nej till.
 
 import Anthropic from '@anthropic-ai/sdk';
-import { FRAGA_UPPGIFT, PLAN_UPPGIFT, tolkaPlan, tolkaSvar, type Plan, type PlanSvar } from './planering';
+import { FRAGA_UPPGIFT, NY_UPPGIFT, PLAN_UPPGIFT, tolkaNy, tolkaPlan, tolkaSvar, type NyHandelse, type Plan, type PlanSvar } from './planering';
 import type { BetaContentBlock, BetaContentBlockParam, BetaMessageParam, BetaToolUnion, BetaMessage } from '@anthropic-ai/sdk/resources/beta/messages/messages';
 
 export interface ToolCall {
@@ -520,6 +520,12 @@ export class ClaudeClient {
   async fragaPlan(fakta: string, fraga: string): Promise<PlanSvar | null> {
     const res = await this.create('Familjens kalender, från panelen (det enda du vet):\n' + fakta, [{ role: 'user', content: `${FRAGA_UPPGIFT}\n\nFrågan: ${fraga}` }], undefined, 1200);
     return tolkaSvar(textOf(res.content));
+  }
+
+  /** En mening ("semester Erik 28 dec–3 jan") som en händelse att lägga in. */
+  async nyHandelse(fakta: string, text: string): Promise<NyHandelse | null> {
+    const res = await this.create(fakta, [{ role: 'user', content: `${NY_UPPGIFT}\n\nMeningen: ${text}` }], undefined, 400);
+    return tolkaNy(textOf(res.content));
   }
 
   /** Veckans sammanfattning till familjen, bara från panelens siffror. */

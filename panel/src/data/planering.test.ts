@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { block, byggDagar, heldagsband, dagNamn, enkelPlan, helgdagar, utanUtlandskaHelgdagar, krockar, medKopplingar, namnITitel, planFakta, planNyckel, punktensHandelser, rubrikFor, timmar, tolkaPlan, tolkaSvar, type PlanEvent } from './planering';
+import { block, byggDagar, heldagsband, dagNamn, enkelPlan, helgdagar, utanUtlandskaHelgdagar, krockar, medKopplingar, namnITitel, namnKandidater, planFakta, planNyckel, punktensHandelser, rubrikFor, timmar, tolkaPlan, tolkaSvar, type PlanEvent } from './planering';
 
 const nu = new Date(2026, 11, 21, 9, 0); // måndag 21/12
 const ev = (date: string, time: string, title: string, vem: string[] = [], extra: Partial<PlanEvent> = {}): PlanEvent => ({ date, time, title, vem, fran: 'panel', ...extra });
@@ -187,5 +187,16 @@ describe('rubriker och frågor', () => {
     expect(s?.svar).toBe('Söndag 13–16 är alla lediga.');
     expect(s?.handelser).toEqual([{ datum: '2026-12-27', tid: '13:00', slut: '16:00', titel: 'Pulka', vem: [] }]);
     expect(tolkaSvar('Bara text')?.handelser).toEqual([]);
+  });
+});
+
+describe('namn som inte finns i familjen', () => {
+  it('hittar förnamn i titlarna', () => {
+    const d = [
+      { date: '2026-12-22', events: [ev('2026-12-22', '', 'Julavslutning (Klassen)'), ev('2026-12-22', '', 'Hjalmar idrott'), ev('2026-12-22', '08:30', 'Sofia jobbar')] },
+      { date: '2026-12-23', events: [ev('2026-12-23', '', 'Hjalmar idrott'), ev('2026-12-23', '09:00', 'Sofia jobbar'), ev('2026-12-23', '13:00', 'Arbetsterapeut. Hjalmar och Harry'), ev('2026-12-23', '15:00', 'Zoom möte inredningskurser')] },
+      { date: '2026-12-25', events: [ev('2026-12-25', '', 'Christmas Day', [], { kalender: 'Helgdagar i Italien' }), ev('2026-12-25', '10:15', 'Erik jobbar')] },
+    ];
+    expect(namnKandidater(d, ['Erik'])).toEqual(['Harry', 'Hjalmar', 'Sofia']);
   });
 });
