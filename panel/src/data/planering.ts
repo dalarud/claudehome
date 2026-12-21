@@ -28,6 +28,12 @@ export interface PlanEvent {
   nyckel?: string;
   /** Flera dagar i rad som lagts in tillsammans (tas bort tillsammans). */
   serie?: string;
+  /** Serien upprepas varje vecka (annars: dagar i rad). */
+  upprepa?: 'vecka';
+  /** Hela seriens första och sista dag och antal (även utanför de två veckorna). */
+  serieFran?: string;
+  serieTill?: string;
+  serieAntal?: number;
 }
 
 /**
@@ -232,7 +238,8 @@ export function enkelPlan(dagar: PlanDag[], nu: Date): Plan {
 }
 
 /** Faktan Claude får: dagarna, krockarna och familjen. */
-export function planFakta(dagar: PlanDag[], nu: Date, familj: string[]): string {
+export function planFakta(dagar: PlanDag[], nu: Date, familj: string[], medRef = false): string {
+  let ref = 0;
   const rader: string[] = [`I dag är det ${dagNamn(ymd(nu), nu)} ${ymd(nu)}, klockan ${String(nu.getHours()).padStart(2, '0')}:${String(nu.getMinutes()).padStart(2, '0')}.`];
   if (familj.length) rader.push(`Familjen: ${familj.join(', ')}.`);
   rader.push('Kalendern (vem: tomt betyder hela familjen):');
@@ -242,7 +249,7 @@ export function planFakta(dagar: PlanDag[], nu: Date, familj: string[]): string 
     rader.push(`${d.date} (${dagNamn(d.date, nu)})${hd.length ? ` [helgdag: ${hd.join(', ')}]` : ''}:${ev.length ? '' : ' inget inbokat'}`);
     for (const e of ev)
       rader.push(
-        `  - ${e.time ? `${e.time}${e.end ? `–${e.end}` : ''}` : 'heldag'} ${e.title}${e.vem.length ? ` [${e.vem.join(', ')}]` : ''}${e.plats ? ` @ ${e.plats}` : ''}${e.notering ? ` (kom ihåg: ${e.notering})` : ''}`,
+        `  - ${medRef ? `#${++ref} ` : ''}${e.time ? `${e.time}${e.end ? `–${e.end}` : ''}` : 'heldag'} ${e.title}${e.vem.length ? ` [${e.vem.join(', ')}]` : ''}${e.plats ? ` @ ${e.plats}` : ''}${e.notering ? ` (kom ihåg: ${e.notering})` : ''}${medRef && e.fran === 'telefon' ? ' (telefon)' : ''}`,
       );
   }
   const k = dagar.flatMap(krockar);
@@ -251,6 +258,11 @@ export function planFakta(dagar: PlanDag[], nu: Date, familj: string[]): string 
     for (const x of k) rader.push(`  - ${x.date}: ${x.a.title} ${x.a.time} och ${x.b.title} ${x.b.time}${x.vem.length ? ` (${x.vem.join(', ')})` : ''}`);
   }
   return rader.join('\n');
+}
+
+/** Händelserna i samma ordning som numren (#1, #2 …) i `planFakta(…, true)`. */
+export function refHandelser(dagar: PlanDag[]): PlanEvent[] {
+  return dagar.flatMap((d) => d.events.filter((e) => !arHelgdag(e)));
 }
 
 export const PLAN_UPPGIFT = `Du hjälper familjen att planera de närmaste två veckorna. Svara ENDAST med JSON:
@@ -557,13 +569,27 @@ export interface PlanSvar {
   svar: string;
   /** Händelser Claude föreslår; läggs in först när någon trycker. */
   handelser: { datum: string; tid: string; slut?: string; titel: string; vem: string[] }[];
+  /** Ändringar familjen bett om; görs först när någon trycker. */
+  andringar: Andring[];
+}
+
+/** En ändring Claude föreslår i kalendern: ta bort eller flytta en händelse (nummer ur fakta). */
+export interface Andring {
+  ref: number;
+  gor: 'ta bort' | 'flytta';
+  datum?: string;
+  tid?: string;
+  slut?: string;
+  /** Fylls i av panelen: händelsen numret pekar på. */
+  event?: PlanEvent;
 }
 
 export const FRAGA_UPPGIFT = `Svara på familjens fråga om kalendern. Svara ENDAST med JSON:
-{"svar": "två till fyra korta meningar, konkret: vilken dag, tid och vem", "handelser": [{"datum": "ÅÅÅÅ-MM-DD", "tid": "HH:MM", "slut": "HH:MM", "titel": "...", "vem": ["namn"]}]}
+{"svar": "två till fyra korta meningar, konkret: vilken dag, tid och vem", "handelser": [{"datum": "ÅÅÅÅ-MM-DD", "tid": "HH:MM", "slut": "HH:MM", "titel": "...", "vem": ["namn"]}], "andringar": [{"ref": 3, "gor": "ta bort|flytta", "datum": "ÅÅÅÅ-MM-DD", "tid": "HH:MM", "slut": "HH:MM"}]}
 Regler:
 - Bygg bara på kalendern i fakta. Hitta inte på tider eller personer. Säg det om något inte går att veta.
 - "handelser": bara när frågan ber om att planera in något och du föreslår en konkret tid som är ledig. Högst tre. Annars [].
+- "andringar": bara när familjen ber om att ta bort, stryka, ställa in eller flytta något. "ref" är numret (#) framför händelsen i fakta. "flytta": ny dag och tid (behåll längden om inget annat sägs). Ta med alla händelser som frågan gäller ("alla zoommöten"), högst tio. Säg i "svar" vad du föreslår; inget ändras förrän familjen trycker. Händelser märkta (telefon) kan inte flyttas härifrån, bara döljas på panelen: föreslå då "ta bort" och säg att de finns kvar i telefonen. Annars [].
 - Svenska, vardagligt, utan hälsning.`;
 
 /** Claudes svar på en fråga om kalendern, eller null. */
@@ -571,7 +597,7 @@ export function tolkaSvar(text: string): PlanSvar | null {
   const j = forstaJson(text);
   if (!j || typeof j !== 'object') {
     const t = text.trim();
-    return t ? { svar: t.slice(0, 800), handelser: [] } : null;
+    return t ? { svar: t.slice(0, 800), handelser: [], andringar: [] } : null;
   }
   const o = j as Record<string, unknown>;
   const svar = str(o.svar, 800);
@@ -587,7 +613,33 @@ export function tolkaSvar(text: string): PlanSvar | null {
     const vem = Array.isArray(x.vem) ? x.vem.map((v) => str(v, 40)).filter((v): v is string => !!v) : [];
     handelser.push({ datum: x.datum, tid, ...(slut ? { slut } : {}), titel, vem });
   }
-  return { svar, handelser };
+  const andringar: Andring[] = [];
+  for (const a of Array.isArray(o.andringar) ? o.andringar.slice(0, 10) : []) {
+    if (!a || typeof a !== 'object') continue;
+    const x = a as Record<string, unknown>;
+    const ref = typeof x.ref === 'number' ? x.ref : typeof x.ref === 'string' ? Number(x.ref.replace('#', '')) : NaN;
+    const gor = x.gor === 'flytta' ? 'flytta' : x.gor === 'ta bort' || x.gor === 'tabort' || x.gor === 'ta_bort' ? 'ta bort' : null;
+    if (!Number.isInteger(ref) || ref < 1 || !gor || andringar.some((y) => y.ref === ref)) continue;
+    if (gor === 'flytta') {
+      if (typeof x.datum !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(x.datum)) continue;
+      const tid = typeof x.tid === 'string' && /^\d{1,2}:\d{2}$/.test(x.tid) ? x.tid.padStart(5, '0') : '';
+      const slut = tid && typeof x.slut === 'string' && /^\d{1,2}:\d{2}$/.test(x.slut) ? x.slut.padStart(5, '0') : undefined;
+      andringar.push({ ref, gor, datum: x.datum, tid, ...(slut ? { slut } : {}) });
+    } else andringar.push({ ref, gor });
+  }
+  return { svar, handelser, andringar };
+}
+
+/** Koppla Claudes nummer till händelserna. Nummer som inte finns tas bort. */
+export function medHandelser(andringar: Andring[], dagar: PlanDag[]): Andring[] {
+  const lista = refHandelser(dagar);
+  return andringar.flatMap((a) => {
+    const e = lista[a.ref - 1];
+    if (!e) return [];
+    // Telefonens händelser kan bara döljas, och panelens heldagsserier flyttas inte en dag i taget.
+    if (a.gor === 'flytta' && (e.fran === 'telefon' || !e.id || e.serie)) return [];
+    return [{ ...a, event: e }];
+  });
 }
 
 /** Ord som ser ut som namn men inte är det (stor bokstav först i en titel). */
@@ -639,13 +691,16 @@ export interface NyHandelse {
   tid: string;
   slut?: string;
   vem: string[];
+  /** Varje vecka från datum till tillDatum ("fotboll varje måndag till mars"). */
+  upprepa?: 'vecka';
 }
 
 export const NY_UPPGIFT = `Gör om familjens mening till en kalenderhändelse. Svara ENDAST med JSON:
-{"titel": "kort titel utan datum och tid", "datum": "ÅÅÅÅ-MM-DD", "tillDatum": "ÅÅÅÅ-MM-DD eller tom", "tid": "HH:MM eller tom för hela dagen", "slut": "HH:MM eller tom", "vem": ["namn"]}
+{"titel": "kort titel utan datum och tid", "datum": "ÅÅÅÅ-MM-DD", "tillDatum": "ÅÅÅÅ-MM-DD eller tom", "tid": "HH:MM eller tom för hela dagen", "slut": "HH:MM eller tom", "vem": ["namn"], "upprepa": "vecka eller tom"}
 Regler:
 - Räkna datum från dagens datum i fakta. "på tisdag" är nästa tisdag, "i helgen" lördag.
 - Flera dagar (t.ex. "semester 28 dec till 3 jan"): datum och tillDatum, ingen tid.
+- Återkommande ("varje måndag", "tisdagar kl 18 till påsk"): "upprepa": "vecka", "datum" är första gången och "tillDatum" sista gången (högst ett år fram; står inget slut, tio veckor fram). Tiden gäller varje gång.
 - "vem": bara namn ur familjen i fakta som nämns. Annars [].
 - Titeln på svenska med stor bokstav, utan namnen om de står i "vem" (t.ex. "Fotboll", inte "Alma fotboll").`;
 
@@ -661,7 +716,8 @@ export function tolkaNy(text: string): NyHandelse | null {
   if (!titel || !datum) return null;
   const till = dag(o.tillDatum);
   const vem = Array.isArray(o.vem) ? o.vem.map((v) => str(v, 40)).filter((v): v is string => !!v) : [];
-  const t = till && till > datum ? '' : tid(o.tid);
+  const vecka = o.upprepa === 'vecka' && !!till && till > datum;
+  const t = till && till > datum && !vecka ? '' : tid(o.tid);
   const slut = t ? tid(o.slut) : '';
-  return { titel, datum, ...(till && till > datum ? { tillDatum: till } : {}), tid: t, ...(slut ? { slut } : {}), vem };
+  return { titel, datum, ...(till && till > datum ? { tillDatum: till } : {}), tid: t, ...(slut ? { slut } : {}), vem, ...(vecka ? { upprepa: 'vecka' as const } : {}) };
 }

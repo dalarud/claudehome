@@ -236,6 +236,31 @@ describe('fristående läge', () => {
     b.stop();
   });
 
+  it('serier: varje vecka, ta bort en, framåt, ändra och ångra', async () => {
+    const { b } = await boot();
+    const lagrat = () => JSON.parse(localStorage.getItem('claude-home-local')!).events as { id: string; date: string; time: string; title: string; serie?: string }[];
+    b.actions.addEvent!('2026-12-16', '17:00', 'Fotboll', { end: '18:00', tillDatum: '2027-01-13', varjeVecka: true });
+    let ev = lagrat();
+    expect(ev.map((e) => e.date)).toEqual(['2026-12-16', '2026-12-23', '2026-12-30', '2027-01-06', '2027-01-13']);
+    expect(new Set(ev.map((e) => e.serie)).size).toBe(1);
+    expect(ev.every((e) => e.time === '17:00')).toBe(true);
+    // En gång bort, sedan ångra.
+    const lid = b.actions.removeEvent!(ev[1].id, 'en') as string;
+    expect(lagrat()).toHaveLength(4);
+    b.actions.undo(lid);
+    expect(lagrat()).toHaveLength(5);
+    // Från och med 30/12.
+    ev = lagrat().sort((x, y) => x.date.localeCompare(y.date));
+    b.actions.removeEvent!(ev[2].id, 'framat');
+    expect(lagrat().map((e) => e.date).sort()).toEqual(['2026-12-16', '2026-12-23']);
+    // Ändra serien: ny tid för alla gångerna, och ångra.
+    const lid2 = b.actions.updateEvent!(lagrat()[0].id, { date: '2026-12-16', time: '18:00', title: 'Fotboll', tillDatum: '2026-12-23', varjeVecka: true }) as string;
+    expect(lagrat().map((e) => e.time)).toEqual(['18:00', '18:00']);
+    b.actions.undo(lid2);
+    expect(lagrat().map((e) => e.time)).toEqual(['17:00', '17:00']);
+    b.stop();
+  });
+
   it('larmet kräver en vald kod', async () => {
     const { b } = await boot();
     expect(await b.actions.setAlarm('armed_night', '1234')).toBe(false);

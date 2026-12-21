@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { block, byggDagar, heldagsband, dagNamn, enkelPlan, helgdagar, utanUtlandskaHelgdagar, krockar, medKopplingar, namnITitel, namnKandidater, planFakta, planNyckel, punktensHandelser, rubrikFor, timmar, tolkaPlan, tolkaSvar, type PlanEvent } from './planering';
+import { block, byggDagar, heldagsband, dagNamn, enkelPlan, helgdagar, utanUtlandskaHelgdagar, krockar, medKopplingar, namnITitel, namnKandidater, medHandelser, planFakta, planNyckel, punktensHandelser, rubrikFor, timmar, tolkaNy, tolkaPlan, tolkaSvar, type PlanEvent } from './planering';
 
 const nu = new Date(2026, 11, 21, 9, 0); // måndag 21/12
 const ev = (date: string, time: string, title: string, vem: string[] = [], extra: Partial<PlanEvent> = {}): PlanEvent => ({ date, time, title, vem, fran: 'panel', ...extra });
@@ -187,6 +187,20 @@ describe('rubriker och frågor', () => {
     expect(s?.svar).toBe('Söndag 13–16 är alla lediga.');
     expect(s?.handelser).toEqual([{ datum: '2026-12-27', tid: '13:00', slut: '16:00', titel: 'Pulka', vem: [] }]);
     expect(tolkaSvar('Bara text')?.handelser).toEqual([]);
+  });
+  it('läser Claudes ändringar och kopplar numren till händelserna', () => {
+    const d = [{ date: '2026-12-22', events: [ev('2026-12-22', '10:00', 'Zoom möte', [], { fran: 'telefon', nyckel: 'k1' }), ev('2026-12-22', '14:00', 'Tandläkaren', [], { id: 'p1', end: '15:00' })] }];
+    expect(planFakta(d, new Date('2026-12-21T08:00'), [], true)).toContain('#2 14:00–15:00 Tandläkaren');
+    const s = tolkaSvar('{"svar":"Ok.","handelser":[],"andringar":[{"ref":1,"gor":"ta bort"},{"ref":"#2","gor":"flytta","datum":"2026-12-24","tid":"9:00"},{"ref":1,"gor":"flytta","datum":"2026-12-24"},{"ref":9,"gor":"ta bort"},{"ref":2,"gor":"radera"}]}');
+    expect(s?.andringar).toEqual([{ ref: 1, gor: 'ta bort' }, { ref: 2, gor: 'flytta', datum: '2026-12-24', tid: '09:00' }, { ref: 9, gor: 'ta bort' }]);
+    const m = medHandelser(s!.andringar, d);
+    expect(m.map((x) => x.event?.title)).toEqual(['Zoom möte', 'Tandläkaren']);
+    // Telefonens händelser kan inte flyttas härifrån.
+    expect(medHandelser([{ ref: 1, gor: 'flytta', datum: '2026-12-24', tid: '' }], d)).toEqual([]);
+  });
+  it('tolkar återkommande händelser', () => {
+    expect(tolkaNy('{"titel":"Fotboll","datum":"2026-12-28","tillDatum":"2027-03-01","tid":"17:00","slut":"18:30","vem":["Alma"],"upprepa":"vecka"}')).toEqual({ titel: 'Fotboll', datum: '2026-12-28', tillDatum: '2027-03-01', tid: '17:00', slut: '18:30', vem: ['Alma'], upprepa: 'vecka' });
+    expect(tolkaNy('{"titel":"Semester","datum":"2026-12-28","tillDatum":"2027-01-03","tid":"10:00","vem":[]}')?.tid).toBe('');
   });
 });
 

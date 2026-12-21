@@ -533,7 +533,12 @@ export interface Actions {
   removeTimer?(id: string): void;
   addShop?(name: string): void;
   clearDoneShop?(): void;
-  addEvent?(date: string, time: string, title: string, extra?: { end?: string; plats?: string; vem?: string[]; notering?: string; tillDatum?: string }): void;
+  /** tillDatum: flera dagar i rad, eller med varjeVecka sista gången en återkommande händelse. */
+  addEvent?(date: string, time: string, title: string, extra?: { end?: string; plats?: string; vem?: string[]; notering?: string; tillDatum?: string; varjeVecka?: boolean }): void;
+  /** Ändra en av panelens händelser (en serie ändras som helhet). Returnerar Dagbokens post (för Ångra). */
+  updateEvent?(id: string, ny: { date: string; time: string; title: string; end?: string; vem?: string[]; tillDatum?: string; varjeVecka?: boolean }): string | void;
+  /** Dölj en av telefonens händelser på panelen (den finns kvar i telefonen). Returnerar Dagbokens post. */
+  doljHandelse?(nyckel: string, titel: string): string | void;
   /** Be Claude planera de närmaste två veckorna. `tvinga`: även om kalendern inte ändrats. */
   planera?(tvinga?: boolean): Promise<void>;
   /** Ta bort en av planens punkter (klar, eller inte intressant). */
@@ -546,7 +551,8 @@ export interface Actions {
   setEventVem?(id: string, vem: string[]): void;
   /** Vem en händelse från telefonen gäller (nyckeln från PlanEvent.nyckel). Tomt: tillbaka till det automatiska. */
   setTelefonVem?(nyckel: string, vem: string[]): void;
-  removeEvent?(id: string): void;
+  /** Ta bort en av panelens händelser: bara den, den och de som kommer efter i serien, eller hela serien (standard). Returnerar Dagbokens post. */
+  removeEvent?(id: string, omfang?: 'en' | 'framat' | 'alla'): string | void;
   refresh?(): void;
   /** Sätt larmkod första gången (fristående läge). */
   setAlarmCode?(oldCode: string, newCode: string): Promise<boolean>;

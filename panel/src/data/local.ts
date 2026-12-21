@@ -46,7 +46,7 @@ import type {
   Actions, AlarmMode, AlarmState, CalEvent, DeviceView, HeatPlan, HomeState, JournalEntry, Machine, MusicInfo, Permission, Room, ShopItem, Usage,
   DefaInfo, SmartThingsInfo, SourceStatus, KiaInfo, PersonView, Planering,
 } from './model';
-import { byggDagar, enkelPlan, medKopplingar, namnITitel, namnKandidater, type VemKalla, spann, utanUtlandskaHelgdagar, planFakta, planNyckel, type Plan as FamiljePlan, type PlanDag, type PlanEvent, type PlanSvar } from './planering';
+import { byggDagar, enkelPlan, medHandelser, medKopplingar, namnITitel, namnKandidater, type VemKalla, spann, utanUtlandskaHelgdagar, planFakta, planNyckel, type Plan as FamiljePlan, type PlanDag, type PlanEvent, type PlanSvar } from './planering';
 
 /** En person i planeringen: i familjen, eller ett namn i kalendern som inte är tillagt (`ny`). */
 type Folk = { id: string; name: string; color: string; ny?: boolean };
@@ -120,6 +120,9 @@ type Undo =
   | { kind: 'shop'; ids: string[] }
   | { kind: 'timer'; id: string }
   | { kind: 'event'; id: string }
+  /** Ta bort eller ändra: lägg tillbaka de gamla, ta bort de nya. */
+  | { kind: 'eventAter'; events: StoredEvent[]; bort: string[] }
+  | { kind: 'visa'; nyckel: string }
   | { kind: 'device'; id: string }
   | { kind: 'rutin'; id: string }
   | { kind: 'knapp'; deviceId: string; key: string }
@@ -157,6 +160,8 @@ interface StoredEvent {
   notering?: string;
   /** Flera dagar i rad (t.ex. semester): samma id på alla dagarna, som tas bort tillsammans. */
   serie?: string;
+  /** Serien är samma tid varje vecka. */
+  upprepa?: 'vecka';
 }
 
 /** Spotify ser bara högtalare som nyligen använts. Så väcker man en. */
@@ -248,6 +253,8 @@ interface Persisted {
   planering?: { nyckel: string; at: number; plan: FamiljePlan; av: 'claude' | 'panel'; v?: number };
   /** Vem telefonernas händelser gäller, när någon valt i panelen (datum + titel + tid → personer). */
   vemTelefon?: Record<string, string[]>;
+  /** Telefonens händelser som dolts på panelen (datum + titel + tid → när). */
+  dolda?: Record<string, number>;
 }
 
 const ROOMS: { key: string; name: string; lamps: string; rule?: string }[] = [
@@ -1688,7 +1695,7 @@ export class LocalBackend extends Backend {
       for (const e of phoneAll) {
         // Samma händelse från flera kalendrar (t.ex. "Fjärde söndagen i advent" och "Fjärde advent"): en gång.
         const key = calKey(e.title, e.time);
-        if (seen.has(key)) continue;
+        if (seen.has(key) || this.p.dolda?.[d + key]) continue;
         seen.add(key);
         const { ps } = this.vemFor(e.title, this.p.vemTelefon?.[d + key], e.cal, this.folk(this.p.planering?.plan.personer ?? []));
         phone.push({ time: e.time || 'Heldag', title: e.title, k: e.time || '00:00', color: ps[0]?.color, who: ps.map((x) => x.name).join(' och ') });
@@ -2280,6 +2287,12 @@ export class LocalBackend extends Backend {
         this.p.events = this.p.events.filter((x) => x.id !== u.id && (!serie || x.serie !== serie));
         break;
       }
+      case 'eventAter':
+        this.p.events = [...this.p.events.filter((x) => !u.bort.includes(x.id)), ...u.events.filter((x) => !this.p.events.some((y) => y.id === x.id))];
+        break;
+      case 'visa':
+        if (this.p.dolda) delete this.p.dolda[u.nyckel];
+        break;
       case 'device':
         this.p.devices = (this.p.devices ?? []).filter((x) => x.id !== u.id);
         break;
@@ -2770,6 +2783,42 @@ export class LocalBackend extends Backend {
 
   // ---- familjeplaneringen --------------------------------------------------
   /** Höjs när Claudes uppgift ändras, så att gamla planer görs om. */
+  /**
+   * Händelser att lägga in: en, flera dagar i rad (heldagar, t.ex. semester, högst 60)
+   * eller samma tid varje vecka till tillDatum (högst 52 gånger). En serie får ett gemensamt id.
+   */
+  private skapaHandelser(date: string, time: string, title: string, extra?: { end?: string; plats?: string; vem?: string[]; notering?: string; tillDatum?: string; varjeVecka?: boolean }): StoredEvent[] {
+    const vem = (extra?.vem ?? []).filter((v) => this.people.some((x) => x.id === v));
+    const bas = { title: title.trim(), ...(extra?.end ? { end: extra.end } : {}), ...(extra?.plats ? { plats: extra.plats } : {}), ...(vem.length ? { vem } : {}), ...(extra?.notering ? { notering: extra.notering.slice(0, 300) } : {}) };
+    if (!bas.title || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return [];
+    const vecka = !!extra?.varjeVecka;
+    const dagar: string[] = [date];
+    if (extra?.tillDatum && extra.tillDatum > date) {
+      const d = new Date(date + 'T12:00');
+      while (dagar.length < (vecka ? 52 : 60)) {
+        d.setDate(d.getDate() + (vecka ? 7 : 1));
+        const x = ymd(d);
+        if (x > extra.tillDatum) break;
+        dagar.push(x);
+      }
+    }
+    const serie = dagar.length > 1 ? id() : undefined;
+    return dagar.map((dag) => ({ id: id(), date: dag, time: serie && !vecka ? '' : time, ...bas, ...(serie ? { serie } : {}), ...(serie && vecka ? { upprepa: 'vecka' as const } : {}) }));
+  }
+
+  private serieInfo(e: StoredEvent): { serie?: string; serieFran?: string; serieTill?: string; serieAntal?: number } {
+    if (!e.serie) return {};
+    const alla = this.p.events.filter((x) => x.serie === e.serie).map((x) => x.date).sort();
+    return { serie: e.serie, serieFran: alla[0], serieTill: alla[alla.length - 1], serieAntal: alla.length };
+  }
+
+  private serieText(nya: StoredEvent[]): string {
+    if (nya.length < 2) return '';
+    const f = (d: string) => `${Number(d.slice(8))}/${Number(d.slice(5, 7))}`;
+    const sista = nya[nya.length - 1].date;
+    return nya[0].upprepa ? `, varje vecka ${f(nya[0].date)}–${f(sista)} (${nya.length} gånger)` : ` ${f(nya[0].date)}–${f(sista)}`;
+  }
+
   /** Panelens och telefonernas händelser de närmaste två veckorna, med namnen på dem det gäller. */
   private planDagar(now: Date, nya: string[] = []): PlanDag[] {
     const fran = ymd(now);
@@ -2778,7 +2827,7 @@ export class LocalBackend extends Backend {
     type Rå = Omit<PlanEvent, 'vem'> & { valda?: string[] };
     const own: Rå[] = this.p.events.filter((e) => inom(e.date)).map((e) => ({
       id: e.id, date: e.date, time: e.time === 'Heldag' ? '' : e.time, title: e.title, fran: 'panel' as const,
-      ...(e.vem?.length ? { valda: e.vem } : {}), ...(e.end ? { end: e.end } : {}), ...(e.plats ? { plats: e.plats } : {}), ...(e.notering ? { notering: e.notering } : {}), ...(e.serie ? { serie: e.serie } : {}),
+      ...(e.vem?.length ? { valda: e.vem } : {}), ...(e.end ? { end: e.end } : {}), ...(e.plats ? { plats: e.plats } : {}), ...(e.notering ? { notering: e.notering } : {}), ...(e.upprepa ? { upprepa: e.upprepa } : {}), ...this.serieInfo(e),
     }));
     const seen = new Set(own.map((o) => o.date + calKey(o.title, o.time)));
     const phone: Rå[] = [];
@@ -2786,7 +2835,7 @@ export class LocalBackend extends Backend {
       if (!inom(e.date)) continue;
       const time = !e.time || e.time === '00:00' ? '' : e.time;
       const k = e.date + calKey(e.title, time);
-      if (seen.has(k)) continue;
+      if (seen.has(k) || this.p.dolda?.[k]) continue;
       seen.add(k);
       const valda = this.p.vemTelefon?.[k];
       phone.push({ date: e.date, time, title: e.title, nyckel: k, fran: 'telefon', ...(valda?.length ? { valda } : {}), ...(e.end && e.end !== '00:00' && e.end !== '23:59' ? { end: e.end } : {}), ...(e.cal ? { kalender: e.cal } : {}) });
@@ -2877,8 +2926,9 @@ export class LocalBackend extends Backend {
     const dagar = this.planeringVy(now).dagar;
     diag('planfråga', fraga.slice(0, 80));
     try {
-      const svar = await new ClaudeClient(this.cfg.apiKey, BRIEF_MODEL).fragaPlan(planFakta(dagar, now, this.people.map((x) => x.name)), fraga.slice(0, 300));
-      diag('planfråga svar', svar ? `${svar.svar.length} tecken · ${svar.handelser.length} förslag` : 'kunde inte läsas');
+      const svar = await new ClaudeClient(this.cfg.apiKey, BRIEF_MODEL).fragaPlan(planFakta(dagar, now, this.people.map((x) => x.name), true), fraga.slice(0, 300));
+      if (svar) svar.andringar = medHandelser(svar.andringar, dagar);
+      diag('planfråga svar', svar ? `${svar.svar.length} tecken · ${svar.handelser.length} förslag · ${svar.andringar.length} ändringar` : 'kunde inte läsas');
       return svar;
     } catch (e) {
       diag('planfråga fel', String(e).slice(0, 200));
@@ -3657,31 +3707,43 @@ export class LocalBackend extends Backend {
     clearDoneShop: () => this.mut((p) => (p.shopping = p.shopping.filter((x) => !x.done))),
     addEvent: (date, time, title, extra) =>
       this.mut((p) => {
-        const vem = (extra?.vem ?? []).filter((v) => this.people.some((x) => x.id === v));
-        const bas = { title: title.trim(), ...(extra?.end ? { end: extra.end } : {}), ...(extra?.plats ? { plats: extra.plats } : {}), ...(vem.length ? { vem } : {}), ...(extra?.notering ? { notering: extra.notering.slice(0, 300) } : {}) };
-        if (!bas.title) return;
-        // Flera dagar (semester, resa): en heldag per dag med samma serie, högst 60 dagar.
-        const dagar: string[] = [date];
-        if (extra?.tillDatum && extra.tillDatum > date) {
-          const d = new Date(date + 'T12:00');
-          while (dagar.length < 60) {
-            d.setDate(d.getDate() + 1);
-            const x = ymd(d);
-            if (x > extra.tillDatum) break;
-            dagar.push(x);
-          }
-        }
-        const serie = dagar.length > 1 ? id() : undefined;
-        const nya: StoredEvent[] = dagar.map((dag) => ({ id: id(), date: dag, time: serie ? '' : time, ...bas, ...(serie ? { serie } : {}) }));
+        const nya = this.skapaHandelser(date, time, title, extra);
+        if (!nya.length) return;
         p.events.push(...nya);
-        const nar = serie ? ` ${date.slice(8)}/${Number(date.slice(5, 7))}–${dagar[dagar.length - 1].slice(8)}/${Number(dagar[dagar.length - 1].slice(5, 7))}` : '';
-        this.log(`”${bas.title}” lades in i kalendern${nar}.`, 'I panelen', { kind: 'event', id: nya[0].id });
+        this.log(`”${nya[0].title}” lades in i kalendern${this.serieText(nya)}.`, 'I panelen', { kind: 'event', id: nya[0].id });
       }),
-    removeEvent: (eid) =>
-      this.mut((p) => {
-        const serie = p.events.find((e) => e.id === eid)?.serie;
-        p.events = p.events.filter((e) => e.id !== eid && (!serie || e.serie !== serie));
-      }),
+    updateEvent: (eid, ny) => {
+      const gammal = this.p.events.find((e) => e.id === eid);
+      if (!gammal) return;
+      const gamla = gammal.serie ? this.p.events.filter((e) => e.serie === gammal.serie) : [gammal];
+      const nya = this.skapaHandelser(ny.date, ny.time, ny.title, { end: ny.end, vem: ny.vem, tillDatum: ny.tillDatum, varjeVecka: ny.varjeVecka, plats: gammal.plats, notering: gammal.notering });
+      if (!nya.length) return;
+      this.p.events = [...this.p.events.filter((e) => !gamla.includes(e)), ...nya];
+      const lid = this.log(`”${nya[0].title}” ändrades i kalendern${this.serieText(nya)}.`, 'I panelen', { kind: 'eventAter', events: gamla, bort: nya.map((e) => e.id) });
+      this.save();
+      this.refreshState();
+      return lid;
+    },
+    removeEvent: (eid, omfang = 'alla') => {
+      const e = this.p.events.find((x) => x.id === eid);
+      if (!e) return;
+      const bort = !e.serie || omfang === 'en' ? [e] : this.p.events.filter((x) => x.serie === e.serie && (omfang === 'alla' || x.date >= e.date));
+      this.p.events = this.p.events.filter((x) => !bort.includes(x));
+      const antal = bort.length > 1 ? ` (${bort.length} ${e.upprepa ? 'gånger' : 'dagar'})` : e.serie ? ` den ${Number(e.date.slice(8))}/${Number(e.date.slice(5, 7))}` : '';
+      const lid = this.log(`”${e.title}” togs bort ur kalendern${antal}.`, 'I panelen', { kind: 'eventAter', events: bort, bort: [] });
+      this.save();
+      this.refreshState();
+      return lid;
+    },
+    doljHandelse: (nyckel, titel) => {
+      const gräns = ymd(new Date(Date.now() - 14 * 86_400_000));
+      this.p.dolda = Object.fromEntries(Object.entries(this.p.dolda ?? {}).filter(([k]) => k.slice(0, 10) >= gräns));
+      this.p.dolda[nyckel] = Date.now();
+      const lid = this.log(`”${titel}” döljs på panelen (finns kvar i telefonen).`, 'I panelen', { kind: 'visa', nyckel });
+      this.save();
+      this.refreshState();
+      return lid;
+    },
     setEventVem: (eid, vem) =>
       this.mut((p) => {
         const e = p.events.find((x) => x.id === eid);
