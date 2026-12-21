@@ -60,8 +60,9 @@ async function people(): Promise<Person[]> {
 async function logga(h: string, d: string): Promise<void> {
   try {
     const s = getStore({ name: 'diag', consistency: 'strong' });
-    const gamla = ((await s.get('rader', { type: 'json' })) as unknown[] | null) ?? [];
-    await s.setJSON('rader', [...gamla, { t: Date.now(), h, d: d.slice(0, 300), e: 'server' }].slice(-400));
+    // Egen nyckel: panelens många rader ska inte trycka ut telefonernas delningar.
+    const gamla = ((await s.get('server', { type: 'json' })) as unknown[] | null) ?? [];
+    await s.setJSON('server', [...gamla, { t: Date.now(), h, d: d.slice(0, 300), e: 'server' }].slice(-200));
   } catch {
     /* loggen får aldrig stoppa något */
   }

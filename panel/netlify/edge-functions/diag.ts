@@ -14,7 +14,10 @@ const json = (data: unknown, status = 200) =>
 export default async (req: Request): Promise<Response> => {
   const s = getStore({ name: 'diag', consistency: 'strong' });
   const gamla = ((await s.get('rader', { type: 'json' })) as Rad[] | null) ?? [];
-  if (req.method === 'GET') return json({ rader: gamla });
+  if (req.method === 'GET') {
+    const server = ((await s.get('server', { type: 'json' })) as Rad[] | null) ?? [];
+    return json({ rader: [...gamla, ...server].sort((a, b) => a.t - b.t) });
+  }
   if (req.method === 'POST') {
     const b = (await req.json().catch(() => ({}))) as { rader?: unknown[] };
     const nya = (Array.isArray(b.rader) ? b.rader : []).slice(0, 100).map((r) => {
@@ -26,6 +29,7 @@ export default async (req: Request): Promise<Response> => {
   }
   if (req.method === 'DELETE') {
     await s.setJSON('rader', []);
+    await s.setJSON('server', []);
     return json({ ok: true });
   }
   return json({ error: 'Finns inte.' }, 404);
