@@ -40,16 +40,15 @@ describe('Till hemmet', () => {
 });
 
 describe('Dela till hemmet', () => {
-  it('tar emot foton, länkar och text i delningsmenyn och skickar dem som en fil med avsikten i en rubrik', () => {
+  it('tar emot foton, länkar och text i delningsmenyn och skickar dem som en fil utan att fråga', () => {
     const x = genvag('dela');
     expect(x).toContain('<string>WFImageContentItem</string>');
     expect(x).toContain('<string>WFURLContentItem</string>');
     expect(x).toContain('<string>ActionExtension</string>');
     expect(x).toMatch(/<key>WFHTTPBodyType<\/key>\s*<string>File<\/string>/);
     expect(x).toContain('<string>ExtensionInput</string>');
-    expect(x).toContain('X-Avsikt');
-    expect(x).toContain('Hitta datum (brev, inbjudan)');
-    expect(x).toMatch(/<key>ActionIndex<\/key>\s*<integer>4<\/integer>/);
+    expect(x).not.toContain('choosefromlist');
+    expect(x).toMatch(/<key>ActionIndex<\/key>\s*<integer>2<\/integer>/);
     expect(x).toContain('is.workflow.actions.detect.link');
     expect(x).toContain('X-Url');
     expect((x.match(/<dict>/g) ?? []).length).toBe((x.match(/<\/dict>/g) ?? []).length);

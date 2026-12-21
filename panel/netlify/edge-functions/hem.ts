@@ -313,6 +313,7 @@ export default async (req: Request) => {
       }
       const sak = await sparaSkickat(b, p.name);
       const text = typeof sak === 'string' ? sak : `”${sak.titel}” visas nu på panelen.`;
+      await logga('skicka', `${p.name} · ${form ? 'bokmärket' : 'genvägen'} · ${typeof sak === 'string' ? `fel: ${sak}` : `${sak.typ}${b.ldjson ? ' · ldjson' : ''}`}`);
       if (!form) return json(typeof sak === 'string' ? { error: sak, text } : { ok: true, text }, typeof sak === 'string' ? 400 : 200);
       // Bokmärket i Safari: en enkel bekräftelse och sedan tillbaka till sidan.
       const e = text.replace(/&/g, '&amp;').replace(/</g, '&lt;');

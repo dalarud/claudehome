@@ -38,6 +38,8 @@ export type Skickat = {
   kalender?: { sammanfattning?: string; handelser: Handelse[]; tillagda?: number[] };
   /** Claude har tolkat det (kalender, instruktion, plats); görs bara en gång. */
   tolkad?: boolean;
+  /** Claude såg att sidan är ett recept, fast texten inte liknade ett. */
+  arRecept?: boolean;
   url?: string;
   recept?: Recept;
   sida?: Sida;

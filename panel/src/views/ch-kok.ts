@@ -298,7 +298,11 @@ export class ChKok extends View {
 
   private kalenderVy(x: Skickat) {
     const k = x.kalender!;
-    const av = this.avval.id === x.id ? this.avval.index : [];
+    // Datum som redan har varit visas men är avbockade från början.
+    const n = this.state.now;
+    const idag = `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+    const forbi = (i: number) => /^\d{4}-\d{2}-\d{2}$/.test(k.handelser[i].datum) && k.handelser[i].datum < idag;
+    const av = this.avval.id === x.id ? this.avval.index : k.handelser.map((_, i) => i).filter(forbi);
     const tillagda = k.tillagda ?? [];
     const valda = k.handelser.map((_, i) => i).filter((i) => !av.includes(i) && !tillagda.includes(i));
     const people = this.state.people ?? [];
@@ -324,6 +328,9 @@ export class ChKok extends View {
         <h1>${x.titel}</h1>
         ${k.sammanfattning ? html`<div class="claude-line"><span class="serif" style="font-size:18px;line-height:1.45;color:var(--text2)">${k.sammanfattning}</span></div>` : nothing}
         <span class="muted">✳ Claude har läst ${x.bild ? 'bilden' : 'texten'} och hittat ${k.handelser.length} datum. Inget läggs in förrän du trycker. Kontrollera mot brevet.</span>
+        ${kokKanTolka() && !(k.tillagda ?? []).length
+          ? html`<button class="btn2" ?disabled=${kokKurerar() === x.id} @click=${() => kokHittaDatum(x.id) && this.visa('Claude läser igen. De nya förslagen ersätter de här.')}>${kokKurerar() === x.id ? 'Läser …' : 'Saknas något? Läs igen'}</button>`
+          : nothing}
         ${this.fot(x)}
       </section>
       <section class="tile hoger" style="gap:12px">
@@ -350,7 +357,7 @@ export class ChKok extends View {
                 <span class="box" style="margin-top:2px">${pa ? '✓' : ''}</span>
                 <span class="t">
                   <span style="font-size:19px;color:var(--text)">${h.titel}${klar ? html` <span class="muted" style="color:var(--ok)">· inlagd</span>` : nothing}</span>
-                  <span class="mangd" style="font-size:17px">${/^\d{4}-\d{2}-\d{2}$/.test(h.datum) ? VECKODAG(h.datum) : 'Datum saknas'}${h.tid ? ` kl ${h.tid}${h.slut ? `–${h.slut}` : ''}` : ' · hela dagen'}</span>
+                  <span class="mangd" style="font-size:17px">${/^\d{4}-\d{2}-\d{2}$/.test(h.datum) ? VECKODAG(h.datum) : 'Datum saknas'}${h.tid ? ` kl ${h.tid}${h.slut ? `–${h.slut}` : ''}` : ' · hela dagen'}${forbi(i) ? html` <span class="muted">· har redan varit</span>` : nothing}</span>
                   ${h.plats || h.notering ? html`<span class="muted">${[h.plats, h.notering].filter(Boolean).join(' · ')}</span>` : nothing}
                   ${h.vem.length
                     ? html`<span class="vemrad">${h.vem.map((id) => people.find((p) => p.id === id)).filter(Boolean).map((p) => html`<span class="vemchip"><span class="dot" style="background:${p!.color}"></span>${p!.name}</span>`)}</span>`

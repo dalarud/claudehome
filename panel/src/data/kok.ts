@@ -207,7 +207,7 @@ export function liknarRecept(text: string): boolean {
 function behoverKurering(x: Skickat): boolean {
   if (x.kurerad || x.kureringFel || data.provat?.includes(x.id)) return false;
   if (Date.now() - x.at > 7 * 86_400_000) return false;
-  return x.typ === 'recept' || (x.typ === 'sida' && liknarRecept(x.sida?.text ?? ''));
+  return x.typ === 'recept' || (x.typ === 'sida' && (x.arRecept || liknarRecept(x.sida?.text ?? '')));
 }
 
 async function kureraNasta(): Promise<void> {
@@ -264,7 +264,8 @@ export function behoverTolkning(x: Skickat): boolean {
   if (x.tolkad || x.kurerad || x.kureringFel || data.provat?.includes(x.id)) return false;
   if (Date.now() - x.at > 7 * 86_400_000) return false;
   if (x.typ === 'text') return (x.text ?? '').trim().length >= 8;
-  if (x.typ === 'bild') return x.avsikt === 'kalender';
+  // Alla foton: Claude ser om det är ett brev, en inbjudan eller en instruktion, annars förblir det ett foto.
+  if (x.typ === 'bild') return true;
   if (x.typ === 'sida') return !liknarRecept(x.sida?.text ?? '') && (x.avsikt === 'kalender' || (x.sida?.text ?? '').length > 150);
   return false;
 }
@@ -312,6 +313,8 @@ export function medTolkning(x: Skickat, t: Tolkning): { sak: Skickat; put: Recor
     const plats: Plats = { ...x.plats, namn: t.namn, ...(t.adress ? { adress: t.adress } : {}), ...(t.nar ? { nar: t.nar } : {}) };
     return { sak: { ...x, typ: 'plats', titel: t.namn, plats, tolkad: true }, put: { plats } };
   }
+  // Ett recept som inte såg ut som ett: låt receptläsningen ta det.
+  if (t.typ === 'recept') return { sak: { ...x, tolkad: true, arRecept: true }, put: { tolkad: true, arRecept: true } };
   return { sak: { ...x, tolkad: true }, put: { tolkad: true } };
 }
 
@@ -326,6 +329,7 @@ async function tolkaNasta(x: Skickat): Promise<void> {
     const t = await tolkare!({ text: text || undefined, ...(bild ? { bild } : {}) }, x.avsikt === 'kalender' ? 'kalender' : undefined);
     if (!t) return;
     const { sak, put } = medTolkning(x, t);
+    if (t.typ === 'recept') data.provat = (data.provat ?? []).filter((id) => id !== x.id);
     const ny = (await sparaPaServern(x.id, put)) ?? sak;
     data.saker = data.saker.map((s) => (s.id === x.id ? ny : s));
     // Blev det något att göra (förslag, instruktion, plats) och står det öppet: visa det.

@@ -237,7 +237,10 @@ export default async (req: Request): Promise<Response> => {
       Object.assign(sak, { ...(sak.typ === 'bild' ? {} : { typ: 'kalender' }), ...(typeof b.titel === 'string' && b.titel.trim() ? { titel: b.titel.trim().slice(0, 120) } : {}), kalender: { sammanfattning: b.kalender.sammanfattning, handelser: b.kalender.handelser.slice(0, 30), tillagda: [] }, tolkad: true });
     } else if (Array.isArray(b.tillagda) && sak.kalender) sak.kalender.tillagda = b.tillagda.filter((n) => Number.isInteger(n)).slice(0, 30);
     else if (b.plats && typeof b.plats.namn === 'string') Object.assign(sak, { typ: 'plats', titel: b.plats.namn.slice(0, 200), plats: { ...sak.plats, ...b.plats }, tolkad: true });
-    else if (b.tolkad) sak.tolkad = true;
+    else if (b.tolkad) {
+      sak.tolkad = true;
+      if (b.arRecept === true) sak.arRecept = true;
+    }
     else return json({ error: 'Inget att spara.' }, 400);
     await store().setJSON('saker', lista2);
     return json({ ok: true, sak });
