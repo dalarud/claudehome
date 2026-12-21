@@ -111,6 +111,7 @@ export class ChPlanering extends View {
     angra: { state: true },
     taBort: { state: true },
     nyaOppen: { state: true },
+    komOppen: { state: true },
   };
   vecka: 0 | 1 = 0;
   /** Bara det som gäller en person (namn), eller alla. */
@@ -136,6 +137,7 @@ export class ChPlanering extends View {
   ny: Utkast | null = null;
   /** Bladet med namn i kalendern som inte är tillagda i familjen. */
   nyaOppen = false;
+  komOppen = false;
   /** Dagbokens poster för meddelandets Ångra-knapp. */
   angra: string[] = [];
   /** Detaljerna: valet mellan en dag, framåt och hela serien visas. */
@@ -162,6 +164,8 @@ export class ChPlanering extends View {
       .flyt > .msg { display: flex; align-items: center; align-self: flex-start; background: var(--surface2); padding: 10px 16px; border-radius: 20px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4); animation: upp 0.3s cubic-bezier(0.2, 0.8, 0.2, 1); }
       .helgnamn .fler { color: var(--text3); }
       a.chip { text-decoration: none; color: var(--accent-text); }
+      .chip.kom { background: color-mix(in srgb, #8a9bd6 16%, var(--surface2)); }
+      .chip.kom .ik { color: #b7c3ee; font-size: 17px; }
       .ansikte.ny { background: transparent; color: var(--f); box-shadow: inset 0 0 0 2px var(--f); }
       .folk button .ansikte.ny { box-shadow: inset 0 0 0 2px var(--f); }
       .folk button[aria-pressed='true'] .ansikte.ny { box-shadow: inset 0 0 0 2px var(--f), 0 0 0 2px var(--surface), 0 0 0 4px var(--f); }
@@ -444,7 +448,8 @@ export class ChPlanering extends View {
     ${this.lista ? this.heldagLista(this.lista) : nothing}
     ${this.oversikt ? this.oversiktBlad() : nothing}
     ${this.ny ? this.nyBlad(this.ny) : nothing}
-    ${this.nyaOppen ? this.nyaBlad() : nothing}`;
+    ${this.nyaOppen ? this.nyaBlad() : nothing}
+    ${this.komOppen ? this.komBlad() : nothing}`;
   }
 
   // ---- veckan ---------------------------------------------------------------
@@ -607,12 +612,52 @@ export class ChPlanering extends View {
   /** Claudes förslag som knappar; ett tryck visar vad de gäller i schemat. */
   private chips() {
     const punkter = this.state.planering!.plan.punkter;
-    if (!punkter.length) return html`${this.nyaChip()}${this.telefonChip()}<span class="muted" style="padding-left:6px;align-self:center">Inget att ta tag i just nu.</span>`;
-    return html`${punkter.map((x, i) => {
+    if (!punkter.length) return html`${this.komChip()}${this.nyaChip()}${this.telefonChip()}<span class="muted" style="padding-left:6px;align-self:center">Inget att ta tag i just nu.</span>`;
+    return html`${this.komChip()}${punkter.map((x, i) => {
       const klar = this.gjort.includes(x.text);
       return html`<button class="chip ${x.typ === 'krock' ? 'krock' : ''} ${klar ? 'klar' : ''}" style="--i:${i}" aria-pressed=${this.fokus?.text === x.text ? 'true' : 'false'} @click=${() => this.visaPunkt(x)}>
         <span class="ik">${klar ? '✓' : IKON[x.typ]}</span>${rubrikFor(x)}${x.dag ? html`<span class="nar">${dagNamn(x.dag, this.state.now)}</span>` : nothing}</button>`;
     })}${this.nyaChip()}${this.telefonChip()}`;
+  }
+
+  /** Kvällen före: Kom ihåg till i morgon, först bland knapparna. */
+  private komChip() {
+    const k = this.state.planering!.komIhag;
+    if (!k) return nothing;
+    return html`<button class="chip kom" @click=${() => (this.komOppen = true)}><span class="ik" aria-hidden="true">☾</span>Kom ihåg till i morgon<span class="nar">${k.rader.length}</span></button>`;
+  }
+
+  private komBlad() {
+    const p = this.state.planering!;
+    const k = p.komIhag;
+    const stang = () => (this.komOppen = false);
+    const people = this.state.people ?? [];
+    const farg = (n: string) => people.find((x) => x.name === n)?.color ?? p.nya.find((x) => x.namn === n)?.farg ?? 'var(--text3)';
+    const a = this.actions;
+    return html`<div class="scrim" @click=${(ev: Event) => ev.target === ev.currentTarget && stang()}>
+      <div class="sheet" role="dialog" aria-label="Kom ihåg till i morgon">
+        <span class="label">I kväll</span>
+        <span style="font-size:26px">Kom ihåg till ${k ? dagNamn(k.dag, this.state.now) : 'i morgon'}</span>
+        <div class="lista">
+          ${k
+            ? k.rader.map(
+                (r) => html`<div class="post" style="grid-template-columns:auto minmax(0,1fr);align-items:center">
+                  ${r.vem.length ? html`<span class="ansikten">${r.vem.map((n) => ansikte(n, farg(n)))}</span>` : r.kalla === 'claude' ? html`<span style="display:inline-flex;width:36px;justify-content:center">${spark(18)}</span>` : html`<span style="width:36px;text-align:center;color:var(--text3)">☾</span>`}
+                  <span class=${r.kalla === 'claude' ? 'serif' : ''} style="font-size:18px">${r.text}</span>
+                </div>`,
+              )
+            : html`<span class="muted">Inget särskilt inför i morgon.</span>`}
+        </div>
+        <span class="muted">Från händelsernas Kom ihåg, Claudes förslag och morgondagens schema.</span>
+        ${a.setKomIhagNotis
+          ? html`<div class="topp" style="gap:14px">
+              <span class="grow">Skicka till telefonerna kl 19.30 varje kväll det finns något${p.komIhagSkickad && p.komIhagNotis ? html`<br /><span class="muted">Skickat i kväll.</span>` : nothing}</span>
+              <button class="pill vecka" aria-pressed=${p.komIhagNotis ? 'true' : 'false'} @click=${() => a.setKomIhagNotis!(!p.komIhagNotis)}>${p.komIhagNotis ? 'På' : 'Av'}</button>
+            </div>`
+          : nothing}
+        <div class="topp" style="justify-content:flex-end"><button class="btn1" @click=${stang}>Klar</button></div>
+      </div>
+    </div>`;
   }
 
   /** Namn i kalendern som inte finns i familjen: en knapp som lägger till dem. */
@@ -839,11 +884,13 @@ export class ChPlanering extends View {
       const e = x.event!;
       const nar = `${dagNamn(e.date, nu)}${e.time ? ` ${e.time}` : ''}`;
       if (x.gor === 'flytta') return { e, text: html`<b>${e.title}</b> <span class="muted">${nar}</span> → ${dagNamn(x.datum!, nu)}${x.tid ? ` ${x.tid}${x.slut ? `–${x.slut}` : ''}` : ''}`, typ: 'Flytta' };
-      if (e.fran === 'telefon') return { e, text: html`<b>${e.title}</b> <span class="muted">${nar} · döljs här, finns kvar i telefonen</span>`, typ: 'Dölj' };
+      if (e.fran === 'telefon') return { e, text: html`<b>${e.title}</b> <span class="muted">${nar} · i telefonen, som frågar först</span>`, typ: 'Ta bort' };
       return { e, text: html`<b>${e.title}</b> <span class="muted">${nar}</span>`, typ: 'Ta bort' };
     });
-    const gor = () => {
+    const gor = async () => {
       const lids: (string | void)[] = [];
+      const fel: string[] = [];
+      let telefon = false;
       for (const x of and) {
         const e = x.event!;
         if (x.gor === 'flytta' && e.id && a.updateEvent) {
@@ -852,17 +899,22 @@ export class ChPlanering extends View {
           const end = x.slut ?? (x.tid && langd > 0 ? plus(x.tid, langd) : undefined);
           lids.push(a.updateEvent(e.id, { date: x.datum!, time: x.tid ?? e.time, title: e.title, ...(end ? { end } : {}), vem: e.vemKalla === 'vald' ? (e.vemIds ?? []) : [] }));
         } else if (x.gor === 'ta bort' && e.fran === 'panel' && e.id && a.removeEvent) lids.push(a.removeEvent(e.id, 'en'));
-        else if (x.gor === 'ta bort' && e.nyckel && a.doljHandelse) lids.push(a.doljHandelse(e.nyckel, e.title));
+        else if (x.gor === 'ta bort' && e.fran === 'telefon' && a.taBortITelefon) {
+          const r = await a.taBortITelefon({ date: e.date, time: e.time, title: e.title });
+          if (typeof r === 'string') fel.push(`${e.title}: ${r}`);
+          else (lids.push(r.lid), (telefon = true));
+        } else if (x.gor === 'ta bort' && e.nyckel && a.doljHandelse) lids.push(a.doljHandelse(e.nyckel, e.title));
       }
       this.gjort = [...this.gjort, this.andringNyckel()];
-      this.visa(and.length === 1 ? 'Ändrat i kalendern.' : `${and.length} ändringar i kalendern.`, lids);
+      const klart = and.length === 1 ? 'Ändrat i kalendern.' : `${and.length} ändringar i kalendern.`;
+      this.visa(fel.length ? `${klart} Det gick inte för ${fel.join('; ')}` : telefon ? `${klart} Telefonens händelser tas bort nästa gång Synka hemmet körs.` : klart, lids);
     };
     return html`<div class="andringar">
       ${rader.map((r) => html`<div class="andring ${klar ? 'gjord' : ''}"><span class="typ">${r.typ}</span><span class="grow">${r.text}</span></div>`)}
       <div class="topp" style="justify-content:flex-end">
         ${klar
           ? html`<span class="muted">✓ Gjort. Ångra finns i Dagboken.</span>`
-          : html`<button class="btn1" @click=${gor}>${and.length === 1 ? rader[0].typ : `Gör ${and.length} ändringar`}</button>`}
+          : html`<button class="btn1" @click=${() => void gor()}>${and.length === 1 ? rader[0].typ : `Gör ${and.length} ändringar`}</button>`}
       </div>
     </div>`;
   }
@@ -1369,6 +1421,13 @@ export class ChPlanering extends View {
           ${e.fran === 'panel' && e.id && a.updateEvent ? html`<button class="btn2" @click=${() => this.andra(e)}>Ändra</button>` : nothing}
           ${e.fran === 'panel' && e.id && a.removeEvent && !this.taBort
             ? html`<button class="btn2" @click=${() => (e.serie ? (this.taBort = true) : this.taBortNu(e, 'en'))}>Ta bort</button>`
+            : nothing}
+          ${e.fran === 'telefon' && a.taBortITelefon
+            ? html`<button class="btn2" title="Tas bort i telefonen nästa gång Synka hemmet körs" @click=${async () => {
+                stang();
+                const r = await a.taBortITelefon!({ date: e.date, time: e.time, title: e.title });
+                this.visa(typeof r === 'string' ? `Det gick inte: ${r}` : r.text, typeof r === 'string' ? [] : [r.lid]);
+              }}>Ta bort</button>`
             : nothing}
           ${e.fran === 'telefon' && e.nyckel && a.doljHandelse
             ? html`<button class="btn2" title="Finns kvar i telefonen" @click=${() => { const lid = a.doljHandelse!(e.nyckel!, e.title); stang(); this.visa(`”${e.title}” döljs på panelen. Den finns kvar i telefonen.`, [lid]); }}>Dölj här</button>`

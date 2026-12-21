@@ -46,7 +46,7 @@ import type {
   Actions, AlarmMode, AlarmState, CalEvent, DeviceView, HeatPlan, HomeState, JournalEntry, Machine, MusicInfo, Permission, Room, ShopItem, Usage,
   DefaInfo, SmartThingsInfo, SourceStatus, KiaInfo, PersonView, Planering,
 } from './model';
-import { byggDagar, enkelPlan, medHandelser, medKopplingar, namnITitel, namnKandidater, type VemKalla, spann, utanUtlandskaHelgdagar, planFakta, planNyckel, type Plan as FamiljePlan, type PlanDag, type PlanEvent, type PlanSvar } from './planering';
+import { byggDagar, enkelPlan, komIhag, komIhagText, medHandelser, medKopplingar, namnITitel, namnKandidater, type VemKalla, spann, utanUtlandskaHelgdagar, planFakta, planNyckel, type Plan as FamiljePlan, type PlanDag, type PlanEvent, type PlanSvar } from './planering';
 
 /** En person i planeringen: i familjen, eller ett namn i kalendern som inte är tillagt (`ny`). */
 type Folk = { id: string; name: string; color: string; ny?: boolean };
@@ -123,6 +123,7 @@ type Undo =
   /** Ta bort eller ändra: lägg tillbaka de gamla, ta bort de nya. */
   | { kind: 'eventAter'; events: StoredEvent[]; bort: string[] }
   | { kind: 'visa'; nyckel: string }
+  | { kind: 'tabortTel'; date: string; time: string; title: string }
   | { kind: 'device'; id: string }
   | { kind: 'rutin'; id: string }
   | { kind: 'knapp'; deviceId: string; key: string }
@@ -255,6 +256,9 @@ interface Persisted {
   vemTelefon?: Record<string, string[]>;
   /** Telefonens händelser som dolts på panelen (datum + titel + tid → när). */
   dolda?: Record<string, number>;
+  /** Kom ihåg som notis till telefonerna 19.30, och kvällen det senast gjordes. */
+  komIhagNotis?: boolean;
+  komIhagSkickad?: string;
 }
 
 const ROOMS: { key: string; name: string; lamps: string; rule?: string }[] = [
@@ -621,6 +625,9 @@ export class LocalBackend extends Backend {
       this.save();
       this.refreshState();
     }
+
+    // Kom ihåg till i morgon: en notis till telefonerna 19.30, en gång per kväll (om det är påslaget).
+    if (this.p.komIhagNotis && this.p.komIhagSkickad !== ymd(now) && now.getHours() * 60 + now.getMinutes() >= 19 * 60 + 30) void this.skickaKomIhag(now);
 
     // SmartThings: var 30:e sekund när något går, annars varje minut.
     const anyRunning = Object.values(this.p.running ?? {}).some(Boolean);
@@ -1695,7 +1702,7 @@ export class LocalBackend extends Backend {
       for (const e of phoneAll) {
         // Samma händelse från flera kalendrar (t.ex. "Fjärde söndagen i advent" och "Fjärde advent"): en gång.
         const key = calKey(e.title, e.time);
-        if (seen.has(key) || this.p.dolda?.[d + key]) continue;
+        if (seen.has(key) || this.p.dolda?.[d + key] || this.vantarBort(d, e.time, e.title)) continue;
         seen.add(key);
         const { ps } = this.vemFor(e.title, this.p.vemTelefon?.[d + key], e.cal, this.folk(this.p.planering?.plan.personer ?? []));
         phone.push({ time: e.time || 'Heldag', title: e.title, k: e.time || '00:00', color: ps[0]?.color, who: ps.map((x) => x.name).join(' och ') });
@@ -2293,6 +2300,10 @@ export class LocalBackend extends Backend {
       case 'visa':
         if (this.p.dolda) delete this.p.dolda[u.nyckel];
         break;
+      case 'tabortTel':
+        if (this.hemData?.tabort) this.hemData.tabort = this.hemData.tabort.filter((x) => !(x.date === u.date && x.time === u.time && x.title === u.title));
+        void this.hem.angraTabort(u.date, u.time, u.title).then(() => this.pollHem()).catch(() => undefined);
+        break;
       case 'device':
         this.p.devices = (this.p.devices ?? []).filter((x) => x.id !== u.id);
         break;
@@ -2806,6 +2817,12 @@ export class LocalBackend extends Backend {
     return dagar.map((dag) => ({ id: id(), date: dag, time: serie && !vecka ? '' : time, ...bas, ...(serie ? { serie } : {}), ...(serie && vecka ? { upprepa: 'vecka' as const } : {}) }));
   }
 
+  /** En av telefonernas händelser som väntar på att tas bort av genvägen (syns inte under tiden). */
+  private vantarBort(date: string, time: string, title: string): boolean {
+    const t = title.toLowerCase();
+    return (this.hemData?.tabort ?? []).some((x) => x.date === date && (x.time || '') === (time || '') && x.title.toLowerCase() === t);
+  }
+
   private serieInfo(e: StoredEvent): { serie?: string; serieFran?: string; serieTill?: string; serieAntal?: number } {
     if (!e.serie) return {};
     const alla = this.p.events.filter((x) => x.serie === e.serie).map((x) => x.date).sort();
@@ -2817,6 +2834,21 @@ export class LocalBackend extends Backend {
     const f = (d: string) => `${Number(d.slice(8))}/${Number(d.slice(5, 7))}`;
     const sista = nya[nya.length - 1].date;
     return nya[0].upprepa ? `, varje vecka ${f(nya[0].date)}–${f(sista)} (${nya.length} gånger)` : ` ${f(nya[0].date)}–${f(sista)}`;
+  }
+
+  private async skickaKomIhag(now: Date): Promise<void> {
+    this.p.komIhagSkickad = ymd(now);
+    this.save();
+    const k = this.planeringVy(now).komIhag;
+    if (!k) return;
+    try {
+      const r = await this.larm.notify('Kom ihåg till i morgon', komIhagText(k).slice(0, 400));
+      this.log(`Kom ihåg till i morgon skickades till ${r.sent} ${r.sent === 1 ? 'telefon' : 'telefoner'}.`, 'Familjeplaneringen');
+    } catch (e) {
+      diag('kom ihåg fel', String(e).slice(0, 200));
+    }
+    this.save();
+    this.refreshState();
   }
 
   /** Panelens och telefonernas händelser de närmaste två veckorna, med namnen på dem det gäller. */
@@ -2835,7 +2867,7 @@ export class LocalBackend extends Backend {
       if (!inom(e.date)) continue;
       const time = !e.time || e.time === '00:00' ? '' : e.time;
       const k = e.date + calKey(e.title, time);
-      if (seen.has(k) || this.p.dolda?.[k]) continue;
+      if (seen.has(k) || this.p.dolda?.[k] || this.vantarBort(e.date, time, e.title)) continue;
       seen.add(k);
       const valda = this.p.vemTelefon?.[k];
       phone.push({ date: e.date, time, title: e.title, nyckel: k, fran: 'telefon', ...(valda?.length ? { valda } : {}), ...(e.end && e.end !== '00:00' && e.end !== '23:59' ? { end: e.end } : {}), ...(e.cal ? { kalender: e.cal } : {}) });
@@ -2882,6 +2914,9 @@ export class LocalBackend extends Backend {
       inaktuell: avClaude ? sparad.nyckel !== nyckel : false,
       claude: !!this.cfg.apiKey,
       nya: this.nyaNamn(dagar),
+      komIhag: now.getHours() >= 16 ? komIhag(dagar, avClaude ? sparad.plan : enkel, now) : null,
+      komIhagNotis: !!this.p.komIhagNotis,
+      komIhagSkickad: this.p.komIhagSkickad === ymd(now),
       telefoner: this.people.map((x) => {
         const s = this.hemData?.synk.find((y) => y.person === x.id);
         return { namn: x.name, farg: x.color, at: s?.at ?? null, antal: s?.cal ?? 0 };
@@ -3734,6 +3769,31 @@ export class LocalBackend extends Backend {
       this.save();
       this.refreshState();
       return lid;
+    },
+    setKomIhagNotis: (on) =>
+      this.mut((p) => {
+        p.komIhagNotis = on;
+        // Slås det på efter 19.30 börjar det i morgon kväll, så att ingen notis går iväg direkt.
+        const n = new Date();
+        if (on && n.getHours() * 60 + n.getMinutes() >= 19 * 60 + 30) p.komIhagSkickad = ymd(n);
+      }),
+    taBortITelefon: async (e) => {
+      try {
+        const r = await this.hem.tabort(e.date, e.time, e.title);
+        const namn = r.telefoner.map((x) => x.name);
+        const gamla = r.telefoner.filter((x) => x.v < 2).map((x) => x.name);
+        const vems = (n: string[]) => n.map((x) => (/[sxz]$/i.test(x) ? x : `${x}s`)).join(' och ');
+        this.hemData = { ...this.hemData!, tabort: [...(this.hemData?.tabort ?? []), ...r.telefoner.map((x) => ({ date: e.date, time: e.time, title: e.title, at: Date.now(), person: x.id }))] };
+        const lid = this.log(`”${e.title}” tas bort i ${vems(namn)} telefon nästa gång Synka hemmet körs.`, 'I panelen', { kind: 'tabortTel', date: e.date, time: e.time, title: e.title });
+        this.save();
+        this.refreshState();
+        const text = gamla.length
+          ? `”${e.title}” tas bort när ${vems(gamla)} genväg är uppdaterad (Kopplingar › Telefonerna). Den syns inte här under tiden.`
+          : `”${e.title}” tas bort i ${vems(namn)} telefon nästa gång Synka hemmet körs. Telefonen frågar först.`;
+        return { text, lid };
+      } catch (err) {
+        return err instanceof Error ? err.message : 'Det gick inte att nå servern.';
+      }
     },
     doljHandelse: (nyckel, titel) => {
       const gräns = ymd(new Date(Date.now() - 14 * 86_400_000));

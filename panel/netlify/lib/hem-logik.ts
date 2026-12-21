@@ -39,6 +39,32 @@ export interface HemEvent {
   end?: string;
   title: string;
   cal?: string;
+  /** Raden precis som telefonen skrev den: genvägen känner igen händelsen på den när den ska tas bort. */
+  rad?: string;
+}
+
+/** En händelse som ska tas bort i en telefon, nästa gång dess genväg körs. */
+export interface TaBort {
+  rad: string;
+  date: string;
+  time: string;
+  title: string;
+  at: number;
+}
+
+/**
+ * Efter en synk: det som inte längre finns i telefonen är borttaget (klart), resten väntar.
+ * Det som väntat i två veckor släpps.
+ */
+export function efterSynk(ko: TaBort[], rader: string[], now: number): { kvar: TaBort[]; klara: TaBort[] } {
+  const finns = new Set(rader.map((r) => r.trim()));
+  const kvar: TaBort[] = [];
+  const klara: TaBort[] = [];
+  for (const x of ko) {
+    if (!finns.has(x.rad)) klara.push(x);
+    else if (x.at > now - 14 * 86400_000) kvar.push(x);
+  }
+  return { kvar, klara };
 }
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'maj', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
@@ -101,14 +127,15 @@ export function parseCalendar(text: string, now: number, days = 14): HemEvent[] 
     const e = end ? sthlm(end.ms) : null;
     const allDay = !start.hasTime || (s.time === '00:00' && (!e || e.time === '00:00') && (!end || end.ms - start.ms >= 86400_000 - 60_000));
     const cal = parts[3]?.trim().slice(0, 40) || undefined;
+    const rad = line.trim().slice(0, 400);
     if (allDay) {
       const stop = end && end.ms > start.ms ? end.ms - 60_000 : start.ms;
       for (let t = start.ms, n = 0; t <= stop && n < 14; t += 86400_000, n++) {
         const d = sthlm(t).date;
-        if (d >= first && d <= last) out.push({ date: d, time: '', title, cal });
+        if (d >= first && d <= last) out.push({ date: d, time: '', title, cal, rad });
       }
     } else if (s.date >= first && s.date <= last) {
-      out.push({ date: s.date, time: s.time, end: e && e.date === s.date ? e.time : undefined, title, cal });
+      out.push({ date: s.date, time: s.time, end: e && e.date === s.date ? e.time : undefined, title, cal, rad });
     }
   }
   return out.slice(0, 300);
@@ -123,7 +150,11 @@ export function mergeCalendars(byPerson: { person: string; events: HemEvent[] }[
       const hit = map.get(key);
       if (hit) {
         if (!hit.people.includes(person)) hit.people.push(person);
-      } else map.set(key, { ...e, people: [person] });
+      } else {
+        // Raden stannar på servern (panelen behöver den inte).
+        const { rad: _rad, ...utan } = e;
+        map.set(key, { ...utan, people: [person] });
+      }
     }
   return [...map.values()].sort((a, b) => (a.date + (a.time || '00:00')).localeCompare(b.date + (b.time || '00:00')));
 }

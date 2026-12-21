@@ -25,22 +25,26 @@
 //   POST   /hem/g/:nyckel/skicka {url?, text?, ldjson?, data?} → "Skicka till hemmet" (Genväg/bokmärke)
 //   GET    /hem/g/:nyckel/kalender.ics → hemmets kalender (det som lagts in på panelen) att prenumerera på
 //   PUT    /hem/kalender {events}       ← panelen: dess egna händelser (för prenumerationen)
+//   POST   /hem/tabort {date, time, title} ← panelen: ta bort en av telefonernas händelser (görs av
+//                                         genvägen Synka hemmet nästa gång, som frågar först)
+//   DELETE /hem/tabort {date, time, title} ← ångra innan telefonen hunnit
 //   POST   /hem/g/:nyckel/dela[?avsikt=kalender] råa bytes (foto, text, länk) → genvägen Dela till hemmet
 
 import { getStore } from '@netlify/blobs';
 import { pushTo } from './larm.ts';
 import { spotifyApi } from './spotify.ts';
 import {
-  cap, mergeCalendars, mergeFromPanel, nextDue, nextRing, parseCalendar, splitItems, sthlm, syncPhone,
-  type HemEvent, type ShopEntry, type Vack,
+  cap, efterSynk, mergeCalendars, mergeFromPanel, nextDue, nextRing, parseCalendar, splitItems, sthlm, syncPhone,
+  type HemEvent, type ShopEntry, type TaBort, type Vack,
 } from '../lib/hem-logik.ts';
 import { MAX_BILD, sparaSkickat } from './skicka.ts';
 import { bildTyp } from '../lib/dela.ts';
 import { ics, type HemmetsHandelse } from '../lib/ics.ts';
-import { genvag, GENVAG_NAMN, GENVAG_TITEL, type GenvagNamn } from '../lib/genvag.ts';
+import { genvag, GENVAG_NAMN, GENVAG_TITEL, GENVAG_VERSION, type GenvagNamn } from '../lib/genvag.ts';
 
 type Person = { id: string; name: string; color: string; token: string };
-type Sync = { at: number; cal: number; shop: number; seen: string[] };
+/** v: genvägens version (2: kan ta bort händelser i telefonen). */
+type Sync = { at: number; cal: number; shop: number; seen: string[]; v?: number };
 
 const store = () => getStore({ name: 'hem', consistency: 'strong' });
 const json = (data: unknown, status = 200) =>
@@ -281,8 +285,12 @@ async function overview(now: number) {
     kalender,
     handla: await getJson<ShopEntry[]>('handla', []),
     vack: (await alarms()).map((v) => pubAlarm(v, now)),
-    synk: syncs.filter((s) => 'at' in s).map((s) => ({ person: s.person, at: s.at, cal: s.cal, shop: s.shop })),
-    filer: Object.fromEntries(await Promise.all(GENVAG_NAMN.map(async (n) => [n, !!(await store().get(`fil:${n}`, { type: 'text' }))]))),
+    synk: syncs.filter((s) => 'at' in s).map((s) => ({ person: s.person, at: s.at, cal: s.cal, shop: s.shop, v: s.v ?? 1 })),
+    tabort: (await Promise.all(ps.map(async (p) => (await getJson<TaBort[]>(`tabort:${p.id}`, [])).map(({ rad: _r, ...x }) => ({ ...x, person: p.id }))))).flat(),
+    // En signerad fil av en äldre version räknas som saknad (den behöver signeras om).
+    filer: Object.fromEntries(
+      await Promise.all(GENVAG_NAMN.map(async (n) => [n, !!(await store().get(`fil:${n}`, { type: 'text' })) && Number((await store().get(`filv:${n}`, { type: 'text' })) ?? 1) >= GENVAG_VERSION[n]])),
+    ),
   };
 }
 
@@ -387,7 +395,18 @@ export default async (req: Request) => {
         await put('handla', list);
         return json({ ok: true, text: `${items.map((x, i) => (i ? x.toLowerCase() : cap(x))).join(', ').replace(/, ([^,]*)$/, ' och $1')} ligger på inköpslistan.` });
       }
+      if (b.v !== undefined) sync.v = Math.max(1, Math.min(9, Number(b.v) || 1));
       if ('kalender' in b) {
+        const rader = asText(b.kalender).split(/\r?\n/).filter(Boolean);
+        const ko = await getJson<TaBort[]>(`tabort:${p.id}`, []);
+        if (ko.length) {
+          const { kvar, klara } = efterSynk(ko, rader, now);
+          if (klara.length || kvar.length !== ko.length) await put(`tabort:${p.id}`, kvar);
+          if (klara.length) await logga('tabort klar', `${p.name} · ${klara.length} borttagna i telefonen`).catch(() => undefined);
+          // Det som fortfarande finns tas bort av genvägen efter svaret (den frågar i telefonen först).
+          out.tabort = kvar.map((x) => x.rad).join('\n');
+          if (kvar.length) said.push(`${kvar.length} att ta bort`);
+        } else out.tabort = '';
         const events = parseCalendar(asText(b.kalender), now);
         await put(`kal:${p.id}`, events);
         sync.cal = events.length;
@@ -431,6 +450,35 @@ export default async (req: Request) => {
     return json({ ok: true, antal: evs.length });
   }
 
+  if (parts[0] === 'tabort' && (req.method === 'POST' || req.method === 'DELETE')) {
+    const b = await body(req);
+    const date = String(b.date ?? '');
+    const time = String(b.time ?? '');
+    const title = String(b.title ?? '').toLowerCase();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !title) return json({ error: 'Vilken händelse?' }, 400);
+    const ps = await people();
+    const vilka: { id: string; name: string; v: number }[] = [];
+    const lika = (x: { date: string; time: string; title: string }) => x.date === date && (x.time || '') === time && x.title.toLowerCase() === title;
+    for (const p of ps) {
+      const ko = await getJson<TaBort[]>(`tabort:${p.id}`, []);
+      if (req.method === 'DELETE') {
+        const kvar = ko.filter((x) => !lika(x));
+        if (kvar.length !== ko.length) await put(`tabort:${p.id}`, kvar);
+        continue;
+      }
+      // Bara telefoner som faktiskt har händelsen (en delad kalender finns i flera).
+      const hit = (await getJson<HemEvent[]>(`kal:${p.id}`, [])).find((e) => !!e.rad && lika({ date: e.date, time: e.time || '', title: e.title }));
+      if (!hit?.rad) continue;
+      if (!ko.some((x) => x.rad === hit.rad)) await put(`tabort:${p.id}`, [...ko, { rad: hit.rad, date, time, title: hit.title, at: now }].slice(-50));
+      const s = await getJson<Sync | null>(`synk:${p.id}`, null);
+      vilka.push({ id: p.id, name: p.name, v: s?.v ?? 1 });
+    }
+    if (req.method === 'DELETE') return json({ ok: true });
+    await logga('tabort', `${vilka.map((x) => x.name).join(', ') || 'ingen telefon'} · ${date}`).catch(() => undefined);
+    if (!vilka.length) return json({ error: 'Händelsen finns inte i någon telefons senaste synk. Kör Synka hemmet och försök igen.' }, 404);
+    return json({ ok: true, telefoner: vilka });
+  }
+
   if (parts[0] === 'handla' && req.method === 'PUT') {
     const b = await body(req);
     const items = Array.isArray(b.items) ? (b.items as { id: string; name: string; done: boolean }[]) : null;
@@ -468,6 +516,7 @@ export default async (req: Request) => {
       let bin = '';
       for (let i = 0; i < buf.length; i += 8192) bin += String.fromCharCode(...buf.subarray(i, i + 8192));
       await store().set(`fil:${namn}`, btoa(bin));
+      await store().set(`filv:${namn}`, String(GENVAG_VERSION[namn]));
       return json({ ok: true });
     }
     if (req.method === 'DELETE') {

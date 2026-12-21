@@ -1,5 +1,5 @@
 // Panelens datamodell. Både demoläget och Home Assistant-läget fyller i samma form,
-import type { NyHandelse, Plan, PlanDag, PlanSvar } from './planering';
+import type { KomIhag, NyHandelse, Plan, PlanDag, PlanSvar } from './planering';
 // så vyerna vet inte varifrån datan kommer.
 
 import type { Device, DeviceKind, DeviceVia } from './devices';
@@ -222,6 +222,11 @@ export interface Planering {
   telefoner: { namn: string; farg: string; at: number | null; antal: number }[];
   /** Namn i kalendern som inte är tillagda i familjen än (visas med egen färg och kan läggas till). */
   nya: { namn: string; farg: string }[];
+  /** Kvällen före (från 16): det att tänka på inför i morgon. */
+  komIhag: KomIhag | null;
+  /** Kom ihåg skickas som notis till telefonerna 19.30, och om det redan gjorts i kväll. */
+  komIhagNotis: boolean;
+  komIhagSkickad: boolean;
 }
 
 export interface CalEvent {
@@ -539,6 +544,11 @@ export interface Actions {
   updateEvent?(id: string, ny: { date: string; time: string; title: string; end?: string; vem?: string[]; tillDatum?: string; varjeVecka?: boolean }): string | void;
   /** Dölj en av telefonens händelser på panelen (den finns kvar i telefonen). Returnerar Dagbokens post. */
   doljHandelse?(nyckel: string, titel: string): string | void;
+  /**
+   * Ta bort en av telefonernas händelser i telefonen: genvägen Synka hemmet gör det nästa gång den körs
+   * (och frågar först). Under tiden syns den inte på panelen. Ger beskedet och Dagbokens post, eller ett fel.
+   */
+  taBortITelefon?(e: { date: string; time: string; title: string }): Promise<{ text: string; lid: string } | string>;
   /** Be Claude planera de närmaste två veckorna. `tvinga`: även om kalendern inte ändrats. */
   planera?(tvinga?: boolean): Promise<void>;
   /** Ta bort en av planens punkter (klar, eller inte intressant). */
@@ -546,6 +556,8 @@ export interface Actions {
   /** Fråga Claude om kalendern. Svaret kan föreslå händelser, som läggs in med addEvent. */
   fragaPlan?(fraga: string): Promise<PlanSvar | null>;
   /** Claude gör om en mening till en händelse (fyller i bladet; inget läggs in förrän någon trycker). */
+  /** Skicka Kom ihåg till telefonerna kl 19.30 (på/av). */
+  setKomIhagNotis?(on: boolean): void;
   tolkaHandelse?(text: string): Promise<NyHandelse | null>;
   /** Vilka i familjen en av panelens händelser gäller. */
   setEventVem?(id: string, vem: string[]): void;

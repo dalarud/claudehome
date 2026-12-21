@@ -13,6 +13,13 @@ describe('genvägsfilerna', () => {
     expect(genvag('synka')).toContain('<string>Repeat Results</string>');
     expect(genvag('synka')).toContain('<key>{0, 1}</key>');
     expect(genvag('handla')).toContain('Vad ska vi handla?');
+    // Tar bort det panelen bett om, med telefonens egen fråga.
+    const x = genvag('synka');
+    expect(x).toContain('is.workflow.actions.removeevents');
+    expect(x).toContain('<key>WFInputEvents</key>');
+    expect(x).toMatch(/<key>WFCondition<\/key>\s*<integer>99<\/integer>/);
+    expect(x).toMatch(/<key>WFDictionaryKey<\/key>\s*<string>tabort<\/string>/);
+    expect(x).toMatch(/<key>ActionIndex<\/key>\s*<integer>4<\/integer>/);
   });
 });
 

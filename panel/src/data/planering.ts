@@ -589,7 +589,7 @@ export const FRAGA_UPPGIFT = `Svara på familjens fråga om kalendern. Svara END
 Regler:
 - Bygg bara på kalendern i fakta. Hitta inte på tider eller personer. Säg det om något inte går att veta.
 - "handelser": bara när frågan ber om att planera in något och du föreslår en konkret tid som är ledig. Högst tre. Annars [].
-- "andringar": bara när familjen ber om att ta bort, stryka, ställa in eller flytta något. "ref" är numret (#) framför händelsen i fakta. "flytta": ny dag och tid (behåll längden om inget annat sägs). Ta med alla händelser som frågan gäller ("alla zoommöten"), högst tio. Säg i "svar" vad du föreslår; inget ändras förrän familjen trycker. Händelser märkta (telefon) kan inte flyttas härifrån, bara döljas på panelen: föreslå då "ta bort" och säg att de finns kvar i telefonen. Annars [].
+- "andringar": bara när familjen ber om att ta bort, stryka, ställa in eller flytta något. "ref" är numret (#) framför händelsen i fakta. "flytta": ny dag och tid (behåll längden om inget annat sägs). Ta med alla händelser som frågan gäller ("alla zoommöten"), högst tio. Säg i "svar" vad du föreslår; inget ändras förrän familjen trycker. Händelser märkta (telefon) kan tas bort (telefonen gör det nästa gång den synkar, och frågar först) men inte flyttas härifrån: säg då att de flyttas i telefonen. Annars [].
 - Svenska, vardagligt, utan hälsning.`;
 
 /** Claudes svar på en fråga om kalendern, eller null. */
@@ -720,4 +720,50 @@ export function tolkaNy(text: string): NyHandelse | null {
   const t = till && till > datum && !vecka ? '' : tid(o.tid);
   const slut = t ? tid(o.slut) : '';
   return { titel, datum, ...(till && till > datum ? { tillDatum: till } : {}), tid: t, ...(slut ? { slut } : {}), vem, ...(vecka ? { upprepa: 'vecka' as const } : {}) };
+}
+
+// ---- kom ihåg kvällen före -------------------------------------------------------
+
+export interface KomIhagRad {
+  text: string;
+  vem: string[];
+  /** Varifrån: händelsens "Kom ihåg", Claudes förslag, en tidig start eller en heldag. */
+  kalla: 'notering' | 'claude' | 'tidigt' | 'heldag';
+}
+
+export interface KomIhag {
+  /** Dagen det gäller (i morgon). */
+  dag: string;
+  rader: KomIhagRad[];
+}
+
+/**
+ * Det familjen behöver tänka på i kväll inför i morgon: händelsernas "Kom ihåg"
+ * (t.ex. från skolbrev), Claudes förberedelser för i morgon (eller i kväll),
+ * en tidig start och ledigheter som börjar. Högst sex rader, null om inget.
+ */
+export function komIhag(dagar: PlanDag[], plan: Plan | null, nu: Date): KomIhag | null {
+  const idag = ymd(nu);
+  const imorgon = ymd(new Date(nu.getFullYear(), nu.getMonth(), nu.getDate() + 1));
+  const d = dagar.find((x) => x.date === imorgon);
+  const rader: KomIhagRad[] = [];
+  const ev = (d?.events ?? []).filter((e) => !arHelgdag(e));
+  for (const e of ev) if (e.notering) rader.push({ text: `${e.title}${e.time ? ` ${e.time}` : ''}: ${e.notering}`, vem: e.vem, kalla: 'notering' });
+  for (const p of plan?.punkter ?? []) {
+    const galler = (p.dag === imorgon && (p.typ === 'forbered' || p.typ === 'handla' || p.typ === 'skjuts')) || (p.dag === idag && p.typ === 'forbered');
+    // Inte om Claude bara upprepar en händelses eget Kom ihåg.
+    const upprepar = ev.some((e) => e.notering && p.text.toLowerCase().includes(e.title.toLowerCase().split(/\s+/)[0]));
+    if (galler && !upprepar && !rader.some((r) => r.text === p.text)) rader.push({ text: p.text, vem: [], kalla: 'claude' });
+  }
+  const forsta = ev.filter((e) => e.time).sort((a, b) => a.time.localeCompare(b.time))[0];
+  if (forsta && forsta.time < '08:30') rader.push({ text: `Tidig start: ${forsta.title} ${forsta.time}`, vem: forsta.vem, kalla: 'tidigt' });
+  // En heldag som börjar i morgon (inte samma som i dag), t.ex. resa eller lov.
+  const iDag = new Set((dagar.find((x) => x.date === idag)?.events ?? []).filter((e) => !e.time).map((e) => e.title.toLowerCase()));
+  for (const e of ev) if (!e.time && !e.notering && !iDag.has(e.title.toLowerCase())) rader.push({ text: `${e.title} börjar`, vem: e.vem, kalla: 'heldag' });
+  return rader.length ? { dag: imorgon, rader: rader.slice(0, 6) } : null;
+}
+
+/** Notisens text: raderna efter varandra. */
+export function komIhagText(k: KomIhag): string {
+  return k.rader.map((r) => `${r.vem.length ? `${r.vem.join(' och ')}: ` : ''}${r.text.replace(/\.$/, '')}`).join('. ') + '.';
 }

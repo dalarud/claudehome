@@ -45,7 +45,10 @@ export interface HemServer {
   kalender: HemCalEvent[];
   handla: HemShop[];
   vack: Vackning[];
-  synk: { person: string; at: number; cal: number; shop: number }[];
+  /** v: genvägens version i telefonen (2: kan ta bort händelser). */
+  synk: { person: string; at: number; cal: number; shop: number; v?: number }[];
+  /** Telefonernas händelser som väntar på att tas bort av genvägen. */
+  tabort?: { date: string; time: string; title: string; at: number; person: string }[];
   /** Signerade genvägsfiler uppladdade. */
   filer?: { synka: boolean; handla: boolean; plats?: boolean; skicka?: boolean; dela?: boolean };
 }
@@ -82,6 +85,12 @@ export class HemClient {
   }
   putEvents(events: { id: string; date: string; time: string; title: string; end?: string; plats?: string; vem?: string[] }[]): Promise<{ ok: boolean }> {
     return this.call('/kalender', { method: 'PUT', body: JSON.stringify({ events }) });
+  }
+  tabort(date: string, time: string, title: string): Promise<{ ok: boolean; telefoner: { id: string; name: string; v: number }[] }> {
+    return this.call('/tabort', { method: 'POST', body: JSON.stringify({ date, time, title }) });
+  }
+  angraTabort(date: string, time: string, title: string): Promise<{ ok: boolean }> {
+    return this.call('/tabort', { method: 'DELETE', body: JSON.stringify({ date, time, title }) });
   }
   putShop(items: { id: string; name: string; done: boolean }[], known: string[]): Promise<{ handla: HemShop[] }> {
     return this.call('/handla', { method: 'PUT', body: JSON.stringify({ items, known }) });

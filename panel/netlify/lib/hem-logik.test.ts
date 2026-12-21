@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fromSthlm, mergeCalendars, mergeFromPanel, nextDue, nextRing, parseCalendar, parseWhen, splitItems, sthlm, syncPhone, type ShopEntry, type Vack } from './hem-logik';
+import { efterSynk, fromSthlm, mergeCalendars, mergeFromPanel, nextDue, nextRing, parseCalendar, parseWhen, splitItems, sthlm, syncPhone, type ShopEntry, type Vack } from './hem-logik';
 
 const T = (iso: string) => Date.parse(iso);
 
@@ -29,7 +29,7 @@ describe('kalender från Genvägar', () => {
       'skräp',
     ].join('\n');
     const ev = parseCalendar(text, now);
-    expect(ev).toContainEqual({ date: '2026-12-17', time: '09:00', end: '10:00', title: 'Tandläkare', cal: 'Hem' });
+    expect(ev).toContainEqual(expect.objectContaining({ date: '2026-12-17', time: '09:00', end: '10:00', title: 'Tandläkare', cal: 'Hem' }));
     expect(ev.filter((e) => e.title === 'Julafton').map((e) => e.date)).toEqual(['2026-12-24']);
     expect(ev.filter((e) => e.title === 'Fjällen').map((e) => e.date)).toEqual(['2026-12-19', '2026-12-20']);
     expect(ev.some((e) => e.title === 'Gammalt')).toBe(false);
@@ -94,5 +94,19 @@ describe('väckarklockan', () => {
     const now = T('2026-12-17T04:00:00Z');
     expect(nextDue([{ ...base, snooze: now + 60_000 }], now)).toBe(now + 60_000);
     expect(nextDue([base, { ...base, id: 'w', time: '05:15', days: [] }], now)).toBe(T('2026-12-17T04:15:00Z'));
+  });
+});
+
+describe('ta bort i telefonen', () => {
+  it('raden följer med och det som försvunnit räknas som borttaget', () => {
+    const now = Date.UTC(2026, 11, 21, 12);
+    const rad = '2026-12-22 10:00 | 2026-12-22 11:00 | Zoom möte | Kalender';
+    expect(parseCalendar(rad, now)[0].rad).toBe(rad);
+    expect(mergeCalendars([{ person: 'a', events: parseCalendar(rad, now) }])[0]).not.toHaveProperty('rad');
+    const ko = [{ rad, date: '2026-12-22', time: '10:00', title: 'Zoom möte', at: now }, { rad: 'x', date: '2026-12-23', time: '', title: 'X', at: now }];
+    const r = efterSynk(ko, [rad, 'annat'], now);
+    expect(r.kvar.map((x) => x.title)).toEqual(['Zoom möte']);
+    expect(r.klara.map((x) => x.title)).toEqual(['X']);
+    expect(efterSynk(ko, [rad], now + 15 * 86400_000).kvar).toEqual([]);
   });
 });

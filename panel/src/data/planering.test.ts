@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { block, byggDagar, heldagsband, dagNamn, enkelPlan, helgdagar, utanUtlandskaHelgdagar, krockar, medKopplingar, namnITitel, namnKandidater, medHandelser, planFakta, planNyckel, punktensHandelser, rubrikFor, timmar, tolkaNy, tolkaPlan, tolkaSvar, type PlanEvent } from './planering';
+import { block, byggDagar, heldagsband, dagNamn, enkelPlan, helgdagar, utanUtlandskaHelgdagar, krockar, medKopplingar, namnITitel, komIhag, komIhagText, namnKandidater, medHandelser, planFakta, planNyckel, punktensHandelser, rubrikFor, timmar, tolkaNy, tolkaPlan, tolkaSvar, type PlanEvent } from './planering';
 
 const nu = new Date(2026, 11, 21, 9, 0); // måndag 21/12
 const ev = (date: string, time: string, title: string, vem: string[] = [], extra: Partial<PlanEvent> = {}): PlanEvent => ({ date, time, title, vem, fran: 'panel', ...extra });
@@ -212,5 +212,22 @@ describe('namn som inte finns i familjen', () => {
       { date: '2026-12-25', events: [ev('2026-12-25', '', 'Christmas Day', [], { kalender: 'Helgdagar i Italien' }), ev('2026-12-25', '10:15', 'Erik jobbar')] },
     ];
     expect(namnKandidater(d, ['Erik'])).toEqual(['Harry', 'Hjalmar', 'Sofia']);
+  });
+});
+
+describe('kom ihåg kvällen före', () => {
+  it('samlar Kom ihåg, Claudes förberedelser, tidig start och heldagar som börjar', () => {
+    const nu = new Date('2026-12-21T19:00');
+    const d = [
+      { date: '2026-12-21', events: [ev('2026-12-21', '', 'Semester', ['Erik'])] },
+      { date: '2026-12-22', events: [ev('2026-12-22', '08:00', 'Luciafirande', ['Sara'], { notering: 'ljus och lussebulle' }), ev('2026-12-22', '', 'Semester', ['Erik']), ev('2026-12-22', '', 'Jullov', ['Alma'])] },
+    ];
+    const plan = { overblick: '', punkter: [{ dag: '2026-12-21', typ: 'forbered' as const, text: 'Packa gympapåsen i kväll.' }, { dag: '2026-12-25', typ: 'handla' as const, text: 'Senare.' }] };
+    const k = komIhag(d, plan, nu)!;
+    expect(k.dag).toBe('2026-12-22');
+    expect(k.rader.map((r) => r.kalla)).toEqual(['notering', 'claude', 'tidigt', 'heldag']);
+    expect(k.rader[3].text).toBe('Jullov börjar');
+    expect(komIhagText(k)).toContain('Sara: Luciafirande 08:00: ljus och lussebulle.');
+    expect(komIhag([{ date: '2026-12-22', events: [ev('2026-12-22', '10:00', 'Möte')] }], null, nu)).toBeNull();
   });
 });
