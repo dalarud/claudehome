@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { block, byggDagar, dagNamn, enkelPlan, helgdagar, utanUtlandskaHelgdagar, krockar, planFakta, planNyckel, timmar, tolkaPlan, type PlanEvent } from './planering';
+import { block, byggDagar, heldagsband, dagNamn, enkelPlan, helgdagar, utanUtlandskaHelgdagar, krockar, planFakta, planNyckel, timmar, tolkaPlan, type PlanEvent } from './planering';
 
 const nu = new Date(2026, 11, 21, 9, 0); // måndag 21/12
 const ev = (date: string, time: string, title: string, vem: string[] = [], extra: Partial<PlanEvent> = {}): PlanEvent => ({ date, time, title, vem, fran: 'panel', ...extra });
@@ -122,5 +122,30 @@ describe('tidslinjen', () => {
   it('läser Claudes lediga tid och slänger det som inte går ihop', () => {
     const p = tolkaPlan('{"overblick":"x","punkter":[],"ledigt":[{"dag":"2026-12-25","fran":"15:00","till":"20:00","vem":[],"text":"Juldagen, inget efter julbordet"},{"dag":"2026-12-26","fran":"18:00","till":"17:00"},{"dag":"x","fran":"10:00","till":"11:00"}]}');
     expect(p?.ledigt).toEqual([{ dag: '2026-12-25', s: 900, slut: 1200, vem: [], text: 'Juldagen, inget efter julbordet' }]);
+  });
+});
+
+describe('heldagar som band', () => {
+  it('slår ihop samma heldag över flera dagar och packar raderna', () => {
+    const d = byggDagar(
+      [
+        ...['2026-12-21', '2026-12-22', '2026-12-23'].map((x) => ev(x, '', 'Semester', ['Erik'])),
+        ev('2026-12-22', '', 'Sopor'),
+        ev('2026-12-23', '', 'Lov', ['Alma']),
+        ev('2026-12-23', '', 'Hämta granen'),
+        ev('2026-12-23', '', 'Pyssel'),
+      ],
+      nu,
+      7,
+    );
+    const { band, dolda, rader } = heldagsband(d, () => true, 3);
+    expect(band.map((b) => [b.e.title, b.start, b.langd, b.rad])).toEqual([
+      ['Semester', 0, 3, 0],
+      ['Sopor', 1, 1, 1],
+      ['Hämta granen', 2, 1, 1],
+      ['Lov', 2, 1, 2],
+    ]);
+    expect(dolda[2].map((e) => e.title)).toEqual(['Pyssel']);
+    expect(rader).toBe(4);
   });
 });

@@ -386,3 +386,57 @@ export function timmar(dagar: PlanDag[]): { fran: number; till: number } {
   const till = Math.max(21, ...b.map((x) => Math.ceil(x.slut / 60)));
   return { fran, till: Math.min(24, till) };
 }
+
+// ---- heldagar som band -------------------------------------------------------
+
+export interface Band {
+  e: PlanEvent;
+  /** Index för första dagen i de visade dagarna, och hur många dagar bandet täcker. */
+  start: number;
+  langd: number;
+  rad: number;
+  /** Alla dagarnas händelser i bandet (samma heldag ligger en gång per dag). */
+  alla: PlanEvent[];
+}
+
+/**
+ * Heldagar som sammanhängande band över de dagar de gäller (som i en kalenderapp),
+ * packade i högst `maxRader` rader. Det som inte får plats räknas per dag i `dolda`.
+ */
+export function heldagsband(dagar: PlanDag[], visa: (e: PlanEvent) => boolean = () => true, maxRader = 3): { band: Band[]; dolda: PlanEvent[][]; rader: number } {
+  const nyckel = (e: PlanEvent) => `${e.title.trim().toLowerCase()}|${[...e.vem].sort().join(',')}`;
+  const band: Band[] = [];
+  const oppna = new Map<string, Band>();
+  dagar.forEach((d, i) => {
+    for (const e of d.events) {
+      if (e.time || arHelgdag(e) || !visa(e)) continue;
+      const k = nyckel(e);
+      const b = oppna.get(k);
+      if (b && b.start + b.langd === i) {
+        b.langd++;
+        b.alla.push(e);
+      } else if (!b || b.start + b.langd <= i) {
+        const nytt = { e, start: i, langd: 1, rad: 0, alla: [e] };
+        band.push(nytt);
+        oppna.set(k, nytt);
+      }
+    }
+  });
+  band.sort((a, b) => a.start - b.start || b.langd - a.langd || a.e.title.localeCompare(b.e.title, 'sv'));
+  const radSlut: number[] = [];
+  const dolda: PlanEvent[][] = dagar.map(() => []);
+  const synliga: Band[] = [];
+  for (const b of band) {
+    let r = radSlut.findIndex((slut) => slut <= b.start);
+    if (r < 0) r = radSlut.length;
+    if (r >= maxRader) {
+      for (let i = b.start; i < b.start + b.langd; i++) dolda[i].push(b.alla[i - b.start] ?? b.e);
+      continue;
+    }
+    radSlut[r] = b.start + b.langd;
+    b.rad = r;
+    synliga.push(b);
+  }
+  const rader = radSlut.length + (dolda.some((x) => x.length) ? 1 : 0);
+  return { band: synliga, dolda, rader };
+}
