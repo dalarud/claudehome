@@ -93,14 +93,39 @@ describe('högkostnadsskyddet som apoteket visar det', () => {
   });
 });
 
-describe('kvar hemma', () => {
-  it('räknar kvar ur senaste uttaget och baklänges ur det som finns hemma', async () => {
-    const { kvarHemma, uttagFranKvar, lmStatus } = await import('./lakemedel');
+describe('kvar hemma och saldo', () => {
+  it('räknar kvar ur senaste uttaget', async () => {
+    const { kvarHemma, lmStatus } = await import('./lakemedel');
     const l = { id: 'x', person: 'p', namn: 'Intuniv', dos: 1, perUttag: 28, senastUttag: '2026-12-10', uttagKvar: 3 };
     expect(kvarHemma(l, '2026-12-22')).toBe(16);
-    const s = uttagFranKvar(10, l, '2026-12-22');
-    expect(s).toBe('2026-12-04');
-    expect(kvarHemma({ ...l, senastUttag: s }, '2026-12-22')).toBe(10);
-    expect(lmStatus({ ...l, senastUttag: s }, '2026-12-22').slut).toBe('2026-12-31');
+    expect(lmStatus(l, '2026-12-22').slut).toBe('2027-01-06');
+  });
+  it('ett uttag innan förpackningen är slut läggs på det som finns kvar', async () => {
+    const { hamtatUt, kvarHemma, lmStatus } = await import('./lakemedel');
+    const l = { id: 'x', person: 'p', namn: 'Intuniv', dos: 1, perUttag: 28, senastUttag: '2026-12-10', uttagKvar: 3 };
+    const ny = hamtatUt(l, '2026-12-22');
+    expect(ny).toMatchObject({ senastUttag: '2026-12-22', saldo: 44, uttagKvar: 2 });
+    expect(kvarHemma(ny, '2026-12-22')).toBe(44);
+    // 16 kvar + 28 nya = 44 dagar: sista dagen 3/2.
+    expect(lmStatus(ny, '2026-12-22').slut).toBe('2027-02-03');
+    // Ett uttag när den förra är slut ger bara den nya förpackningen.
+    expect(hamtatUt(l, '2027-01-20').saldo).toBe(28);
+  });
+  it('antalet hemma justerar saldot men behåller ett känt uttag', async () => {
+    const { medHemma, kvarHemma, lmStatus } = await import('./lakemedel');
+    const l = { id: 'x', person: 'p', namn: 'Intuniv', dos: 1, perUttag: 28, senastUttag: '2026-12-10', uttagKvar: 3 };
+    const a = medHemma(l, 10, '2026-12-22');
+    expect(a).toMatchObject({ senastUttag: '2026-12-10', saldo: 22 });
+    expect(kvarHemma(a, '2026-12-22')).toBe(10);
+    expect(lmStatus(a, '2026-12-22').slut).toBe('2026-12-31');
+    // Okänt uttag: räknas från i dag, även när det finns mer än en förpackning hemma.
+    const b = medHemma({ ...l, senastUttag: '2026-12-22', uttagOkant: true }, 40, '2026-12-22');
+    expect(b).toMatchObject({ senastUttag: '2026-12-22', saldo: 40, uttagOkant: true });
+    expect(lmStatus(b, '2026-12-22').slut).toBe('2027-01-30');
+  });
+  it('ett nyare uttag på sidan läggs på saldot', async () => {
+    const { medAvlasning } = await import('./lakemedel');
+    const l = { id: 'x', person: 'p', namn: 'Intuniv', dos: 1, perUttag: 28, senastUttag: '2026-12-10', uttagKvar: 3 };
+    expect(medAvlasning(l, { person: 'p', namn: 'Intuniv', senastUttag: '2026-12-20', uttagKvar: 2 })).toMatchObject({ senastUttag: '2026-12-20', saldo: 46, uttagKvar: 2 });
   });
 });

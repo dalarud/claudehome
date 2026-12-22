@@ -18,8 +18,15 @@ export interface Lakemedel {
   enhet?: string;
   /** Enheter i ett uttag (en förpackning). */
   perUttag: number;
-  /** Senaste uttaget, ÅÅÅÅ-MM-DD. */
+  /** Senaste uttaget, ÅÅÅÅ-MM-DD (eller dagen då saldot räknades, om uttaget inte är känt). */
   senastUttag: string;
+  /**
+   * Hur många som fanns hemma den dagen: förpackningen plus det som var kvar sedan förut.
+   * Saknas = en förpackning (perUttag).
+   */
+  saldo?: number;
+  /** Datumet för senaste uttaget är inte känt; saldot är räknat från den dagen. */
+  uttagOkant?: boolean;
   /** Uttag kvar på receptet; null om okänt. */
   uttagKvar: number | null;
   /** Receptet gäller till och med, ÅÅÅÅ-MM-DD. */
@@ -67,13 +74,17 @@ export const dagarMellan = (fran: string, till: string) => Math.round((tid(till)
 const VD = ['sön', 'mån', 'tis', 'ons', 'tor', 'fre', 'lör'];
 export const kortDatum = (d: string) => `${VD[new Date(tid(d)).getUTCDay()]} ${Number(d.slice(8))}/${Number(d.slice(5, 7))}`;
 
-/** Hur många dagar ett uttag räcker. */
+/** Hur många dagar ett uttag (en förpackning) räcker. */
 export function rackerDagar(l: Pick<Lakemedel, 'dos' | 'perUttag'>): number {
   return l.dos > 0 ? Math.floor(l.perUttag / l.dos) : 0;
 }
 
+/** Hemma vid senaste uttaget (förpackningen plus det som fanns kvar). */
+export const saldoVidUttag = (l: Pick<Lakemedel, 'perUttag' | 'saldo'>) => l.saldo ?? l.perUttag;
+
 export function lmStatus(l: Lakemedel, idag: string, forvarning = FORVARNING): LmStatus {
-  const slut = plusDagar(l.senastUttag, rackerDagar(l) - 1);
+  // Sista dagen det finns något kvar: saldot delat med dosen, räknat från uttagsdagen.
+  const slut = plusDagar(l.senastUttag, (l.dos > 0 ? Math.floor(saldoVidUttag(l) / l.dos) : 0) - 1);
   const dagarKvar = dagarMellan(idag, slut);
   const giltigt = !l.giltigtTill || l.giltigtTill >= idag;
   const uttagFinns = l.uttagKvar === null || l.uttagKvar > 0;
@@ -102,9 +113,13 @@ export function lmStatus(l: Lakemedel, idag: string, forvarning = FORVARNING): L
   return { slut, dagarKvar, atgard, varna, senast, rad, varfor };
 }
 
-/** Ett uttag på apoteket: ny förpackning i dag, ett uttag mindre på receptet. */
+/**
+ * Ett uttag på apoteket: en ny förpackning läggs på det som finns kvar hemma, och receptet har
+ * ett uttag mindre. Hämtas den ut innan den förra är slut räcker den alltså längre.
+ */
 export function hamtatUt(l: Lakemedel, idag: string): Lakemedel {
-  return { ...l, senastUttag: idag, uttagKvar: l.uttagKvar === null ? null : Math.max(0, l.uttagKvar - 1) };
+  const { uttagOkant: _, ...rest } = l;
+  return { ...rest, senastUttag: idag, saldo: kvarHemma(l, idag) + l.perUttag, uttagKvar: l.uttagKvar === null ? null : Math.max(0, l.uttagKvar - 1) };
 }
 
 // ---- högkostnadsskyddet -------------------------------------------------------
@@ -176,17 +191,26 @@ export interface LmAvlast {
   vidBehov?: boolean;
 }
 
-/** Ungefär hur många som finns kvar hemma i dag, räknat från senaste uttaget. */
-export function kvarHemma(l: Pick<Lakemedel, 'dos' | 'perUttag' | 'senastUttag'>, idag: string): number {
-  if (!(l.dos > 0)) return l.perUttag;
-  return Math.max(0, Math.floor(l.perUttag - l.dos * Math.max(0, dagarMellan(l.senastUttag, idag))));
+/**
+ * Ungefär hur många som finns kvar hemma i början av dagen: saldot vid senaste uttaget minus
+ * dosen för varje dag sedan dess.
+ */
+export function kvarHemma(l: Pick<Lakemedel, 'dos' | 'perUttag' | 'senastUttag' | 'saldo'>, idag: string): number {
+  const s = saldoVidUttag(l);
+  if (!(l.dos > 0)) return s;
+  return Math.max(0, Math.floor(s - l.dos * Math.max(0, dagarMellan(l.senastUttag, idag))));
 }
 
-/** Senaste uttaget räknat baklänges ur hur många som finns hemma nu. */
-export function uttagFranKvar(kvar: number, l: Pick<Lakemedel, 'dos' | 'perUttag'>, idag: string): string {
-  if (!(l.dos > 0)) return idag;
-  const anvanda = Math.max(0, l.perUttag - Math.max(0, kvar));
-  return plusDagar(idag, -Math.floor(anvanda / l.dos));
+/**
+ * Familjen har räknat hur många som finns hemma. Är senaste uttaget känt står det kvar och
+ * saldot justeras; annars räknas saldot från i dag och uttaget markeras som okänt.
+ */
+export function medHemma(l: Lakemedel, kvar: number, idag: string): Lakemedel {
+  const n = Math.max(0, Math.round(kvar));
+  if (!l.uttagOkant && l.senastUttag && l.senastUttag <= idag) {
+    return { ...l, saldo: n + l.dos * dagarMellan(l.senastUttag, idag) };
+  }
+  return { ...l, senastUttag: idag, saldo: n, uttagOkant: true };
 }
 
 /** Ett högkostnadsskydd som det står på sidan. Apoteken visar ofta bara vad som är kvar och när perioden slutar. */
@@ -307,7 +331,10 @@ export function medAvlasning(l: Lakemedel, a: LmAvlast): Lakemedel {
     ...(a.perUttag ? { perUttag: a.perUttag } : {}),
     ...(a.uttagKvar !== undefined ? { uttagKvar: a.uttagKvar } : {}),
     ...(a.giltigtTill ? { giltigtTill: a.giltigtTill } : {}),
-    ...(a.senastUttag && a.senastUttag > l.senastUttag ? { senastUttag: a.senastUttag } : {}),
+    // Ett nyare uttag på sidan: förpackningen läggs på det som fanns kvar hemma den dagen.
+    ...(a.senastUttag && a.senastUttag > l.senastUttag
+      ? { senastUttag: a.senastUttag, saldo: kvarHemma(l, a.senastUttag) + (a.perUttag ?? l.perUttag), uttagOkant: undefined }
+      : {}),
   };
 }
 
