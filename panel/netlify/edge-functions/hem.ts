@@ -453,12 +453,14 @@ export default async (req: Request) => {
   if (parts[0] === 'tabort' && (req.method === 'POST' || req.method === 'DELETE')) {
     const b = await body(req);
     const date = String(b.date ?? '');
-    const time = String(b.time ?? '');
+    // Heldagar: telefonen skriver dem ofta 00:00–23:59, panelen utan tid. Samma sak.
+    const tid = (t: string | undefined) => (!t || t === '00:00' ? '' : t);
+    const time = tid(String(b.time ?? ''));
     const title = String(b.title ?? '').toLowerCase();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !title) return json({ error: 'Vilken händelse?' }, 400);
     const ps = await people();
     const vilka: { id: string; name: string; v: number }[] = [];
-    const lika = (x: { date: string; time: string; title: string }) => x.date === date && (x.time || '') === time && x.title.toLowerCase() === title;
+    const lika = (x: { date: string; time: string; title: string }) => x.date === date && tid(x.time) === time && x.title.toLowerCase() === title;
     for (const p of ps) {
       const ko = await getJson<TaBort[]>(`tabort:${p.id}`, []);
       if (req.method === 'DELETE') {
@@ -467,7 +469,7 @@ export default async (req: Request) => {
         continue;
       }
       // Bara telefoner som faktiskt har händelsen (en delad kalender finns i flera).
-      const hit = (await getJson<HemEvent[]>(`kal:${p.id}`, [])).find((e) => !!e.rad && lika({ date: e.date, time: e.time || '', title: e.title }));
+      const hit = (await getJson<HemEvent[]>(`kal:${p.id}`, [])).find((e) => !!e.rad && lika(e));
       if (!hit?.rad) continue;
       if (!ko.some((x) => x.rad === hit.rad)) await put(`tabort:${p.id}`, [...ko, { rad: hit.rad, date, time, title: hit.title, at: now }].slice(-50));
       const s = await getJson<Sync | null>(`synk:${p.id}`, null);

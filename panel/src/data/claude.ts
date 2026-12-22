@@ -506,9 +506,9 @@ export class ClaudeClient {
     return textOf(res.content);
   }
 
-  /** Familjeplaneringen: överblick och konkreta förslag för två veckor, som JSON. */
+  /** Familjeplaneringen: överblick och konkreta förslag för två veckor, som JSON. Tänkandet räknas in i max_tokens, så taket är högt. */
   async planera(fakta: string): Promise<Plan | null> {
-    const res = await this.create('Familjens kalender, från panelen (det enda du vet):\n' + fakta, [{ role: 'user', content: PLAN_UPPGIFT }], undefined, 3000);
+    const res = await this.create('Familjens kalender, från panelen (det enda du vet):\n' + fakta, [{ role: 'user', content: PLAN_UPPGIFT }], undefined, 8000);
     const text = textOf(res.content);
     const plan = tolkaPlan(text);
     // Syns i diagnosen (planera fel): varför svaret inte gick att läsa.
@@ -518,13 +518,13 @@ export class ClaudeClient {
 
   /** En fråga om familjens kalender ("Hitta tid för middag tillsammans"). */
   async fragaPlan(fakta: string, fraga: string): Promise<PlanSvar | null> {
-    const res = await this.create('Familjens kalender, från panelen (det enda du vet):\n' + fakta, [{ role: 'user', content: `${FRAGA_UPPGIFT}\n\nFrågan: ${fraga}` }], undefined, 1200);
+    const res = await this.create('Familjens kalender, från panelen (det enda du vet):\n' + fakta, [{ role: 'user', content: `${FRAGA_UPPGIFT}\n\nFrågan: ${fraga}` }], undefined, 4000);
     return tolkaSvar(textOf(res.content));
   }
 
   /** En mening ("semester Erik 28 dec–3 jan") som en händelse att lägga in. */
   async nyHandelse(fakta: string, text: string): Promise<NyHandelse | null> {
-    const res = await this.create(fakta, [{ role: 'user', content: `${NY_UPPGIFT}\n\nMeningen: ${text}` }], undefined, 400);
+    const res = await this.create(fakta, [{ role: 'user', content: `${NY_UPPGIFT}\n\nMeningen: ${text}` }], undefined, 1500);
     return tolkaNy(textOf(res.content));
   }
 
