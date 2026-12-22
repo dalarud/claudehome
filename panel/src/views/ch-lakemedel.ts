@@ -5,7 +5,7 @@ import { View } from './base';
 import { kokSaker } from '../data/kok';
 import {
   FORVARNING, dagarMellan, genitiv, hkSlut, hkTak, kortDatum, lmStatus, matcha, medAvlasning, plusDagar, rackerDagar, skillnad,
-  type Hogkostnad, type Lakemedel, type LmAvlast, type LmBild,
+  type Hogkostnad, type Lakemedel, type LmAvlast, type LmBild, type LmStatus,
 } from '../data/lakemedel';
 import type { LakemedelVy } from '../data/model';
 
@@ -27,9 +27,6 @@ const E1177 = () => (ios() ? 'x-safari-https://e-tjanster.1177.se/' : 'https://e
 /** 1 tablett, 2 tabletter. */
 const enhetText = (n: number, e = 'st') => (n === 1 ? ({ tabletter: 'tablett', kapslar: 'kapsel', doser: 'dos', sprutor: 'spruta' } as Record<string, string>)[e] ?? e : e);
 const kr = (n: number) => `${Math.round(n).toLocaleString('sv-SE')} kr`;
-/** Så många dagar framåt som tidslinjen visar. */
-const DAGAR = 70;
-const MAN = ['januari', 'februari', 'mars', 'april', 'maj', 'juni', 'juli', 'augusti', 'september', 'oktober', 'november', 'december'];
 const lc = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
 const ansikte = (namn: string, farg: string, storlek: '' | 'liten' = '') =>
   html`<span class="ansikte ${storlek}" style="--f:${farg}" aria-hidden="true">${namn.trim().charAt(0).toUpperCase()}</span>`;
@@ -180,39 +177,33 @@ export class ChLakemedel extends View {
       .tanker { color: var(--text3); background: linear-gradient(90deg, var(--text3) 0%, var(--text) 50%, var(--text3) 100%); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; animation: skimmer 1.6s linear infinite; }
       @keyframes skimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 
-      /* Tidslinjen: hur länge varje läkemedel räcker */
-      .linje { flex-grow: 1; min-height: 0; display: grid; grid-template-columns: 250px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); column-gap: 18px; }
-      .axel { grid-column: 2; position: relative; height: 34px; }
-      .axel span { position: absolute; bottom: 6px; transform: translateX(-50%); font-size: 13px; color: var(--text3); white-space: nowrap; font-variant-numeric: tabular-nums; }
-      .axel span.man { color: var(--text2); }
-      .axel span.idag { transform: none; color: var(--accent-text); }
-      .kropp { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; overflow: auto; -webkit-overflow-scrolling: touch; align-content: start; position: relative; }
-      .grupp { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; padding: 14px 0 6px; font-size: 15px; color: var(--text2); border-top: 1px solid var(--divider); }
-      .grupp:first-child { border-top: none; padding-top: 2px; }
-      .rad { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; min-height: 64px; border: none; background: transparent; color: var(--text); font: inherit; text-align: left; padding: 4px 0; cursor: pointer; border-radius: 14px; transition: background 0.15s; }
+      /* Listan: kolumner som går att läsa på avstånd */
+      .tabell { flex-grow: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.9fr) minmax(0, 1.75fr) minmax(0, 0.7fr) minmax(0, 0.75fr); grid-template-rows: auto minmax(0, 1fr); column-gap: 18px; }
+      .kolrubrik { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; padding: 0 12px 8px; font-size: 15px; color: var(--text3); }
+      .kropp { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; overflow: auto; -webkit-overflow-scrolling: touch; align-content: start; }
+      .grupp { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; padding: 14px 12px 6px; font-size: 15px; color: var(--text2); border-top: 1px solid var(--divider); }
+      .grupp:first-child { border-top: none; padding-top: 4px; }
+      .rad { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; min-height: 72px; border: none; background: transparent; color: var(--text); font: inherit; text-align: left; padding: 8px 12px; cursor: pointer; border-radius: 16px; transition: background 0.15s; position: relative; }
+      .rad::before { content: ''; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px; border-radius: 2px; background: var(--f); opacity: 0.8; }
       .rad:hover, .rad[aria-pressed='true'] { background: var(--surface2); }
-      .rad .namn { display: flex; flex-direction: column; gap: 2px; padding-left: 10px; min-width: 0; }
-      .rad .namn b { font-size: 18px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .rad .namn b small { font-size: 15px; color: var(--text3); font-weight: 400; margin-left: 6px; }
-      .rad .namn span { font-size: 15px; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .rad.varna .namn span { color: var(--accent-text); }
-      .spar { position: relative; height: 40px; margin-right: 10px; }
-      .spar .vecka { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--divider); opacity: 0.6; }
-      .spar .nu { position: absolute; top: -6px; bottom: -6px; left: 0; border-left: 2px solid var(--accent); }
-      .bar { position: absolute; top: 9px; height: 22px; border-radius: 11px; background: color-mix(in srgb, var(--f) 70%, var(--surface2)); display: flex; align-items: center; justify-content: flex-end; padding: 0 10px; font-size: 13px; color: #1c1b19; font-weight: 600; white-space: nowrap; overflow: hidden; min-width: 8px; }
-      .bar.slut { border-radius: 0 11px 11px 0; }
-      .bar.pil { border-radius: 11px 0 0 11px; -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); }
-      .nasta { position: absolute; top: 9px; height: 22px; border-radius: 11px; border: 1.5px dashed color-mix(in srgb, var(--f) 60%, transparent); box-sizing: border-box; }
-      .nasta.fornya { border-color: color-mix(in srgb, var(--accent) 70%, transparent); background: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--accent) 14%, transparent) 6px 12px); }
-      .senast { position: absolute; top: 2px; bottom: 2px; width: 0; border-left: 2px solid var(--accent); }
-      .senast::after { content: ''; position: absolute; top: -3px; left: -6px; width: 10px; height: 10px; border-radius: 5px; background: var(--accent); }
-      .rx { position: absolute; top: 0; bottom: 0; border-left: 2px dotted var(--text3); }
-      .rx span { position: absolute; top: -2px; left: 4px; font-size: 13px; color: var(--text3); white-space: nowrap; }
-      .forklaring { display: flex; gap: 22px; align-items: center; font-size: 15px; color: var(--text3); padding-top: 8px; flex-wrap: wrap; }
-      .forklaring i { display: inline-block; vertical-align: middle; margin-right: 8px; }
-      .forklaring .b { width: 26px; height: 12px; border-radius: 6px; background: var(--text3); }
-      .forklaring .n { width: 26px; height: 12px; border-radius: 6px; border: 1.5px dashed var(--text3); box-sizing: border-box; }
-      .forklaring .s { width: 10px; height: 10px; border-radius: 5px; background: var(--accent); }
+      .rad.varna { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+      .rad.varna[aria-pressed='true'] { background: color-mix(in srgb, var(--accent) 14%, var(--surface2)); }
+      .cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+      .cell b { font-size: 18px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .cell b small { font-size: 15px; color: var(--text3); font-weight: 400; margin-left: 6px; }
+      .cell > span { font-size: 15px; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .cell b.svag { color: var(--text3); font-weight: 400; }
+      .racker b { font-size: 22px; font-weight: 400; font-variant-numeric: tabular-nums; }
+      .mini { height: 4px; border-radius: 2px; background: var(--surface2); overflow: hidden; width: 100%; max-width: 140px; }
+      .mini > span { display: block; height: 100%; background: var(--f); border-radius: 2px; }
+      .rad.varna .racker b { color: var(--accent-text); }
+      .rad.varna .mini > span { background: var(--accent); }
+      .steg b { font-weight: 400; white-space: normal; }
+      .steg b em { font-style: normal; color: var(--text2); }
+      .rad.varna .steg b, .rad.varna .steg b em { color: var(--accent-text); font-weight: 500; }
+      .pips { display: flex; gap: 5px; height: 22px; align-items: center; }
+      .pips i { width: 12px; height: 12px; border-radius: 6px; background: var(--f); }
+      .pips i.noll { background: transparent; box-shadow: inset 0 0 0 1.5px var(--accent); }
       .tom { flex-grow: 1; display: flex; flex-direction: column; gap: 14px; justify-content: center; align-items: flex-start; max-width: 560px; margin: 0 auto; font-size: 17px; color: var(--text2); line-height: 1.5; }
       .tom b { color: var(--text); font-weight: 500; }
       .tom .stor { font-size: 24px; color: var(--text); }
@@ -314,12 +305,12 @@ export class ChLakemedel extends View {
           <button class="pill" ?disabled=${!v.personer.length} @click=${() => (this.vy === 'skydd' ? this.nyttSkydd() : this.nytt())}>+ Lägg in</button>
           <div class="seg2 ${this.vy === 'skydd' ? 'andra' : ''}" role="group" aria-label="Visa">
             <span class="glid"></span>
-            <button aria-pressed=${this.vy === 'racker' ? 'true' : 'false'} @click=${() => (this.vy = 'racker')}>Hur länge det räcker</button>
+            <button aria-pressed=${this.vy === 'racker' ? 'true' : 'false'} @click=${() => (this.vy = 'racker')}>Läkemedel</button>
             <button aria-pressed=${this.vy === 'skydd' ? 'true' : 'false'} @click=${() => { this.vy = 'skydd'; this.fokusId = ''; }}>Högkostnadsskydd</button>
           </div>
         </div>
         ${this.overblick()}
-        ${this.vy === 'skydd' ? this.skyddVy() : v.rader.length ? this.tidslinje(rader) : this.tomVy()}
+        ${this.vy === 'skydd' ? this.skyddVy() : v.rader.length ? this.lista(rader) : this.tomVy()}
         ${this.nederst()}
         ${fokus || this.msg
           ? html`<div class="flyt">
@@ -377,60 +368,49 @@ export class ChLakemedel extends View {
     </div>`;
   }
 
-  // ---- tidslinjen -----------------------------------------------------------
-  private tidslinje(rader: LakemedelVy['rader']) {
+  // ---- listan: en rad per läkemedel, grupperat per person ----------------------
+  /** Nästa steg och när, också när det inte är bråttom än. */
+  private nastaSteg(l: Lakemedel, st: LmStatus): { vad: string; nar: string; under: string } {
     const d = idag(this.state.now);
-    const x = (dagar: number) => `${(Math.max(0, Math.min(DAGAR, dagar)) / DAGAR) * 100}%`;
-    // Måndagar som stödlinjer, och en etikett varannan vecka (månaden när den byts).
-    const veckor: { dag: number; text: string; man: boolean }[] = [];
-    const dow = (new Date(d + 'T12:00').getDay() + 6) % 7;
-    let senasteMan = Number(d.slice(5, 7));
-    for (let i = 7 - dow, n = 0; i < DAGAR; i += 7, n++) {
-      const dt = plusDagar(d, i);
-      const man = Number(dt.slice(5, 7));
-      const ny = man !== senasteMan;
-      senasteMan = man;
-      veckor.push({ dag: i, text: ny ? MAN[man - 1] : n % 2 === 0 ? `${Number(dt.slice(8))}/${man}` : '', man: ny });
-    }
+    const datum = (x: string) => (x < d ? 'nu' : kortDatum(x));
+    const paminn = (x: string) => (x > d ? `Påminner ${kortDatum(x)}` : '');
+    const uttagFinns = l.uttagKvar === null || l.uttagKvar > 0;
+    const gaarUt = !!l.giltigtTill && l.giltigtTill >= d && uttagFinns && l.giltigtTill < plusDagar(st.slut, rackerDagar(l));
+    if (st.atgard === 'fornya') return { vad: 'Förnya receptet', nar: st.dagarKvar < 0 ? 'nu' : `senast ${datum(st.senast)}`, under: st.varna ? st.varfor : paminn(plusDagar(st.senast, -FORVARNING)) };
+    if (gaarUt) return { vad: 'Förnya receptet', nar: `före ${kortDatum(l.giltigtTill!)}`, under: paminn(plusDagar(l.giltigtTill!, -FORVARNING)) };
+    if (st.atgard === 'hamta') return { vad: 'Hämta ut', nar: st.dagarKvar < 0 ? 'nu' : `senast ${datum(st.slut)}`, under: st.varfor };
+    return { vad: 'Hämta ut', nar: `före ${kortDatum(st.slut)}`, under: paminn(plusDagar(st.slut, -FORVARNING)) };
+  }
+
+  private lista(rader: LakemedelVy['rader']) {
     const grupper = this.state.lakemedel!.personer.map((p) => ({ p, r: rader.filter((r) => r.l.person === p.id) })).filter((g) => g.r.length);
-    return html`<div class="linje">
-      <div></div>
-      <div class="axel" aria-hidden="true">
-        <span class="idag" style="left:0">i dag</span>
-        ${veckor.filter((w) => w.text && w.dag > 5).map((w) => html`<span class=${w.man ? 'man' : ''} style="left:${x(w.dag)}">${w.text}</span>`)}
-      </div>
+    return html`<div class="tabell">
+      <div class="kolrubrik" aria-hidden="true"><span>Läkemedel</span><span>Räcker</span><span>Nästa steg</span><span>Uttag kvar</span><span>Receptet</span></div>
       <div class="kropp">
         ${grupper.map(({ p, r }) => html`
-          ${grupper.length > 1 || this.filter ? html`<div class="grupp">${ansikte(p.name, p.color, 'liten')}${p.name}</div>` : nothing}
-          ${r.map(({ l, s, farg }) => {
-            const kvar = dagarMellan(d, s.slut) + 1;
+          <div class="grupp">${ansikte(p.name, p.color, 'liten')}${p.name}</div>
+          ${r.map(({ l, s: st, farg }) => {
+            const n = this.nastaSteg(l, st);
             const racker = rackerDagar(l);
-            const nastaFinns = l.uttagKvar === null || l.uttagKvar > 0;
-            const rx = l.giltigtTill ? dagarMellan(d, l.giltigtTill) : null;
-            const senast = dagarMellan(d, s.senast);
-            return html`<button class="rad ${s.varna ? 'varna' : ''}" style="--f:${farg}" aria-pressed=${this.fokusId === l.id ? 'true' : 'false'}
+            const kvar = st.dagarKvar;
+            const andel = racker ? Math.max(0, Math.min(1, (kvar + 1) / racker)) : 0;
+            const u = l.uttagKvar;
+            return html`<button class="rad ${st.varna ? 'varna' : ''}" style="--f:${farg}" aria-pressed=${this.fokusId === l.id ? 'true' : 'false'}
               @click=${() => (this.fokusId = this.fokusId === l.id ? '' : l.id)}>
-              <span class="namn"><b>${l.namn}${l.styrka ? html`<small>${l.styrka}</small>` : nothing}</b><span>${s.varna ? s.rad : `Räcker till ${kortDatum(s.slut)}`}</span></span>
-              <span class="spar" aria-hidden="true">
-                ${veckor.map((w) => html`<span class="vecka" style="left:${x(w.dag)}"></span>`)}
-                ${kvar > 0
-                  ? html`<span class="bar ${kvar > DAGAR ? 'pil' : 'slut'}" style="left:0;width:${x(kvar)}">${kvar >= 6 ? `${kvar} d` : ''}</span>`
-                  : nothing}
-                ${kvar < DAGAR
-                  ? html`<span class="nasta ${nastaFinns ? '' : 'fornya'}" style="left:calc(${x(Math.max(0, kvar))} + 3px);width:calc(${x(Math.min(racker, DAGAR - Math.max(0, kvar)))} - 3px)"></span>`
-                  : nothing}
-                ${senast >= 0 && senast < DAGAR && s.atgard ? html`<span class="senast" style="left:${x(senast)}"></span>` : nothing}
-                ${rx !== null && rx >= 0 && rx < DAGAR ? html`<span class="rx" style="left:${x(rx)}"><span>recept</span></span>` : nothing}
-                <span class="nu"></span>
+              <span class="cell namn"><b>${l.namn}${l.styrka ? html`<small>${l.styrka}</small>` : nothing}</b><span>${l.dos} ${enhetText(l.dos, l.enhet)} om dagen</span></span>
+              <span class="cell racker">
+                <b>${kvar < 0 ? 'Slut' : kvar === 0 ? 'Bara i dag' : `${kvar} ${kvar === 1 ? 'dag' : 'dagar'}`}</b>
+                <span class="mini"><span style="width:${andel * 100}%"></span></span>
+                <span>${kvar < 0 ? `sedan ${kortDatum(st.slut)}` : `till ${kortDatum(st.slut)}`}</span>
               </span>
+              <span class="cell steg"><b>${n.vad} <em>${n.nar}</em></b>${n.under ? html`<span>${n.under}</span>` : nothing}</span>
+              <span class="cell uttag">
+                ${u === null ? html`<b class="svag">?</b><span>okänt</span>` : html`<span class="pips">${Array.from({ length: Math.min(u, 6) }, () => html`<i></i>`)}${u === 0 ? html`<i class="noll"></i>` : nothing}</span><span>${u === 0 ? 'inga kvar' : `${u} st`}</span>`}
+              </span>
+              <span class="cell recept">${l.giltigtTill ? html`<b>${kortDatum(l.giltigtTill)}</b><span>${l.giltigtTill < idag(this.state.now) ? 'har gått ut' : 'sista dagen'}</span>` : html`<b class="svag">–</b>`}</span>
             </button>`;
           })}`)}
       </div>
-    </div>
-    <div class="forklaring" aria-hidden="true">
-      <span><i class="b"></i>Förpackningen som används</span>
-      <span><i class="n"></i>Nästa uttag</span>
-      <span><i class="s"></i>Hämta ut eller förnya senast</span>
     </div>`;
   }
 
