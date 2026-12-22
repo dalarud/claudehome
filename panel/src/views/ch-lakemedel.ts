@@ -4,9 +4,10 @@ import { shared, tokens } from '../styles';
 import { View } from './base';
 import { kokSaker } from '../data/kok';
 import {
-  FORVARNING, hkSlut, hkTak, kortDatum, lmStatus, matcha, medAvlasning, rackerDagar, skillnad,
+  FORVARNING, dagarMellan, genitiv, hkSlut, hkTak, kortDatum, lmStatus, matcha, medAvlasning, plusDagar, rackerDagar, skillnad,
   type Hogkostnad, type Lakemedel, type LmAvlast, type LmBild,
 } from '../data/lakemedel';
+import type { LakemedelVy } from '../data/model';
 
 type Blad = '' | 'lm' | 'hk' | 'uttag' | 'bild' | 'valj';
 
@@ -26,6 +27,12 @@ const E1177 = () => (ios() ? 'x-safari-https://e-tjanster.1177.se/' : 'https://e
 /** 1 tablett, 2 tabletter. */
 const enhetText = (n: number, e = 'st') => (n === 1 ? ({ tabletter: 'tablett', kapslar: 'kapsel', doser: 'dos', sprutor: 'spruta' } as Record<string, string>)[e] ?? e : e);
 const kr = (n: number) => `${Math.round(n).toLocaleString('sv-SE')} kr`;
+/** Så många dagar framåt som tidslinjen visar. */
+const DAGAR = 70;
+const MAN = ['januari', 'februari', 'mars', 'april', 'maj', 'juni', 'juli', 'augusti', 'september', 'oktober', 'november', 'december'];
+const lc = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
+const ansikte = (namn: string, farg: string, storlek: '' | 'liten' = '') =>
+  html`<span class="ansikte ${storlek}" style="--f:${farg}" aria-hidden="true">${namn.trim().charAt(0).toUpperCase()}</span>`;
 
 /** Familjen › Läkemedel: när det tar slut, hämta ut, förnya på 1177, högkostnadsskyddet. */
 export class ChLakemedel extends View {
@@ -33,6 +40,7 @@ export class ChLakemedel extends View {
     ...View.properties,
     blad: { state: true }, utkast: { state: true }, hk: { state: true }, uttagId: { state: true }, pris: { state: true },
     forslag: { state: true }, hkForslag: { state: true }, laser: { state: true }, msg: { state: true }, valda: { state: true },
+    vy: { state: true }, filter: { state: true }, fokusId: { state: true },
   };
   blad: Blad = '';
   utkast: Lakemedel | null = null;
@@ -45,6 +53,11 @@ export class ChLakemedel extends View {
   msg = '';
   /** Skärmbilder och sidor som ska läsas tillsammans. */
   valda: string[] = [];
+  vy: 'racker' | 'skydd' = 'racker';
+  /** Visa bara en person (id). */
+  filter = '';
+  /** Läkemedlet som visas längst ned till vänster. */
+  fokusId = '';
   private lastBild = '';
 
   protected updated(): void {
@@ -66,7 +79,7 @@ export class ChLakemedel extends View {
 
   private nytt() {
     const v = this.state.lakemedel!;
-    this.utkast = { id: '', person: v.personer[0]?.id ?? '', namn: '', dos: 1, perUttag: 30, senastUttag: idag(this.state.now), uttagKvar: null, enhet: 'tabletter' };
+    this.utkast = { id: '', person: this.filter || (v.personer[0]?.id ?? ''), namn: '', dos: 1, perUttag: 30, senastUttag: idag(this.state.now), uttagKvar: null, enhet: 'tabletter' };
     this.blad = 'lm';
   }
 
@@ -134,48 +147,137 @@ export class ChLakemedel extends View {
     tokens,
     shared,
     css`
-      .top { display: flex; align-items: center; gap: 12px; }
-      h1 { font-size: 30px; margin: 0; font-weight: 500; }
-      .top .grow { flex-grow: 1; }
-      .top a.tillbaka { color: var(--text2); text-decoration: none; font-size: 17px; min-height: 48px; display: inline-flex; align-items: center; padding: 0 6px; }
-      .cols { flex-grow: 1; display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 14px; min-height: 0; }
-      .cols > .tile { min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch; }
-      .kort { display: flex; flex-direction: column; gap: 10px; padding: 18px 20px; border-radius: 20px; background: var(--surface2); border: 1px solid transparent; }
-      .kort.varna { border-color: color-mix(in srgb, var(--accent) 55%, transparent); background: color-mix(in srgb, var(--accent) 8%, var(--surface2)); }
-      .kort .vem { display: flex; align-items: center; gap: 8px; font-size: 15px; color: var(--text2); }
-      .dot { width: 10px; height: 10px; border-radius: 5px; flex-shrink: 0; }
-      .kort .namn { font-size: 22px; font-weight: 500; }
-      .kort .namn small { font-size: 16px; color: var(--text2); font-weight: 400; margin-left: 6px; }
-      .kort .rad { font-size: 19px; }
-      .kort.varna .rad { color: var(--accent-text); }
-      .kort .varfor { font-size: 15px; color: var(--text3); }
-      .mat { height: 6px; border-radius: 3px; background: var(--surface); overflow: hidden; }
-      .mat > span { display: block; height: 100%; border-radius: 3px; background: var(--ok); }
-      .kort.varna .mat > span { background: var(--accent); }
-      .knappar { display: flex; gap: 8px; flex-wrap: wrap; }
-      .knappar .btn1, .knappar .btn2 { min-height: 48px; font-size: 16px; padding: 0 16px; }
-      .lista { display: flex; flex-direction: column; gap: 10px; }
-      .tom { display: flex; flex-direction: column; gap: 14px; font-size: 17px; color: var(--text2); max-width: 520px; }
-      .skydd { display: flex; flex-direction: column; gap: 6px; padding: 14px 0; border-top: 1px solid var(--divider); }
-      .skydd:first-of-type { border-top: none; }
-      .skydd .h { display: flex; justify-content: space-between; align-items: center; font-size: 18px; }
-      .skydd .t { font-size: 15px; color: var(--text2); }
+      :host { position: relative; display: block; }
+      .yta { flex-grow: 1; min-height: 0; overflow: hidden; gap: 14px; padding: 22px 26px 18px; position: relative; }
+      h1 { font-size: 28px; margin: 0; font-weight: 400; line-height: 1.1; letter-spacing: -0.01em; }
+      .topp { display: flex; align-items: center; gap: 12px; }
+      .grow { flex-grow: 1; min-width: 0; }
+      .rubrik { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+      .rubrik .under { font-size: 15px; color: var(--text3); margin-left: 14px; letter-spacing: 0; }
+      .pill {
+        min-height: 48px; padding: 0 18px; border-radius: 24px; border: 1px solid var(--line); background: transparent; color: var(--text2);
+        font: inherit; font-size: 16px; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; text-decoration: none;
+      }
+      .seg2 { display: inline-grid; grid-template-columns: 1fr 1fr; padding: 4px; border-radius: 28px; background: var(--surface2); position: relative; flex-shrink: 0; }
+      .seg2 button { position: relative; z-index: 1; min-height: 44px; padding: 0 18px; border: none; border-radius: 22px; background: transparent; color: var(--text3); font: inherit; font-size: 16px; cursor: pointer; transition: color 0.2s; white-space: nowrap; }
+      .seg2 button[aria-pressed='true'] { color: var(--text); }
+      .seg2 .glid { position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc(50% - 4px); border-radius: 22px; background: var(--surface); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1); }
+      .seg2.andra .glid { transform: translateX(100%); }
+
+      /* Personer */
+      .ansikte { --f: var(--text3); width: 32px; height: 32px; border-radius: 50%; flex-shrink: 0; display: inline-grid; place-items: center; background: var(--f); color: #1c1b19; font-size: 15px; font-weight: 600; line-height: 1; }
+      .ansikte.liten { width: 24px; height: 24px; font-size: 13px; }
+      .folk { display: flex; gap: 2px; align-items: center; }
+      .folk button { width: 48px; height: 48px; border: none; background: transparent; border-radius: 24px; display: grid; place-items: center; cursor: pointer; padding: 0; transition: opacity 0.2s; }
+      .folk button .ansikte { width: 36px; height: 36px; font-size: 16px; transition: box-shadow 0.2s; }
+      .folk button[aria-pressed='true'] .ansikte { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--f); }
+      .folk.valt button[aria-pressed='false'] { opacity: 0.4; }
+
+      /* Claude överst */
+      .overblick { display: flex; gap: 12px; align-items: center; flex-shrink: 0; margin-top: -4px; min-height: 44px; }
+      .overblick .text { flex: 1; min-width: 0; color: var(--text2); font-family: var(--serif); font-size: 18px; line-height: 1.45; }
+      .overblick .text b { color: var(--text); font-weight: 500; }
+      .tanker { color: var(--text3); background: linear-gradient(90deg, var(--text3) 0%, var(--text) 50%, var(--text3) 100%); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; animation: skimmer 1.6s linear infinite; }
+      @keyframes skimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+
+      /* Tidslinjen: hur länge varje läkemedel räcker */
+      .linje { flex-grow: 1; min-height: 0; display: grid; grid-template-columns: 250px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); column-gap: 18px; }
+      .axel { grid-column: 2; position: relative; height: 34px; }
+      .axel span { position: absolute; bottom: 6px; transform: translateX(-50%); font-size: 13px; color: var(--text3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+      .axel span.man { color: var(--text2); }
+      .axel span.idag { transform: none; color: var(--accent-text); }
+      .kropp { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; overflow: auto; -webkit-overflow-scrolling: touch; align-content: start; position: relative; }
+      .grupp { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; padding: 14px 0 6px; font-size: 15px; color: var(--text2); border-top: 1px solid var(--divider); }
+      .grupp:first-child { border-top: none; padding-top: 2px; }
+      .rad { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; min-height: 64px; border: none; background: transparent; color: var(--text); font: inherit; text-align: left; padding: 4px 0; cursor: pointer; border-radius: 14px; transition: background 0.15s; }
+      .rad:hover, .rad[aria-pressed='true'] { background: var(--surface2); }
+      .rad .namn { display: flex; flex-direction: column; gap: 2px; padding-left: 10px; min-width: 0; }
+      .rad .namn b { font-size: 18px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .rad .namn b small { font-size: 15px; color: var(--text3); font-weight: 400; margin-left: 6px; }
+      .rad .namn span { font-size: 15px; color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .rad.varna .namn span { color: var(--accent-text); }
+      .spar { position: relative; height: 40px; margin-right: 10px; }
+      .spar .vecka { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--divider); opacity: 0.6; }
+      .spar .nu { position: absolute; top: -6px; bottom: -6px; left: 0; border-left: 2px solid var(--accent); }
+      .bar { position: absolute; top: 9px; height: 22px; border-radius: 11px; background: color-mix(in srgb, var(--f) 70%, var(--surface2)); display: flex; align-items: center; justify-content: flex-end; padding: 0 10px; font-size: 13px; color: #1c1b19; font-weight: 600; white-space: nowrap; overflow: hidden; min-width: 8px; }
+      .bar.slut { border-radius: 0 11px 11px 0; }
+      .bar.pil { border-radius: 11px 0 0 11px; -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); }
+      .nasta { position: absolute; top: 9px; height: 22px; border-radius: 11px; border: 1.5px dashed color-mix(in srgb, var(--f) 60%, transparent); box-sizing: border-box; }
+      .nasta.fornya { border-color: color-mix(in srgb, var(--accent) 70%, transparent); background: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--accent) 14%, transparent) 6px 12px); }
+      .senast { position: absolute; top: 2px; bottom: 2px; width: 0; border-left: 2px solid var(--accent); }
+      .senast::after { content: ''; position: absolute; top: -3px; left: -6px; width: 10px; height: 10px; border-radius: 5px; background: var(--accent); }
+      .rx { position: absolute; top: 0; bottom: 0; border-left: 2px dotted var(--text3); }
+      .rx span { position: absolute; top: -2px; left: 4px; font-size: 13px; color: var(--text3); white-space: nowrap; }
+      .forklaring { display: flex; gap: 22px; align-items: center; font-size: 15px; color: var(--text3); padding-top: 8px; flex-wrap: wrap; }
+      .forklaring i { display: inline-block; vertical-align: middle; margin-right: 8px; }
+      .forklaring .b { width: 26px; height: 12px; border-radius: 6px; background: var(--text3); }
+      .forklaring .n { width: 26px; height: 12px; border-radius: 6px; border: 1.5px dashed var(--text3); box-sizing: border-box; }
+      .forklaring .s { width: 10px; height: 10px; border-radius: 5px; background: var(--accent); }
+      .tom { flex-grow: 1; display: flex; flex-direction: column; gap: 14px; justify-content: center; align-items: flex-start; max-width: 560px; margin: 0 auto; font-size: 17px; color: var(--text2); line-height: 1.5; }
+      .tom b { color: var(--text); font-weight: 500; }
+      .tom .stor { font-size: 24px; color: var(--text); }
+
+      /* Högkostnadsskyddet */
+      .skydden { flex-grow: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
+      .skydd { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 18px; padding: 18px 4px; border-top: 1px solid var(--divider); align-items: center; }
+      .skydd:first-child { border-top: none; }
+      .skydd .vem { display: flex; align-items: center; gap: 10px; font-size: 20px; }
+      .skydd .ansikten { display: inline-flex; }
+      .skydd .ansikten .ansikte + .ansikte { margin-left: -6px; box-shadow: 0 0 0 2px var(--surface); }
+      .skydd .belopp { font-size: 30px; font-weight: 300; font-variant-numeric: tabular-nums; }
+      .skydd .belopp small { font-size: 16px; color: var(--text3); margin-left: 6px; }
+      .matare { grid-column: 1 / -1; position: relative; height: 14px; border-radius: 7px; background: var(--surface2); overflow: hidden; }
+      .matare > span { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 7px; background: var(--ok); }
+      .matare.frikort > span { background: var(--accent); }
+      .skydd .t { grid-column: 1 / -1; font-size: 15px; color: var(--text2); }
+      .period { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; font-size: 15px; color: var(--text3); font-variant-numeric: tabular-nums; }
+      .period .spar2 { flex-grow: 1; position: relative; height: 4px; border-radius: 2px; background: var(--surface2); }
+      .period .spar2 span { position: absolute; top: -5px; width: 14px; height: 14px; border-radius: 7px; background: var(--text2); transform: translateX(-50%); }
       .info { font-size: 15px; color: var(--text3); line-height: 1.45; }
-      .vaxla { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 56px; border-top: 1px solid var(--divider); font-size: 17px; }
-      .vaxla button { min-width: 64px; min-height: 40px; border-radius: 20px; border: 1px solid var(--line); background: transparent; color: var(--text2); font: inherit; font-size: 15px; cursor: pointer; }
-      .vaxla button[aria-pressed='true'] { background: var(--accent-deep); color: var(--text); border-color: transparent; }
-      .msg { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); background: var(--surface2); border: 1px solid var(--line); border-radius: 16px; padding: 14px 20px; font-size: 17px; z-index: 5; box-shadow: 0 16px 40px rgba(0,0,0,.4); }
-      .scrim { position: absolute; inset: 0; background: rgba(20, 19, 18, 0.7); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; z-index: 10; }
-      .sheet { width: 640px; max-height: 92%; overflow: auto; background: var(--surface); border-radius: 28px; padding: 26px 30px; display: flex; flex-direction: column; gap: 14px; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5); }
-      .sheet h2 { margin: 0; font-size: 26px; font-weight: 500; }
+
+      /* Raden längst ner */
+      .nederst { display: flex; gap: 8px; align-items: center; flex-shrink: 0; padding-top: 12px; border-top: 1px solid var(--divider); overflow-x: auto; scrollbar-width: none; }
+      .nederst::-webkit-scrollbar { display: none; }
+      .chip {
+        flex-shrink: 0; min-height: 48px; padding: 0 16px 0 8px; border-radius: 24px; border: 1px solid var(--line); background: transparent; color: var(--text);
+        font: inherit; font-size: 16px; display: inline-flex; align-items: center; gap: 10px; cursor: pointer; white-space: nowrap; text-decoration: none;
+      }
+      .chip .ik { width: 32px; height: 32px; border-radius: 16px; display: grid; place-items: center; background: var(--surface2); font-size: 15px; }
+      .chip.varna .ik { background: color-mix(in srgb, var(--accent) 24%, var(--surface2)); color: var(--accent-text); }
+      .chip .nar { color: var(--text3); }
+      .chip[aria-pressed='true'] { background: var(--surface2); border-color: var(--accent); }
+      .chip.enkel { padding: 0 18px; color: var(--text2); }
+      .chip.pa { color: var(--text); border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
+      .nederst .grow { flex: 1 0 8px; }
+
+      /* Det som visas längst ned till vänster */
+      .flyt { position: absolute; left: 26px; bottom: 88px; width: min(600px, 58%); display: flex; flex-direction: column; gap: 10px; z-index: 8; }
+      .punkt { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 14px; align-items: start; padding: 16px 14px 16px 16px; border-radius: 20px; background: color-mix(in srgb, var(--accent) 9%, var(--surface2)); box-shadow: 0 0 0 1px var(--line), 0 20px 50px rgba(0, 0, 0, 0.5); animation: ned 0.28s cubic-bezier(0.2, 0.8, 0.2, 1); }
+      .punkt .titel { font-size: 19px; font-weight: 500; }
+      .punkt .titel small { font-size: 15px; color: var(--text3); font-weight: 400; margin-left: 6px; }
+      .punkt .text { font-size: 17px; color: var(--text); }
+      .punkt.varna .text { color: var(--accent-text); }
+      .punkt .fakta { font-size: 15px; color: var(--text3); }
+      .punkt .knappar { grid-column: 2 / -1; display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+      .punkt .knappar > * { min-height: 48px; font-size: 16px; padding: 0 18px; }
+      .rund { width: 44px; height: 44px; border-radius: 22px; border: none; background: transparent; color: var(--text3); font-size: 22px; cursor: pointer; display: grid; place-items: center; flex-shrink: 0; }
+      .msg { align-self: flex-start; background: var(--surface2); padding: 12px 18px; border-radius: 20px; font-size: 16px; color: var(--ok); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4); animation: ned 0.28s cubic-bezier(0.2, 0.8, 0.2, 1); }
+      @keyframes ned { from { opacity: 0; transform: translateY(6px); } }
+
+      /* Blad */
+      .scrim { position: absolute; inset: 0; background: rgba(20, 19, 18, 0.7); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; z-index: 10; animation: tona 0.2s ease-out; }
+      .sheet { width: 640px; max-height: 92%; overflow: auto; background: var(--surface); border-radius: 28px; padding: 28px 30px; display: flex; flex-direction: column; gap: 14px; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5); animation: upp 0.28s cubic-bezier(0.2, 0.8, 0.2, 1); }
+      @keyframes tona { from { opacity: 0; } }
+      @keyframes upp { from { opacity: 0; transform: translateY(16px) scale(0.985); } }
+      .sheet h2 { margin: 0; font-size: 26px; font-weight: 400; }
       .falt { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
       .falt label { display: flex; flex-direction: column; gap: 5px; font-size: 15px; color: var(--text2); }
       .falt label.hel { grid-column: 1 / -1; }
-      .falt input { min-height: 50px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface2); color: var(--text); font: inherit; font-size: 17px; padding: 0 14px; outline: none; }
+      .falt input { min-height: 50px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface2); color: var(--text); font: inherit; font-size: 17px; padding: 0 14px; outline: none; color-scheme: dark; }
       .falt input:focus { border-color: var(--accent); }
       .chips { display: flex; gap: 8px; flex-wrap: wrap; }
-      .chips button { min-height: 48px; padding: 0 16px; border-radius: 24px; border: 1px solid var(--line); background: transparent; color: var(--text); font: inherit; font-size: 16px; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
-      .chips button[aria-pressed='true'] { background: var(--surface2); border-color: var(--text2); }
+      .chips button { min-height: 48px; padding: 0 16px 0 8px; border-radius: 24px; border: 1px solid var(--line); background: transparent; color: var(--text); font: inherit; font-size: 16px; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+      .chips button[aria-pressed='true'] { background: var(--surface2); border-color: var(--accent); }
       .rakna { font-size: 16px; color: var(--text2); }
       .seg { display: flex; gap: 8px; }
       .seg > * { flex: 1; }
@@ -186,83 +288,219 @@ export class ChLakemedel extends View {
       .forslag .t span { font-size: 15px; color: var(--text2); }
       .bilder { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
       .bilder button { aspect-ratio: 3 / 4; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); padding: 0; background: #000; cursor: pointer; position: relative; }
-      .claude { display: flex; align-items: center; gap: 14px; padding: 12px 14px 12px 20px; border-radius: 20px; background: color-mix(in srgb, var(--accent) 10%, var(--surface)); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); font-size: 17px; }
-      .claude > span { flex-grow: 1; }
       .bilder button[aria-pressed='true'] { outline: 3px solid var(--accent); outline-offset: -3px; }
       .bilder .nr { position: absolute; top: 8px; right: 8px; width: 30px; height: 30px; border-radius: 15px; background: var(--accent); color: var(--bg); font-size: 16px; font-weight: 600; display: flex; align-items: center; justify-content: center; }
       .bilder img { width: 100%; height: 100%; object-fit: cover; }
       .claude { display: flex; gap: 10px; align-items: center; color: var(--text2); font-size: 17px; }
+      @media (prefers-reduced-motion: reduce) {
+        .scrim, .sheet, .punkt, .msg, .tanker, .seg2 .glid { animation: none !important; transition: none !important; }
+      }
     `,
   ];
 
   render() {
     const v = this.state.lakemedel;
     if (!v) return html`<div class="screen">${this.header('familjen')}<section class="tile"><span class="muted">Läkemedelskollen finns i fristående läge.</span></section></div>`;
-    const d = idag(this.state.now);
+    const rader = v.rader.filter((r) => !this.filter || r.l.person === this.filter);
+    const fokus = v.rader.find((r) => r.l.id === this.fokusId);
     return html`<div class="screen">
       ${this.header('familjen')}
-      <div class="top">
-        <a class="tillbaka" href="#/familjen">← Familjen</a>
-        <h1>Läkemedel</h1>
-        <span class="grow"></span>
-        ${v.kanLasa ? html`<button class="btn2" @click=${() => (this.blad = 'valj')}>${spark(18)} Läs av det som delats</button>` : nothing}
-        <button class="btn1" ?disabled=${!v.personer.length} @click=${() => this.nytt()}>+ Lägg till</button>
-      </div>
-      ${v.laser
-        ? html`<div class="claude" role="status">${spark(20)}<span>Claude läser av ${v.laser} från telefonen …</span></div>`
-        : v.forslag
-          ? html`<div class="claude">${spark(20)}<span>Claude har läst av <b>${v.forslag.titel}</b>: ${this.antalForslag(v.forslag.bild)}. Inget ändras förrän ni sparar.</span>
-              <button class="btn1" @click=${() => { this.franDelat = true; this.blad = 'bild'; this.laser = ''; this.byggForslag(v.forslag!.bild); }}>Granska</button>
-              <button class="btn2" @click=${() => this.actions.glomLmForslag?.()}>Släng</button></div>`
-          : v.fel
-            ? html`<div class="claude">${spark(20)}<span>${v.fel}</span><button class="btn2" @click=${() => this.actions.glomLmForslag?.()}>OK</button></div>`
-            : nothing}
-      <div class="cols">
-        <section class="tile" style="gap:10px">
-          ${v.rader.length
-            ? html`<div class="lista">${v.rader.map(({ l, s, namn, farg }) => {
-                const racker = rackerDagar(l);
-                const andel = racker ? Math.max(0, Math.min(1, (s.dagarKvar + 1) / racker)) : 0;
-                return html`<div class="kort ${s.varna ? 'varna' : ''}">
-                  <span class="vem"><span class="dot" style="background:${farg}"></span>${namn}</span>
-                  <span class="namn">${l.namn}${l.styrka ? html`<small>${l.styrka}</small>` : nothing}</span>
-                  <div class="mat" role="img" aria-label="${Math.max(0, s.dagarKvar + 1)} av ${racker} dagar kvar"><span style="width:${andel * 100}%"></span></div>
-                  <span class="rad">${s.rad}</span>
-                  <span class="varfor">${[s.varfor, `${l.dos} ${enhetText(l.dos, l.enhet)} om dagen`, l.uttagKvar === null ? 'uttag kvar okänt' : `${l.uttagKvar} uttag kvar`, l.giltigtTill ? `gäller till ${kortDatum(l.giltigtTill)}` : ''].filter((x, i, a) => x && a.indexOf(x) === i).join(' · ')}</span>
-                  <div class="knappar">
-                    ${s.atgard !== 'fornya' || (l.uttagKvar ?? 1) > 0 ? html`<button class=${s.varna && s.atgard === 'hamta' ? 'btn1' : 'btn2'} @click=${() => { this.uttagId = l.id; this.pris = l.pris ? String(l.pris) : ''; this.blad = 'uttag'; }}>Hämtat ut</button>` : nothing}
-                    ${s.atgard === 'fornya' ? html`<a class=${s.varna ? 'btn1' : 'btn2'} href=${E1177()} target="_blank" rel="noopener">Förnya på 1177</a>` : nothing}
-                    <button class="btn2" @click=${() => { this.utkast = { ...l }; this.blad = 'lm'; }}>Ändra</button>
-                  </div>
-                </div>`;
-              })}</div>`
-            : html`<div class="tom">
-                <span style="font-size:22px;color:var(--text)">Håll koll på familjens läkemedel</span>
-                <span>Lägg in dos, förpackning och senaste uttag. Panelen räknar ut när det tar slut och säger till ${FORVARNING} dagar innan, både när det är dags att hämta ut och när receptet behöver förnyas.</span>
-                <span>Snabbast: öppna receptlistan hos apoteket eller på 1177 i Safari och dela sidan med <b>Dela till hemmet</b>. Claude läser av den själv, och ni granskar här innan något sparas.</span>
-              </div>`}
-        </section>
-        <section class="tile" style="gap:4px">
-          <span class="label">Högkostnadsskyddet</span>
-          ${v.skydd.map(({ h, s }) => html`<div class="skydd">
-            <span class="h"><span>${h.namn}</span><button class="btn2" style="min-height:44px;font-size:15px" @click=${() => { this.hk = { ...h }; this.blad = 'hk'; }}>Ändra</button></span>
-            ${!s.gammal ? html`<div class="mat"><span style="width:${Math.min(100, (h.betalt / s.tak) * 100)}%"></span></div>` : nothing}
-            <span class="t">${s.rad}</span>
-          </div>`)}
-          <button class="btn2" style="margin-top:6px" ?disabled=${!v.personer.length} @click=${() => { this.hk = { id: '', namn: '', personer: [], start: d, betalt: 0 }; this.blad = 'hk'; }}>+ Högkostnadsskydd</button>
-          <span class="info" style="margin-top:6px">Barn i samma familj delar ett skydd; en vuxen har ett eget. Panelen lägger till det ni betalar när ni trycker Hämtat ut.</span>
-          <div class="grow"></div>
-          ${this.actions.setLmNotis
-            ? html`<div class="vaxla"><span>Påminn i telefonerna<br /><span class="info">${FORVARNING} dagar innan, kl 8</span></span>
-                <button aria-pressed=${v.notis ? 'true' : 'false'} @click=${() => this.actions.setLmNotis!(!v.notis)}>${v.notis ? 'På' : 'Av'}</button></div>`
-            : nothing}
-          <span class="info">Recept förnyas på 1177 med BankID, av er själva. Panelen loggar aldrig in någonstans och ändrar bara det ni godkänner.</span>
-          <a class="btn2" href=${E1177()} target="_blank" rel="noopener">Öppna 1177</a>
-        </section>
-      </div>
-      ${this.msg ? html`<div class="msg" role="status">${this.msg}</div>` : nothing}
+      <section class="tile yta">
+        <div class="topp">
+          <div class="rubrik grow">
+            <h1>Läkemedel<span class="under">${v.rader.length ? `${v.rader.length} läkemedel${v.attGora ? ` · ${v.attGora} att göra` : ' · allt räcker'}` : 'Familjens recept och uttag'}</span></h1>
+          </div>
+          ${this.folk()}
+          <button class="pill" ?disabled=${!v.personer.length} @click=${() => (this.vy === 'skydd' ? this.nyttSkydd() : this.nytt())}>+ Lägg in</button>
+          <div class="seg2 ${this.vy === 'skydd' ? 'andra' : ''}" role="group" aria-label="Visa">
+            <span class="glid"></span>
+            <button aria-pressed=${this.vy === 'racker' ? 'true' : 'false'} @click=${() => (this.vy = 'racker')}>Hur länge det räcker</button>
+            <button aria-pressed=${this.vy === 'skydd' ? 'true' : 'false'} @click=${() => { this.vy = 'skydd'; this.fokusId = ''; }}>Högkostnadsskydd</button>
+          </div>
+        </div>
+        ${this.overblick()}
+        ${this.vy === 'skydd' ? this.skyddVy() : v.rader.length ? this.tidslinje(rader) : this.tomVy()}
+        ${this.nederst()}
+        ${fokus || this.msg
+          ? html`<div class="flyt">
+              ${this.msg ? html`<span class="msg" role="status">${this.msg}</span>` : nothing}
+              ${fokus ? this.punkt(fokus) : nothing}
+            </div>`
+          : nothing}
+      </section>
     </div>
     ${this.blad ? this.bladVy() : nothing}`;
+  }
+
+  private folk() {
+    const v = this.state.lakemedel!;
+    // Bara de som har läkemedel eller ett högkostnadsskydd.
+    const med = new Set([...v.rader.map((r) => r.l.person), ...v.skydd.flatMap((x) => x.h.personer)]);
+    const folk = v.personer.filter((p) => med.has(p.id));
+    if (folk.length < 2) return nothing;
+    return html`<div class="folk ${this.filter ? 'valt' : ''}" role="group" aria-label="Visa för">
+      ${folk.map((p) => html`<button style="--f:${p.color}" aria-label=${p.name} aria-pressed=${this.filter === p.id ? 'true' : 'false'}
+        @click=${() => { this.filter = this.filter === p.id ? '' : p.id; this.fokusId = ''; }}>${ansikte(p.name, p.color)}</button>`)}
+    </div>`;
+  }
+
+  /** Claudes rad: vad den läser av eller har läst av, annars läget i en mening. */
+  private overblick() {
+    const v = this.state.lakemedel!;
+    let text;
+    let knappar = html``;
+    if (v.laser) text = html`<span class="tanker">Jag läser av ${v.laser} från telefonen …</span>`;
+    else if (v.forslag) {
+      text = html`Jag har läst av <b>${v.forslag.titel}</b>: ${this.antalForslag(v.forslag.bild)}. Inget ändras förrän ni sparar.`;
+      knappar = html`<button class="btn1" style="min-height:48px" @click=${() => { this.franDelat = true; this.blad = 'bild'; this.laser = ''; this.byggForslag(v.forslag!.bild); }}>Granska</button>
+        <button class="pill" @click=${() => this.actions.glomLmForslag?.()}>Släng</button>`;
+    } else if (v.fel) {
+      text = html`${v.fel}`;
+      knappar = html`<button class="pill" @click=${() => this.actions.glomLmForslag?.()}>OK</button>`;
+    } else if (!v.rader.length) text = html`Dela receptlistan från apoteket eller 1177 till hemmet, så läser jag av den åt er.`;
+    else {
+      const varna = v.rader.filter((r) => r.s.varna);
+      const forst = v.rader.filter((r) => !r.s.varna).sort((a, b) => a.s.slut.localeCompare(b.s.slut))[0];
+      const fore = (r: (typeof v.rader)[number]) => html`<b>${genitiv(r.namn)} ${r.l.namn}</b>`;
+      if (varna.length === 1) text = html`${fore(varna[0])}: ${lc(varna[0].s.rad)}.${forst ? ` Allt annat räcker till ${kortDatum(forst.s.slut)} eller längre.` : ''}`;
+      else if (varna.length > 1) text = html`${varna.length} läkemedel behöver tas om hand inom ${FORVARNING} dagar. Börja med ${fore(varna[0])}: ${lc(varna[0].s.rad)}.`;
+      else text = html`Allt räcker en tid till. Först tar ${fore(forst!)} slut, ${kortDatum(forst!.s.slut)}, och jag säger till ${FORVARNING} dagar innan.`;
+    }
+    return html`<div class="overblick"><span class="ikon">${spark(18)}</span><span class="text">${text}</span>${knappar}</div>`;
+  }
+
+  private tomVy() {
+    return html`<div class="tom">
+      <span class="stor">Håll koll på familjens läkemedel</span>
+      <span>Lägg in dos, förpackning och senaste uttag, så räknar panelen ut när det tar slut och säger till ${FORVARNING} dagar innan: när det är dags att <b>hämta ut</b>, och när receptet behöver <b>förnyas</b>.</span>
+      <span>Snabbast är att öppna receptlistan hos apoteket eller på 1177 i Safari och dela sidan med <b>Dela till hemmet</b>. Claude läser av den, och ni granskar innan något sparas.</span>
+    </div>`;
+  }
+
+  // ---- tidslinjen -----------------------------------------------------------
+  private tidslinje(rader: LakemedelVy['rader']) {
+    const d = idag(this.state.now);
+    const x = (dagar: number) => `${(Math.max(0, Math.min(DAGAR, dagar)) / DAGAR) * 100}%`;
+    // Måndagar som stödlinjer, och en etikett varannan vecka (månaden när den byts).
+    const veckor: { dag: number; text: string; man: boolean }[] = [];
+    const dow = (new Date(d + 'T12:00').getDay() + 6) % 7;
+    let senasteMan = Number(d.slice(5, 7));
+    for (let i = 7 - dow, n = 0; i < DAGAR; i += 7, n++) {
+      const dt = plusDagar(d, i);
+      const man = Number(dt.slice(5, 7));
+      const ny = man !== senasteMan;
+      senasteMan = man;
+      veckor.push({ dag: i, text: ny ? MAN[man - 1] : n % 2 === 0 ? `${Number(dt.slice(8))}/${man}` : '', man: ny });
+    }
+    const grupper = this.state.lakemedel!.personer.map((p) => ({ p, r: rader.filter((r) => r.l.person === p.id) })).filter((g) => g.r.length);
+    return html`<div class="linje">
+      <div></div>
+      <div class="axel" aria-hidden="true">
+        <span class="idag" style="left:0">i dag</span>
+        ${veckor.filter((w) => w.text && w.dag > 5).map((w) => html`<span class=${w.man ? 'man' : ''} style="left:${x(w.dag)}">${w.text}</span>`)}
+      </div>
+      <div class="kropp">
+        ${grupper.map(({ p, r }) => html`
+          ${grupper.length > 1 || this.filter ? html`<div class="grupp">${ansikte(p.name, p.color, 'liten')}${p.name}</div>` : nothing}
+          ${r.map(({ l, s, farg }) => {
+            const kvar = dagarMellan(d, s.slut) + 1;
+            const racker = rackerDagar(l);
+            const nastaFinns = l.uttagKvar === null || l.uttagKvar > 0;
+            const rx = l.giltigtTill ? dagarMellan(d, l.giltigtTill) : null;
+            const senast = dagarMellan(d, s.senast);
+            return html`<button class="rad ${s.varna ? 'varna' : ''}" style="--f:${farg}" aria-pressed=${this.fokusId === l.id ? 'true' : 'false'}
+              @click=${() => (this.fokusId = this.fokusId === l.id ? '' : l.id)}>
+              <span class="namn"><b>${l.namn}${l.styrka ? html`<small>${l.styrka}</small>` : nothing}</b><span>${s.varna ? s.rad : `Räcker till ${kortDatum(s.slut)}`}</span></span>
+              <span class="spar" aria-hidden="true">
+                ${veckor.map((w) => html`<span class="vecka" style="left:${x(w.dag)}"></span>`)}
+                ${kvar > 0
+                  ? html`<span class="bar ${kvar > DAGAR ? 'pil' : 'slut'}" style="left:0;width:${x(kvar)}">${kvar >= 6 ? `${kvar} d` : ''}</span>`
+                  : nothing}
+                ${kvar < DAGAR
+                  ? html`<span class="nasta ${nastaFinns ? '' : 'fornya'}" style="left:calc(${x(Math.max(0, kvar))} + 3px);width:calc(${x(Math.min(racker, DAGAR - Math.max(0, kvar)))} - 3px)"></span>`
+                  : nothing}
+                ${senast >= 0 && senast < DAGAR && s.atgard ? html`<span class="senast" style="left:${x(senast)}"></span>` : nothing}
+                ${rx !== null && rx >= 0 && rx < DAGAR ? html`<span class="rx" style="left:${x(rx)}"><span>recept</span></span>` : nothing}
+                <span class="nu"></span>
+              </span>
+            </button>`;
+          })}`)}
+      </div>
+    </div>
+    <div class="forklaring" aria-hidden="true">
+      <span><i class="b"></i>Förpackningen som används</span>
+      <span><i class="n"></i>Nästa uttag</span>
+      <span><i class="s"></i>Hämta ut eller förnya senast</span>
+    </div>`;
+  }
+
+  private punkt(r: LakemedelVy['rader'][number]) {
+    const { l, s, namn } = r;
+    const fakta = [`${l.dos} ${enhetText(l.dos, l.enhet)} om dagen`, `${rackerDagar(l)} dagar per förpackning`, l.uttagKvar === null ? 'uttag kvar okänt' : `${l.uttagKvar} uttag kvar`, l.giltigtTill ? `receptet gäller till ${kortDatum(l.giltigtTill)}` : ''].filter(Boolean).join(' · ');
+    return html`<div class="punkt ${s.varna ? 'varna' : ''}" role="dialog" aria-label=${l.namn}>
+      ${ansikte(namn, r.farg)}
+      <div style="display:flex;flex-direction:column;gap:4px;min-width:0">
+        <span class="titel">${genitiv(namn)} ${l.namn}${l.styrka ? html`<small>${l.styrka}</small>` : nothing}</span>
+        <span class="text">${s.rad}.</span>
+        <span class="fakta">${s.varfor ? `${s.varfor}. ` : ''}${fakta}</span>
+      </div>
+      <button class="rund" aria-label="Stäng" @click=${() => (this.fokusId = '')}>×</button>
+      <div class="knappar">
+        ${s.atgard === 'fornya' ? html`<a class="btn1" href=${E1177()} target="_blank" rel="noopener">Förnya på 1177</a>` : nothing}
+        ${s.atgard !== 'fornya' || (l.uttagKvar ?? 1) > 0
+          ? html`<button class=${s.atgard === 'fornya' ? 'btn2' : 'btn1'} @click=${() => { this.uttagId = l.id; this.pris = l.pris ? String(l.pris) : ''; this.blad = 'uttag'; }}>Hämtat ut</button>`
+          : nothing}
+        <button class="btn2" @click=${() => { this.utkast = { ...l }; this.blad = 'lm'; }}>Ändra</button>
+      </div>
+    </div>`;
+  }
+
+  // ---- högkostnadsskyddet ---------------------------------------------------
+  private nyttSkydd() {
+    this.hk = { id: '', namn: '', personer: [], start: idag(this.state.now), betalt: 0 };
+    this.blad = 'hk';
+  }
+
+  private skyddVy() {
+    const v = this.state.lakemedel!;
+    const d = idag(this.state.now);
+    const skydd = v.skydd.filter((x) => !this.filter || x.h.personer.includes(this.filter));
+    return html`<div class="skydden">
+      ${skydd.map(({ h, s }) => {
+        const folk = h.personer.map((id) => v.personer.find((p) => p.id === id)).filter((p): p is NonNullable<typeof p> => !!p);
+        const lang = dagarMellan(h.start, s.slut) || 365;
+        const gatt = Math.max(0, Math.min(1, dagarMellan(h.start, d) / lang));
+        return html`<button class="skydd" style="border-left:none;border-right:none;border-bottom:none;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;width:100%"
+          @click=${() => { this.hk = { ...h }; this.blad = 'hk'; }}>
+          <span class="vem"><span class="ansikten">${folk.map((p) => ansikte(p.name, p.color, 'liten'))}</span>${h.namn}</span>
+          <span class="belopp">${kr(h.betalt)}${!s.gammal ? html`<small>av ${kr(s.tak)}</small>` : nothing}</span>
+          ${!s.gammal ? html`<span class="matare ${s.frikort ? 'frikort' : ''}"><span style="width:${Math.min(100, (h.betalt / s.tak) * 100)}%"></span></span>` : nothing}
+          <span class="t">${s.rad}</span>
+          ${!s.gammal
+            ? html`<span class="period"><span>${kortDatum(h.start)}</span><span class="spar2"><span style="left:${gatt * 100}%"></span></span><span>${kortDatum(s.slut)}</span></span>`
+            : nothing}
+        </button>`;
+      })}
+      ${!skydd.length ? html`<div class="tom"><span class="stor">Inget högkostnadsskydd inlagt</span><span>Lägg in ett för varje vuxen och ett gemensamt för barnen. Beloppet står på kvittot och i apotekets app. Panelen lägger till det ni betalar när ni trycker <b>Hämtat ut</b>.</span></div>` : nothing}
+      <span class="info" style="margin-top:auto;padding-top:12px">Barn i samma familj delar ett skydd. Taket är 3 800 kr för perioder som började 1 juli 2025 eller senare, annars 2 950 kr. Perioden gäller i tolv månader från första köpet.</span>
+    </div>`;
+  }
+
+  // ---- raden längst ner -----------------------------------------------------
+  private nederst() {
+    const v = this.state.lakemedel!;
+    const varna = v.rader.filter((r) => r.s.varna);
+    return html`<div class="nederst" role="group" aria-label="Att göra">
+      ${varna.map((r) => html`<button class="chip varna" aria-pressed=${this.fokusId === r.l.id ? 'true' : 'false'} @click=${() => { this.vy = 'racker'; this.fokusId = this.fokusId === r.l.id ? '' : r.l.id; }}>
+        <span class="ik">${r.s.atgard === 'fornya' ? '↻' : '!'}</span>${r.s.atgard === 'fornya' ? 'Förnya' : 'Hämta ut'} ${r.l.namn}<span class="nar">${r.namn} · ${kortDatum(r.s.senast < idag(this.state.now) ? idag(this.state.now) : r.s.senast)}</span></button>`)}
+      ${!varna.length && v.rader.length ? html`<span class="muted" style="padding-left:6px">Inget att göra just nu.</span>` : nothing}
+      <span class="grow"></span>
+      ${v.kanLasa ? html`<button class="chip" @click=${() => (this.blad = 'valj')}><span class="ik">${spark(16)}</span>Läs av det som delats</button>` : nothing}
+      ${this.actions.setLmNotis
+        ? html`<button class="chip enkel ${v.notis ? 'pa' : ''}" aria-pressed=${v.notis ? 'true' : 'false'} @click=${() => this.actions.setLmNotis!(!v.notis)}>Påminn telefonerna: ${v.notis ? 'på' : 'av'}</button>`
+        : nothing}
+      <a class="chip enkel" href=${E1177()} target="_blank" rel="noopener">Öppna 1177</a>
+    </div>`;
   }
 
   private stang = () => {

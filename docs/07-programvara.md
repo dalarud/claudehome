@@ -228,7 +228,7 @@ Panelen räknar själv ut det som inte kräver omdöme (`enkelPlan`), även utan
 
 ### Läkemedelskollen
 
-`#/lakemedel` (Familjen › Köket-rutan › *Läkemedel*). Familjens fasta läkemedel, ett kort per läkemedel och person: dos per dag, antal per uttag, senaste uttag, uttag kvar, receptets sista dag och (valfritt) pris. All uträkning sker i `src/data/lakemedel.ts` (testad), inte av Claude:
+`#/lakemedel` (Familjen › Köket-rutan › *Läkemedel*). Vyn har samma skal som Planeringen (en yta, rubrik, ansikten som filter, Claudes rad och en knapprad nederst), men visar en tidslinje 70 dagar framåt: en rad per läkemedel med förpackningen som används, nästa uttag (streckat, randigt när receptet måste förnyas), en prick för *senast* och receptets sista dag. Tryck på en rad för Hämtat ut, Förnya på 1177 och Ändra. Fliken *Högkostnadsskydd* visar belopp, tak och perioden. Familjens fasta läkemedel, ett kort per läkemedel och person: dos per dag, antal per uttag, senaste uttag, uttag kvar, receptets sista dag och (valfritt) pris. All uträkning sker i `src/data/lakemedel.ts` (testad), inte av Claude:
 
 - **När det tar slut:** senaste uttag + ⌊antal per uttag / dos⌋ dagar.
 - **Förvarning 5 dagar innan** (`FORVARNING`): *Hämta ut* om uttag finns kvar, annars *Förnya receptet* (inga uttag kvar, receptet har gått ut eller går ut innan nästa förpackning är slut).
