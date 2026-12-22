@@ -155,6 +155,7 @@ export class ChRost extends LitElement {
   }
 
   private visa(): void {
+    if (!this.open) diag('röstruta', `${this.status.lage}${this.status.hort ? ' · ' + this.status.hort.slice(0, 40) : ''}`);
     this.open = true;
     window.clearTimeout(this.closeTimer);
     // Väck panelen om den vilar.

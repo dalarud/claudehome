@@ -28,6 +28,7 @@ import './components/ch-vackning';
 import './components/ch-rost';
 import { getMode, setMode } from './data/settings';
 import { unlockAudio } from './data/sound';
+import { diag } from './data/diag';
 
 /** Är en textruta, lista eller ett val i fokus, även inne i vyernas shadow DOM? */
 function typing(): boolean {
@@ -97,6 +98,7 @@ export class ChApp extends LitElement {
   connectedCallback(): void {
     super.connectedCallback();
     window.addEventListener('hashchange', this.onHash);
+    window.addEventListener('pointerdown', this.noteraTryck, { capture: true, passive: true });
     window.addEventListener('resize', this.fit);
     for (const ev of ['pointerdown', 'keydown', 'input', 'focusin', 'paste']) window.addEventListener(ev, this.poke, { passive: true });
     // Rösten och den stora knappen väcker panelen (utan tryck).
@@ -195,8 +197,20 @@ export class ChApp extends LitElement {
     location.reload();
   };
 
+  /** Senaste trycket: vad det träffade, för felsökningsloggen när vyn byts. */
+  private trycktPa = { t: 0, vad: '' };
+  private noteraTryck = (ev: Event) => {
+    const el = ev.composedPath()[0] as HTMLElement | undefined;
+    const text = (el?.closest?.('button,a')?.textContent ?? el?.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 30);
+    this.trycktPa = { t: Date.now(), vad: `${el?.tagName?.toLowerCase() ?? '?'}${el?.className && typeof el.className === 'string' ? '.' + el.className.split(' ')[0] : ''} ”${text}”` };
+  };
+
   private onHash = () => {
+    const fran = this.route;
     this.route = parseRoute(location.hash);
+    // Felsökning: varför panelen bytte vy (tryck, vila, larm …).
+    const sedan = Date.now() - this.trycktPa.t;
+    if (fran !== this.route) diag('vy', `${fran} → ${this.route}${sedan < 2000 ? ` · tryck på ${this.trycktPa.vad}` : ' · utan tryck'}${typing() ? ' · skriver' : ''}`);
     this.requestUpdate();
   };
 

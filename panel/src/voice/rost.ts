@@ -59,6 +59,13 @@ type Igenkanning = {
 };
 type IgenkanningKlass = new () => Igenkanning;
 
+/** Är en textruta i fokus, även inne i vyernas shadow DOM? */
+function skriver(): boolean {
+  let el: Element | null = document.activeElement;
+  while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+  return !!el && (/^(INPUT|TEXTAREA)$/.test(el.tagName) || (el as HTMLElement).isContentEditable);
+}
+
 /** iPadens egen taligenkänning (samma som diktering). Whisper i Safari kraschar iPaden (för lite minne). */
 function appleTal(): IgenkanningKlass | null {
   if (typeof window === 'undefined' || !isIOS()) return null;
@@ -83,6 +90,8 @@ export class Rost {
   private srText = '';
   private srTimer = 0;
   private srOmstart = 0;
+  /** Någon skriver i en textruta: iPadens mikrofon lämnas till tangentbordet (annars krockar de). */
+  private skrivPaus = false;
   private lyssnare = new Set<(s: RostStatus) => void>();
 
   private modell: RostModell | null = null;
@@ -204,6 +213,7 @@ export class Rost {
     };
     sr.onerror = (e) => {
       if (e.error === 'aborted') return; // vår egen omstart efter en mening
+      if (this.skrivPaus || skriver()) return; // tangentbordet tog mikrofonen
       diag('röst fel', `iPadens taligenkänning: ${e.error}`);
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
         this.sr = null;
@@ -211,7 +221,7 @@ export class Rost {
       }
     };
     sr.onend = () => {
-      if (this.sr !== sr) return;
+      if (this.sr !== sr || this.skrivPaus) return;
       // Den slutar av sig själv efter en stund: starta om direkt.
       this.srOmstart++;
       if (this.srOmstart % 100 === 0) diag('röst', `iPadens taligenkänning har startats om ${this.srOmstart} gånger`);
@@ -233,6 +243,31 @@ export class Rost {
       this.satt({ lage: 'fel', info: `Taligenkänningen gick inte att starta (${err instanceof Error ? err.message : err}).` });
       return;
     }
+    // Tangentbordet och taligenkänningen delar mikrofonen. Medan någon skriver pausas lyssnandet,
+    // så att inget hörs, ingen ruta kommer upp och tangentbordet inte fälls ned mitt i.
+    window.addEventListener('focusin', () => {
+      if (this.sr !== sr || this.skrivPaus || !skriver()) return;
+      this.skrivPaus = true;
+      clearTimeout(this.srTimer);
+      this.srText = '';
+      if (this.status.lage === 'hor' || this.status.lage === 'vantar') this.satt({ lage: 'lyssnar', hort: '' });
+      try {
+        sr.abort();
+      } catch {
+        /* redan stoppad */
+      }
+    });
+    window.addEventListener('focusout', () => {
+      window.setTimeout(() => {
+        if (this.sr !== sr || !this.skrivPaus || skriver()) return;
+        this.skrivPaus = false;
+        try {
+          sr.start();
+        } catch {
+          /* startar redan */
+        }
+      }, 400);
+    });
     window.setTimeout(vakna, 500);
     this.satt({ lage: 'lyssnar', info: 'Säg ”Hej Claude” och sedan vad du vill.', laddat: 1, enhet: 'iPadens taligenkänning' });
     diag('röst klar', 'iPadens taligenkänning');
