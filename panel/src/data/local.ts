@@ -3781,7 +3781,7 @@ export class LocalBackend extends Backend {
       try {
         const r = await this.hem.tabort(e.date, e.time, e.title);
         const namn = r.telefoner.map((x) => x.name);
-        const gamla = r.telefoner.filter((x) => x.v < 2).map((x) => x.name);
+        const gamla = r.telefoner.filter((x) => x.v < 3).map((x) => x.name);
         const vems = (n: string[]) => n.map((x) => (/[sxz]$/i.test(x) ? x : `${x}s`)).join(' och ');
         this.hemData = { ...this.hemData!, tabort: [...(this.hemData?.tabort ?? []), ...r.telefoner.map((x) => ({ date: e.date, time: e.time, title: e.title, at: Date.now(), person: x.id }))] };
         const lid = this.log(`”${e.title}” tas bort i ${vems(namn)} telefon nästa gång Synka hemmet körs.`, 'I panelen', { kind: 'tabortTel', date: e.date, time: e.time, title: e.title });

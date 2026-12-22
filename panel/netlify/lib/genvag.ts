@@ -2,8 +2,9 @@
 // så panelen lämnar ut dem osignerade för att signeras en gång på en Mac
 // (`shortcuts sign --mode anyone`), och den signerade filen laddas upp igen.
 //
-//   synka:  kommande kalenderhändelser → POST {kalender, v: 2} till personens adress; svaret har
-//           "tabort" (rader) som genvägen sedan tar bort med Ta bort händelser (som frågar först)
+//   synka:  kommande kalenderhändelser → POST {kalender, v: 3} till personens adress; svaret har
+//           "tabort" (ordbok: raden med bara a–z och 0–9 → 1) som genvägen sedan tar bort med
+//           Ta bort händelser (som frågar först)
 //   handla: "Vad ska vi handla?" → POST {vara} → läser upp svaret (Siri: "Handla")
 //   skicka: i Safaris delningsmeny: plockar receptdatan ur sidan → POST {data} → "visas nu på panelen"
 //   dela:   i delningsmenyn för allt (foto, Spotify, Kartor, Safari, text), utan frågor →
@@ -18,7 +19,7 @@ export type GenvagNamn = 'synka' | 'handla' | 'plats' | 'skicka' | 'dela';
 export const GENVAG_NAMN: GenvagNamn[] = ['synka', 'handla', 'plats', 'skicka', 'dela'];
 export const GENVAG_TITEL: Record<GenvagNamn, string> = { synka: 'Synka hemmet', handla: 'Handla', plats: 'Dela plats', skicka: 'Till hemmet', dela: 'Dela till hemmet' };
 /** Genvägarnas version: en uppladdad signerad fil av en äldre version räknas som saknad, så att den signeras om. */
-export const GENVAG_VERSION: Record<GenvagNamn, number> = { synka: 2, handla: 1, plats: 1, skicka: 1, dela: 1 };
+export const GENVAG_VERSION: Record<GenvagNamn, number> = { synka: 3, handla: 1, plats: 1, skicka: 1, dela: 1 };
 /** Det som genvägen Dela till hemmet tar emot i delningsmenyn. */
 const DELA_IN = ['WFImageContentItem', 'WFPhotoMediaContentItem', 'WFURLContentItem', 'WFSafariWebPageContentItem', 'WFStringContentItem', 'WFLocationContentItem', 'WFRichTextContentItem', 'WFGenericFileContentItem'];
 
@@ -129,6 +130,7 @@ export function genvag(namn: GenvagNamn): string {
     const U = {
       events: 'A1D7C2E0-1F4B-4C1E-9E61-0C0E5E5A0001', text: 'A1D7C2E0-1F4B-4C1E-9E61-0C0E5E5A0002', loop: 'A1D7C2E0-1F4B-4C1E-9E61-0C0E5E5A0003', url: 'A1D7C2E0-1F4B-4C1E-9E61-0C0E5E5A0004',
       tabort: 'A1D7C2E0-1F4B-4C1E-9E61-0C0E5E5A0005', rad: 'A1D7C2E0-1F4B-4C1E-9E61-0C0E5E5A0006',
+      nyckel: 'A1D7C2E0-1F4B-4C1E-9E61-0C0E5E5A0007', traff: 'A1D7C2E0-1F4B-4C1E-9E61-0C0E5E5A0008',
     };
     const G = 'A1D7C2E0-1F4B-4C1E-9E61-0C0E5E5A0010';
     const G2 = 'A1D7C2E0-1F4B-4C1E-9E61-0C0E5E5A0011';
@@ -140,18 +142,27 @@ export function genvag(namn: GenvagNamn): string {
       act('repeat.each', { GroupingIdentifier: G, WFControlFlowMode: 0, WFInput: attachment(output(U.events, 'Upcoming Events')) }),
       act('gettext', { UUID: U.text, WFTextActionText: rad() }),
       act('repeat.each', { GroupingIdentifier: G, WFControlFlowMode: 2, UUID: U.loop }),
-      // v 2: genvägen tar bort händelser som panelen bett om (svaret har dem i "tabort", en rad per händelse).
-      post(U.url, [jsonField('kalender', tokens(output(U.loop, 'Repeat Results'))), jsonField('v', tokens('2'))]),
+      // v 3: genvägen tar bort händelser som panelen bett om. Svaret har dem i "tabort", en ordbok med
+      // raden utan annat än bokstäverna a–z och siffror som nyckel (så att punkter i datumen inte blir nyckelvägar).
+      post(U.url, [jsonField('kalender', tokens(output(U.loop, 'Repeat Results'))), jsonField('v', tokens('3'))]),
       act('getvalueforkey', { UUID: U.tabort, WFGetDictionaryValueType: 'Value', WFDictionaryKey: 'tabort', WFInput: attachment(output(U.url, 'Contents of URL')) }),
       act('repeat.each', { GroupingIdentifier: G2, WFControlFlowMode: 0, WFInput: attachment(output(U.events, 'Upcoming Events')) }),
       act('gettext', { UUID: U.rad, WFTextActionText: rad() }),
-      // Om listan att ta bort innehåller just den här händelsens rad: Ta bort händelser (telefonen frågar först).
+      act('text.replace', {
+        UUID: U.nyckel,
+        WFInput: tokens(output(U.rad, 'Text')),
+        WFReplaceTextFind: '[^A-Za-z0-9]',
+        WFReplaceTextReplace: '',
+        WFReplaceTextRegularExpression: true,
+        WFReplaceTextCaseSensitive: true,
+      }),
+      act('getvalueforkey', { UUID: U.traff, WFGetDictionaryValueType: 'Value', WFDictionaryKey: tokens(output(U.nyckel, 'Updated Text')), WFInput: attachment(output(U.tabort, 'Dictionary Value')) }),
+      // Om händelsen finns i ordboken ("har ett värde", inget att jämföra med): Ta bort händelser (telefonen frågar först).
       act('conditional', {
         GroupingIdentifier: G3,
         WFControlFlowMode: 0,
-        WFCondition: 99,
-        WFInput: { Type: 'Variable', Variable: attachment(output(U.tabort, 'Dictionary Value')) },
-        WFConditionalActionString: tokens(output(U.rad, 'Text')),
+        WFCondition: 100,
+        WFInput: { Type: 'Variable', Variable: attachment(output(U.traff, 'Dictionary Value')) },
       }),
       act('removeevents', { WFInputEvents: attachment({ Type: 'Variable', VariableName: 'Repeat Item', Aggrandizements: [{ Type: 'WFCoercionVariableAggrandizement', CoercionItemClass: ev }] }) }),
       act('conditional', { GroupingIdentifier: G3, WFControlFlowMode: 2 }),

@@ -45,7 +45,7 @@ export interface HemServer {
   kalender: HemCalEvent[];
   handla: HemShop[];
   vack: Vackning[];
-  /** v: genvägens version i telefonen (2: kan ta bort händelser). */
+  /** v: genvägens version i telefonen (3: kan ta bort händelser). */
   synk: { person: string; at: number; cal: number; shop: number; v?: number }[];
   /** Telefonernas händelser som väntar på att tas bort av genvägen. */
   tabort?: { date: string; time: string; title: string; at: number; person: string }[];

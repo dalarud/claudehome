@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { efterSynk, fromSthlm, mergeCalendars, mergeFromPanel, nextDue, nextRing, parseCalendar, parseWhen, splitItems, sthlm, syncPhone, type ShopEntry, type Vack } from './hem-logik';
+import { efterSynk, fromSthlm, taBortNyckel, mergeCalendars, mergeFromPanel, nextDue, nextRing, parseCalendar, parseWhen, splitItems, sthlm, syncPhone, type ShopEntry, type Vack } from './hem-logik';
 
 const T = (iso: string) => Date.parse(iso);
 
@@ -108,5 +108,7 @@ describe('ta bort i telefonen', () => {
     expect(r.kvar.map((x) => x.title)).toEqual(['Zoom möte']);
     expect(r.klara.map((x) => x.title)).toEqual(['X']);
     expect(efterSynk(ko, [rad], now + 15 * 86400_000).kvar).toEqual([]);
+    // Samma nyckel som genvägens Ersätt text [^A-Za-z0-9] → '' (inga punkter som blir nyckelvägar).
+    expect(taBortNyckel('25 dec. 2026 00:00 | 25 dec. 2026 23:59 | Översyn PPM | erik.dalarud@gmail.com')).toBe('25dec2026000025dec20262359versynPPMerikdalarudgmailcom');
   });
 });

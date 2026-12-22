@@ -52,6 +52,9 @@ export interface TaBort {
   at: number;
 }
 
+/** Nyckeln genvägen slår upp en händelse med: raden med bara a–z och 0–9 (som genvägens Ersätt text). */
+export const taBortNyckel = (rad: string) => rad.replace(/[^A-Za-z0-9]/g, '');
+
 /**
  * Efter en synk: det som inte längre finns i telefonen är borttaget (klart), resten väntar.
  * Det som väntat i två veckor släpps.

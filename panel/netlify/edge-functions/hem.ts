@@ -34,7 +34,7 @@ import { getStore } from '@netlify/blobs';
 import { pushTo } from './larm.ts';
 import { spotifyApi } from './spotify.ts';
 import {
-  cap, efterSynk, mergeCalendars, mergeFromPanel, nextDue, nextRing, parseCalendar, splitItems, sthlm, syncPhone,
+  cap, efterSynk, taBortNyckel, mergeCalendars, mergeFromPanel, nextDue, nextRing, parseCalendar, splitItems, sthlm, syncPhone,
   type HemEvent, type ShopEntry, type TaBort, type Vack,
 } from '../lib/hem-logik.ts';
 import { MAX_BILD, sparaSkickat } from './skicka.ts';
@@ -404,9 +404,10 @@ export default async (req: Request) => {
           if (klara.length || kvar.length !== ko.length) await put(`tabort:${p.id}`, kvar);
           if (klara.length) await logga('tabort klar', `${p.name} · ${klara.length} borttagna i telefonen`).catch(() => undefined);
           // Det som fortfarande finns tas bort av genvägen efter svaret (den frågar i telefonen först).
-          out.tabort = kvar.map((x) => x.rad).join('\n');
+          // Genvägen (v 3) slår upp varje händelse i ordboken; äldre jämförde text.
+          out.tabort = (sync.v ?? 1) >= 3 ? Object.fromEntries(kvar.map((x) => [taBortNyckel(x.rad), 1])) : kvar.map((x) => x.rad).join('\n');
           if (kvar.length) said.push(`${kvar.length} att ta bort`);
-        } else out.tabort = '';
+        } else out.tabort = (sync.v ?? 1) >= 3 ? {} : '';
         const events = parseCalendar(asText(b.kalender), now);
         await put(`kal:${p.id}`, events);
         sync.cal = events.length;

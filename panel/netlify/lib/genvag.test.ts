@@ -17,7 +17,9 @@ describe('genvägsfilerna', () => {
     const x = genvag('synka');
     expect(x).toContain('is.workflow.actions.removeevents');
     expect(x).toContain('<key>WFInputEvents</key>');
-    expect(x).toMatch(/<key>WFCondition<\/key>\s*<integer>99<\/integer>/);
+    expect(x).toMatch(/<key>WFCondition<\/key>\s*<integer>100<\/integer>/);
+    expect(x).not.toContain('WFConditionalActionString');
+    expect(x).toContain('is.workflow.actions.text.replace');
     expect(x).toMatch(/<key>WFDictionaryKey<\/key>\s*<string>tabort<\/string>/);
     expect(x).toMatch(/<key>ActionIndex<\/key>\s*<integer>4<\/integer>/);
   });
