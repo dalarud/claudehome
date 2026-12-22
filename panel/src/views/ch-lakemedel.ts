@@ -32,7 +32,7 @@ export class ChLakemedel extends View {
   static properties = {
     ...View.properties,
     blad: { state: true }, utkast: { state: true }, hk: { state: true }, uttagId: { state: true }, pris: { state: true },
-    forslag: { state: true }, hkForslag: { state: true }, laser: { state: true }, msg: { state: true },
+    forslag: { state: true }, hkForslag: { state: true }, laser: { state: true }, msg: { state: true }, valda: { state: true },
   };
   blad: Blad = '';
   utkast: Lakemedel | null = null;
@@ -43,15 +43,17 @@ export class ChLakemedel extends View {
   hkForslag: { h: Hogkostnad; text: string; med: boolean } | null = null;
   laser = '';
   msg = '';
+  /** Skärmbilder och sidor som ska läsas tillsammans. */
+  valda: string[] = [];
   private lastBild = '';
 
   protected updated(): void {
     // #/lakemedel?bild=<id>: en skärmbild från flödet ska läsas av.
-    const m = location.hash.match(/[?&]bild=([\w-]+)/);
+    const m = location.hash.match(/[?&]bild=([\w,-]+)/);
     if (m && m[1] !== this.lastBild) {
       this.lastBild = m[1];
       history.replaceState(null, '', '#/lakemedel');
-      void this.las(m[1]);
+      void this.las(m[1].split(','));
     }
   }
 
@@ -68,14 +70,14 @@ export class ChLakemedel extends View {
     this.blad = 'lm';
   }
 
-  private async las(bildId: string) {
+  private async las(ids: string[]) {
     const a = this.actions.lasLakemedel;
     if (!a) return;
     this.blad = 'bild';
-    this.laser = 'Claude läser skärmbilden …';
+    this.laser = ids.length > 1 ? `Claude läser ${ids.length} skärmbilder …` : 'Claude läser …';
     this.forslag = [];
     this.hkForslag = null;
-    const r = await a(bildId);
+    const r = await a(ids);
     if (typeof r === 'string') {
       this.laser = r;
       return;
@@ -173,7 +175,9 @@ export class ChLakemedel extends View {
       .forslag .t { display: flex; flex-direction: column; gap: 3px; font-size: 17px; }
       .forslag .t span { font-size: 15px; color: var(--text2); }
       .bilder { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
-      .bilder button { aspect-ratio: 3 / 4; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); padding: 0; background: #000; cursor: pointer; }
+      .bilder button { aspect-ratio: 3 / 4; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); padding: 0; background: #000; cursor: pointer; position: relative; }
+      .bilder button[aria-pressed='true'] { outline: 3px solid var(--accent); outline-offset: -3px; }
+      .bilder .nr { position: absolute; top: 8px; right: 8px; width: 30px; height: 30px; border-radius: 15px; background: var(--accent); color: var(--bg); font-size: 16px; font-weight: 600; display: flex; align-items: center; justify-content: center; }
       .bilder img { width: 100%; height: 100%; object-fit: cover; }
       .claude { display: flex; gap: 10px; align-items: center; color: var(--text2); font-size: 17px; }
     `,
@@ -268,16 +272,28 @@ export class ChLakemedel extends View {
           this.visa('Sparat. Ångra i Dagboken.');
         }}>Spara</button><button class="btn2" @click=${this.stang}>Avbryt</button></div>`;
     } else if (this.blad === 'valj') {
-      const bilder = kokSaker().filter((x) => x.typ === 'bild' && x.bild).slice(0, 8);
-      body = html`<h2>Vilken skärmbild?</h2>
-        <span class="rakna">Skärmbilder som delats med Dela till hemmet. Ta en skärmbild av receptlistan i apotekets app eller på 1177 och dela den, så syns den här.</span>
+      const saker = kokSaker();
+      const bilder = saker.filter((x) => x.typ === 'bild' && x.bild).slice(0, 12);
+      const sidor = saker.filter((x) => x.typ !== 'bild' && (x.sida?.text || (x.text ?? '').length > 80)).slice(0, 4);
+      const valj = (id: string) => (this.valda = this.valda.includes(id) ? this.valda.filter((x) => x !== id) : [...this.valda, id]);
+      const n = this.valda.length;
+      body = html`<h2>Vad ska Claude läsa?</h2>
+        <span class="rakna">Välj alla skärmbilder av receptlistan, uppifrån och ned. De får gärna överlappa: Claude läser dem som en sida. Ta skärmbilderna i apotekets app eller på 1177 och dela dem med Dela till hemmet.</span>
         ${bilder.length
-          ? html`<div class="bilder">${bilder.map((x) => html`<button aria-label=${x.titel} @click=${() => void this.las(x.id)}><img src="/skicka/bild/${x.bild!.id}" alt="" /></button>`)}</div>`
+          ? html`<div class="bilder">${bilder.map((x) => {
+              const i = this.valda.indexOf(x.id);
+              return html`<button aria-label=${x.titel} aria-pressed=${i >= 0 ? 'true' : 'false'} @click=${() => valj(x.id)}><img src="/skicka/bild/${x.bild!.id}" alt="" />${i >= 0 ? html`<span class="nr">${i + 1}</span>` : nothing}</button>`;
+            })}</div>`
           : html`<span class="muted">Inga bilder har delats än.</span>`}
-        <button class="btn2" @click=${this.stang}>Stäng</button>`;
+        ${sidor.length
+          ? html`<span class="rakna">Sidor som delats från Safari</span>
+              ${sidor.map((x) => html`<button class="forslag" role="checkbox" aria-checked=${this.valda.includes(x.id) ? 'true' : 'false'} @click=${() => valj(x.id)}>
+                <span class="box">${this.valda.includes(x.id) ? '✓' : ''}</span><span class="t">${x.titel}<span>${new Date(x.at).toLocaleString('sv-SE', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}</span></span></button>`)}`
+          : nothing}
+        <div class="seg"><button class="btn1" ?disabled=${!n} @click=${() => { const ids = this.valda; this.valda = []; void this.las(ids); }}>${n ? `Läs av ${n === 1 ? 'den' : `alla ${n}`}` : 'Välj en eller flera'}</button><button class="btn2" @click=${() => { this.valda = []; this.stang(); }}>Stäng</button></div>`;
     } else if (this.blad === 'bild') {
       const valda = this.forslag.filter((f) => f.med).length + (this.hkForslag?.med ? 1 : 0);
-      body = html`<h2>Från skärmbilden</h2>
+      body = html`<h2>Claude läste av</h2>
         ${this.laser ? html`<span class="claude">${spark(18)}${this.laser}</span>` : nothing}
         ${this.forslag.map((f, i) => {
           const namn = v.personer.find((p) => p.id === f.person)?.name ?? 'Välj person';

@@ -564,13 +564,13 @@ export class ClaudeClient {
     return tolkaTolkning(textOf(res.content));
   }
 
-  /** Läkemedelskollen: läs av en skärmbild från apoteket eller 1177 (jpeg i base64). Svaret är JSON. */
-  async lakemedel(bild: string, uppgift: string): Promise<string> {
+  /** Läkemedelskollen: läs av skärmbilder (jpeg i base64) och sidtext från apoteket eller 1177. Svaret är JSON. */
+  async lakemedel(bilder: string[], text: string, uppgift: string): Promise<string> {
     const content: BetaContentBlockParam[] = [
-      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: bild } },
-      { type: 'text', text: uppgift },
+      ...bilder.map((data): BetaContentBlockParam => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } })),
+      { type: 'text', text: (text ? `Text från sidan som delades:\n${text.slice(0, 40_000)}\n\n` : '') + uppgift },
     ];
-    const res = await this.create('Familjen visar en skärmbild med recept eller läkemedelsuttag. Läs bara av det som står.', [{ role: 'user', content }], undefined, 4000);
+    const res = await this.create('Familjen visar skärmbilder eller en sida med recept eller läkemedelsuttag. Läs bara av det som står.', [{ role: 'user', content }], undefined, 6000);
     return textOf(res.content);
   }
 

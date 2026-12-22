@@ -3886,13 +3886,15 @@ export class LocalBackend extends Backend {
       this.mut((p) => {
         p.lmNotis = on;
       }),
-    lasLakemedel: async (bildId) => {
+    lasLakemedel: async (ids) => {
       if (!this.cfg.apiKey) return 'Claude behöver en nyckel under Inställningar för att läsa bilder.';
-      const bild = await bildSomJpeg(bildId);
-      if (!bild) return 'Bilden gick inte att hämta.';
-      diag('läkemedel läser', bildId);
+      const saker = kokMod.kokSaker().filter((x) => ids.includes(x.id));
+      const bilder = (await Promise.all(saker.filter((x) => x.typ === 'bild' && x.bild).slice(0, 8).map((x) => bildSomJpeg(x.bild!.id)))).filter((b): b is string => !!b);
+      const text = saker.filter((x) => x.typ !== 'bild').map((x) => [x.titel, x.text, x.sida?.text].filter(Boolean).join('\n')).join('\n\n---\n\n');
+      if (!bilder.length && !text.trim()) return 'Bilderna gick inte att hämta.';
+      diag('läkemedel läser', `${bilder.length} bilder · ${text.length} tecken text`);
       try {
-        const svar = await new ClaudeClient(this.cfg.apiKey, this.cfg.model).lakemedel(bild, lmUppgift(ymd(new Date()), this.people.map((p) => p.name)));
+        const svar = await new ClaudeClient(this.cfg.apiKey, this.cfg.model).lakemedel(bilder, text, lmUppgift(ymd(new Date()), this.people.map((p) => p.name)));
         const r = tolkaLmBild(svar);
         diag('läkemedel svar', r ? `${r.lakemedel.length} läkemedel${r.hogkostnad ? ' · högkostnadsskydd' : ''}` : 'kunde inte läsas');
         return r ?? 'Claude hittade inga läkemedel i bilden.';

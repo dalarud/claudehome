@@ -579,8 +579,8 @@ export interface Actions {
   taBortHogkostnad?(id: string): void;
   /** Flera ändringar på en gång (från en skärmbild som familjen godkänt). */
   sparaLakemedelFlera?(lista: Lakemedel[], skydd: Hogkostnad[]): string;
-  /** Claude läser en delad skärmbild (id i flödet från telefonen). */
-  lasLakemedel?(bildId: string): Promise<LmBild | string>;
+  /** Claude läser delade skärmbilder och sidor (id i flödet från telefonen), flera på en gång. */
+  lasLakemedel?(ids: string[]): Promise<LmBild | string>;
   /** Notis till telefonerna när ett läkemedel ska hämtas ut eller förnyas (på/av). */
   setLmNotis?(on: boolean): void;
   /** Skicka Kom ihåg till telefonerna kl 19.30 (på/av). */

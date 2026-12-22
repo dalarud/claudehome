@@ -178,8 +178,8 @@ export interface LmBild {
 }
 
 export function lmUppgift(idag: string, namn: string[]): string {
-  return `Bilden är en skärmbild från ett apotek eller 1177 med recept eller uttag. Familjens personer: ${namn.join(', ')}. I dag är det ${idag}.
-Läs av varje läkemedel som syns. Hitta inte på något: utelämna fält som inte står i bilden.
+  return `Det här är skärmbilder eller text från ett apotek eller 1177 med recept eller uttag. Flera skärmbilder är oftast delar av samma långa sida och kan överlappa: ta med varje läkemedel och person bara en gång, och slå ihop uppgifterna. Familjens personer: ${namn.join(', ')}. I dag är det ${idag}.
+Läs av varje läkemedel som syns. Hitta inte på något: utelämna fält som inte står.
 Svara bara med JSON:
 {"lakemedel":[{"person":"namnet bland familjens personer om det framgår, annars tom sträng","namn":"läkemedlets namn utan styrka","styrka":"t.ex. 10 mg","dos":antal enheter per dag om doseringen står (t.ex. 1 tablett 2 gånger dagligen = 2),"enhet":"tabletter/doser/ml","perUttag":antal enheter i ett uttag (förpackningens storlek),"uttagKvar":antal uttag kvar,"giltigtTill":"ÅÅÅÅ-MM-DD","senastUttag":"ÅÅÅÅ-MM-DD"}],
 "hogkostnad":{"person":"","start":"ÅÅÅÅ-MM-DD när perioden började","betalt":kronor betalt i perioden}}
