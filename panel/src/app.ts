@@ -54,7 +54,10 @@ const IDLE_MS = 10 * 60 * 1000;
 
 /** En telefon (smal skärm): då visas telefonvyn för larm och notiser, inte väggpanelen. */
 export function isPhone(): boolean {
-  return Math.min(window.innerWidth, window.innerHeight) < 600;
+  // Skärmens storlek, inte fönstrets: när iPadens tangentbord fälls upp krymper fönstret
+  // under 600 punkter, och då bytte panelen till telefonvyn mitt i skrivandet.
+  const s = typeof screen !== 'undefined' && screen.width ? Math.min(screen.width, screen.height) : Infinity;
+  return Math.min(s, window.innerWidth) < 600;
 }
 
 /** Serveras panelen från Home Assistant (under /local eller via HACS)? */
@@ -220,9 +223,15 @@ export class ChApp extends LitElement {
    */
   stageW = 1280;
   stageH = 800;
+  private senastW = 0;
+  private senastH = 0;
   private fit = () => {
     const w = this.clientWidth || window.innerWidth;
     const h = this.clientHeight || window.innerHeight;
+    // Tangentbordet på iPaden gör fönstret lägre: behåll scenen som den är medan någon skriver.
+    if (typing() && h < this.senastH && w === this.senastW) return;
+    this.senastW = w;
+    this.senastH = h;
     const W = Math.min(1366, Math.max(1024, w));
     this.stageW = W;
     this.stageH = Math.max(680, Math.round((W * h) / w));
