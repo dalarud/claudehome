@@ -93,7 +93,7 @@ export class ChLakemedel extends View {
     const d = idag(this.state.now);
     this.forslag = r.lakemedel.map((a) => {
       // Saknas namnet: den enda som har läkemedlet, annars den som valts först.
-      const person = personId(a.person) || lista.find((l) => matcha([l], a, l.person))?.person || v.personer[0]?.id || '';
+      const person = personId(a.person) || lista.find((l) => matcha([l], a, l.person))?.person || (v.personer.length === 1 ? v.personer[0].id : '');
       const fore = matcha(lista, a, person);
       const ny = fore
         ? medAvlasning(fore, a)
@@ -111,11 +111,21 @@ export class ChLakemedel extends View {
     if (!this.forslag.length && !this.hkForslag) this.laser = 'Claude hittade inga läkemedel i bilden.';
   }
 
+  /** Öppnat från det Claude läst av själv: släpps när det sparats eller avbrutits. */
+  private franDelat = false;
+
+  private antalForslag(b: LmBild): string {
+    const n = b.lakemedel.length;
+    return [n ? `${n} ${n === 1 ? 'läkemedel' : 'läkemedel'}` : '', b.hogkostnad ? 'högkostnadsskyddet' : ''].filter(Boolean).join(' och ');
+  }
+
   private sparaForslag() {
-    const lista = this.forslag.filter((f) => f.med).map((f) => ({ ...f.ny, person: f.person }));
+    const lista = this.forslag.filter((f) => f.med && f.person).map((f) => ({ ...f.ny, person: f.person }));
     const skydd = this.hkForslag?.med ? [this.hkForslag.h] : [];
     if (!lista.length && !skydd.length) return;
     this.actions.sparaLakemedelFlera?.(lista, skydd);
+    if (this.franDelat) this.actions.glomLmForslag?.();
+    this.franDelat = false;
     this.blad = '';
     this.visa(`${lista.length + skydd.length} ${lista.length + skydd.length === 1 ? 'ändring sparades' : 'ändringar sparades'}. Ångra i Dagboken.`);
   }
@@ -176,6 +186,8 @@ export class ChLakemedel extends View {
       .forslag .t span { font-size: 15px; color: var(--text2); }
       .bilder { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
       .bilder button { aspect-ratio: 3 / 4; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); padding: 0; background: #000; cursor: pointer; position: relative; }
+      .claude { display: flex; align-items: center; gap: 14px; padding: 12px 14px 12px 20px; border-radius: 20px; background: color-mix(in srgb, var(--accent) 10%, var(--surface)); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); font-size: 17px; }
+      .claude > span { flex-grow: 1; }
       .bilder button[aria-pressed='true'] { outline: 3px solid var(--accent); outline-offset: -3px; }
       .bilder .nr { position: absolute; top: 8px; right: 8px; width: 30px; height: 30px; border-radius: 15px; background: var(--accent); color: var(--bg); font-size: 16px; font-weight: 600; display: flex; align-items: center; justify-content: center; }
       .bilder img { width: 100%; height: 100%; object-fit: cover; }
@@ -193,9 +205,18 @@ export class ChLakemedel extends View {
         <a class="tillbaka" href="#/familjen">← Familjen</a>
         <h1>Läkemedel</h1>
         <span class="grow"></span>
-        ${v.kanLasa ? html`<button class="btn2" @click=${() => (this.blad = 'valj')}>${spark(18)} Läs av en skärmbild</button>` : nothing}
+        ${v.kanLasa ? html`<button class="btn2" @click=${() => (this.blad = 'valj')}>${spark(18)} Läs av det som delats</button>` : nothing}
         <button class="btn1" ?disabled=${!v.personer.length} @click=${() => this.nytt()}>+ Lägg till</button>
       </div>
+      ${v.laser
+        ? html`<div class="claude" role="status">${spark(20)}<span>Claude läser av ${v.laser} från telefonen …</span></div>`
+        : v.forslag
+          ? html`<div class="claude">${spark(20)}<span>Claude har läst av <b>${v.forslag.titel}</b>: ${this.antalForslag(v.forslag.bild)}. Inget ändras förrän ni sparar.</span>
+              <button class="btn1" @click=${() => { this.franDelat = true; this.blad = 'bild'; this.laser = ''; this.byggForslag(v.forslag!.bild); }}>Granska</button>
+              <button class="btn2" @click=${() => this.actions.glomLmForslag?.()}>Släng</button></div>`
+          : v.fel
+            ? html`<div class="claude">${spark(20)}<span>${v.fel}</span><button class="btn2" @click=${() => this.actions.glomLmForslag?.()}>OK</button></div>`
+            : nothing}
       <div class="cols">
         <section class="tile" style="gap:10px">
           ${v.rader.length
@@ -218,7 +239,7 @@ export class ChLakemedel extends View {
             : html`<div class="tom">
                 <span style="font-size:22px;color:var(--text)">Håll koll på familjens läkemedel</span>
                 <span>Lägg in dos, förpackning och senaste uttag. Panelen räknar ut när det tar slut och säger till ${FORVARNING} dagar innan, både när det är dags att hämta ut och när receptet behöver förnyas.</span>
-                <span>Snabbast: ta en skärmbild av receptlistan i apotekets app eller på 1177, dela den med <b>Dela till hemmet</b> och tryck <b>Läs av en skärmbild</b> här.</span>
+                <span>Snabbast: öppna receptlistan hos apoteket eller på 1177 i Safari och dela sidan med <b>Dela till hemmet</b>. Claude läser av den själv, och ni granskar här innan något sparas.</span>
               </div>`}
         </section>
         <section class="tile" style="gap:4px">
@@ -245,6 +266,8 @@ export class ChLakemedel extends View {
   }
 
   private stang = () => {
+    // Avbryt på det Claude läst av själv: förslaget ligger kvar tills någon slänger det.
+    this.franDelat = false;
     this.blad = '';
     this.utkast = null;
     this.hk = null;
@@ -274,7 +297,7 @@ export class ChLakemedel extends View {
     } else if (this.blad === 'valj') {
       const saker = kokSaker();
       const bilder = saker.filter((x) => x.typ === 'bild' && x.bild).slice(0, 12);
-      const sidor = saker.filter((x) => x.typ !== 'bild' && (x.sida?.text || (x.text ?? '').length > 80)).slice(0, 4);
+      const sidor = saker.filter((x) => (x.typ === 'sida' || x.typ === 'text') && (x.sida?.text || x.text)).sort((a, b) => Number(!!b.arLakemedel) - Number(!!a.arLakemedel)).slice(0, 5);
       const valj = (id: string) => (this.valda = this.valda.includes(id) ? this.valda.filter((x) => x !== id) : [...this.valda, id]);
       const n = this.valda.length;
       body = html`<h2>Vad ska Claude läsa?</h2>
@@ -286,13 +309,13 @@ export class ChLakemedel extends View {
             })}</div>`
           : html`<span class="muted">Inga bilder har delats än.</span>`}
         ${sidor.length
-          ? html`<span class="rakna">Sidor som delats från Safari</span>
+          ? html`<span class="rakna">Sidor och texter som delats</span>
               ${sidor.map((x) => html`<button class="forslag" role="checkbox" aria-checked=${this.valda.includes(x.id) ? 'true' : 'false'} @click=${() => valj(x.id)}>
                 <span class="box">${this.valda.includes(x.id) ? '✓' : ''}</span><span class="t">${x.titel}<span>${new Date(x.at).toLocaleString('sv-SE', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}</span></span></button>`)}`
           : nothing}
         <div class="seg"><button class="btn1" ?disabled=${!n} @click=${() => { const ids = this.valda; this.valda = []; void this.las(ids); }}>${n ? `Läs av ${n === 1 ? 'den' : `alla ${n}`}` : 'Välj en eller flera'}</button><button class="btn2" @click=${() => { this.valda = []; this.stang(); }}>Stäng</button></div>`;
     } else if (this.blad === 'bild') {
-      const valda = this.forslag.filter((f) => f.med).length + (this.hkForslag?.med ? 1 : 0);
+      const valda = this.forslag.filter((f) => f.med && f.person).length + (this.hkForslag?.med ? 1 : 0);
       body = html`<h2>Claude läste av</h2>
         ${this.laser ? html`<span class="claude">${spark(18)}${this.laser}</span>` : nothing}
         ${this.forslag.map((f, i) => {
@@ -302,6 +325,7 @@ export class ChLakemedel extends View {
             <span class="box">${f.med ? '✓' : ''}</span>
             <span class="t">${namn}: ${f.ny.namn}${f.ny.styrka ? ` ${f.ny.styrka}` : ''}<span>${text}</span></span>
           </button>
+          ${!f.fore && !f.person ? html`<span class="muted" style="margin-left:38px">Vems är det? Välj en person, annars sparas det inte.</span>` : nothing}
           ${!f.fore && v.personer.length > 1
             ? html`<div class="chips" style="margin-left:38px">${v.personer.map((p) => html`<button aria-pressed=${p.id === f.person ? 'true' : 'false'} @click=${() => (this.forslag = this.forslag.map((x, j) => (j === i ? { ...x, person: p.id } : x)))}><span class="dot" style="background:${p.color}"></span>${p.name}</button>`)}</div>`
             : nothing}`;

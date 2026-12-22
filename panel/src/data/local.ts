@@ -46,7 +46,7 @@ import type {
   Actions, AlarmMode, AlarmState, CalEvent, DeviceView, HeatPlan, HomeState, JournalEntry, Machine, MusicInfo, Permission, Room, ShopItem, Usage,
   DefaInfo, SmartThingsInfo, SourceStatus, KiaInfo, PersonView, Planering, LakemedelVy,
 } from './model';
-import { genitiv, hamtatUt, hkKop, hkStatus, kortDatum, lmPaminnelse, lmStatus, lmUppgift, tolkaLmBild, type Hogkostnad, type Lakemedel } from './lakemedel';
+import { genitiv, hamtatUt, hkKop, hkStatus, kortDatum, lmPaminnelse, lmStatus, lmUppgift, tolkaLmBild, type Hogkostnad, type Lakemedel, type LmBild } from './lakemedel';
 import { byggDagar, enkelPlan, komIhag, komIhagText, medHandelser, medKopplingar, namnITitel, namnKandidater, type VemKalla, spann, utanUtlandskaHelgdagar, planFakta, planNyckel, type Plan as FamiljePlan, type PlanDag, type PlanEvent, type PlanSvar } from './planering';
 
 /** En person i planeringen: i familjen, eller ett namn i kalendern som inte är tillagt (`ny`). */
@@ -267,6 +267,11 @@ interface Persisted {
   hogkostnad?: Hogkostnad[];
   lmNotis?: boolean;
   lmSkickat?: string[];
+  /** Delade saker som Claude redan läst av för Läkemedelskollen. */
+  lmLasta?: string[];
+  /** Det Claude läst av själv, att granska. */
+  lmForslag?: { bild: LmBild; titel: string; at: number };
+  lmFel?: { text: string; at: number };
 }
 
 const ROOMS: { key: string; name: string; lamps: string; rule?: string }[] = [
@@ -638,6 +643,12 @@ export class LocalBackend extends Backend {
     if (this.p.lmNotis && now.getHours() >= 8 && now.getHours() < 21 && now.getTime() - this.lmKollad > 60_000) {
       this.lmKollad = now.getTime();
       void this.skickaLm(now);
+    }
+
+    // Delat från apoteket eller 1177: Claude läser av det själv, familjen granskar i Läkemedel.
+    if (this.cfg.apiKey && !this.lmLaser && now.getTime() - this.lmSpanat > 10_000) {
+      this.lmSpanat = now.getTime();
+      void this.lasDelatLm(now.getTime());
     }
 
     // Kom ihåg till i morgon: en notis till telefonerna 19.30, en gång per kväll (om det är påslaget).
@@ -2857,6 +2868,36 @@ export class LocalBackend extends Backend {
   }
 
   private lmKollad = 0;
+  private lmSpanat = 0;
+  private lmLaser = '';
+
+  /** Nya delade apotekssidor och skärmbilder läses av tillsammans, när inget nytt kommit på 20 sekunder. */
+  private async lasDelatLm(nu: number): Promise<void> {
+    const lasta = new Set(this.p.lmLasta ?? []);
+    const nya = kokMod.kokSaker().filter((x) => x.arLakemedel && !lasta.has(x.id) && nu - x.at < 2 * 86_400_000);
+    if (!nya.length || nya.some((x) => nu - x.at < 20_000)) return;
+    const ids = nya.map((x) => x.id).slice(0, 8);
+    this.p.lmLasta = [...lasta, ...ids].slice(-100);
+    this.save();
+    this.lmLaser = nya.length > 1 ? `${nya.length} delade saker` : nya[0].titel;
+    this.refreshState();
+    diag('läkemedel delat', `${ids.join(',')} · ${nya.map((x) => x.typ).join(',')}`);
+    const tomSida = nya.every((x) => x.typ !== 'bild') && nya.map((x) => (x.sida?.text ?? '') + (x.text ?? '')).join('').trim().length < 80;
+    try {
+      const r = tomSida
+        ? 'Sidan kom fram utan receptlistan, för apoteket visar den först när man är inloggad. Dela den i stället med Till hemmet i Safari, så skickas det som syns på skärmen.'
+        : await this.actions.lasLakemedel!(ids);
+      if (typeof r !== 'string' && (r.lakemedel.length || r.hogkostnad)) {
+        this.p.lmForslag = { bild: r, titel: nya.length > 1 ? `${nya.length} delade saker från apoteket` : nya[0].titel, at: Date.now() };
+        delete this.p.lmFel;
+      } else this.p.lmFel = { text: typeof r === 'string' ? r : 'Claude hittade inga läkemedel i det som delades.', at: Date.now() };
+      diag('läkemedel delat klart', typeof r === 'string' ? r.slice(0, 120) : `${r.lakemedel.length} läkemedel`);
+      this.save();
+    } finally {
+      this.lmLaser = '';
+      this.refreshState();
+    }
+  }
 
   private personNamn(id: string): string {
     return this.people.find((p) => p.id === id)?.name ?? 'Okänd';
@@ -2869,7 +2910,12 @@ export class LocalBackend extends Backend {
       .map((l) => ({ l, s: lmStatus(l, idag), namn: this.personNamn(l.person), farg: this.people.find((p) => p.id === l.person)?.color ?? 'var(--text3)' }))
       .sort((a, b) => Number(b.s.varna) - Number(a.s.varna) || a.s.senast.localeCompare(b.s.senast));
     const skydd = (this.p.hogkostnad ?? []).map((h) => ({ h, s: hkStatus(h, idag), namn: h.namn }));
-    return { rader, skydd, personer, attGora: rader.filter((r) => r.s.varna).length, notis: !!this.p.lmNotis, kanLasa: !!this.cfg.apiKey };
+    return {
+      rader, skydd, personer, attGora: rader.filter((r) => r.s.varna).length, notis: !!this.p.lmNotis, kanLasa: !!this.cfg.apiKey,
+      ...(this.lmLaser ? { laser: this.lmLaser } : {}),
+      ...(this.p.lmForslag && now.getTime() - this.p.lmForslag.at < 7 * 86_400_000 ? { forslag: this.p.lmForslag } : {}),
+      ...(this.p.lmFel && now.getTime() - this.p.lmFel.at < 86_400_000 ? { fel: this.p.lmFel.text } : {}),
+    };
   }
 
   /** Ändra läkemedelskollen med en post i Dagboken som kan ångras. */
@@ -3881,6 +3927,11 @@ export class LocalBackend extends Backend {
     taBortHogkostnad: (hid) =>
       this.mut((p) => {
         p.hogkostnad = (p.hogkostnad ?? []).filter((x) => x.id !== hid);
+      }),
+    glomLmForslag: () =>
+      this.mut((p) => {
+        delete p.lmForslag;
+        delete p.lmFel;
       }),
     setLmNotis: (on) =>
       this.mut((p) => {

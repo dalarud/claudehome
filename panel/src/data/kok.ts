@@ -238,7 +238,8 @@ export async function kokHamta(): Promise<void> {
     spara();
     window.dispatchEvent(new CustomEvent('ch-poke'));
     window.dispatchEvent(new CustomEvent('ch-skickat', { detail: ny }));
-    location.hash = '#/kok';
+    // Från apoteket eller 1177: rakt till Läkemedel, där Claude läser av det.
+    location.hash = ny.arLakemedel ? '#/lakemedel' : '#/kok';
     void kureraNasta();
     return;
   }
@@ -326,12 +327,12 @@ export function kokSattTolkare(t: Tolkare | null): void {
 
 /** Ska Claude läsa det här? Texter, sidor som inte är recept, och bilder när någon bett om datum. */
 export function behoverTolkning(x: Skickat): boolean {
-  if (x.tolkad || x.kurerad || x.kureringFel || data.provat?.includes(x.id)) return false;
+  if (x.tolkad || x.kurerad || x.kureringFel || x.arLakemedel || data.provat?.includes(x.id)) return false;
   if (Date.now() - x.at > 7 * 86_400_000) return false;
   if (x.typ === 'text') return (x.text ?? '').trim().length >= 8;
   // Alla foton: Claude ser om det är ett brev, en inbjudan eller en instruktion, annars förblir det ett foto.
   if (x.typ === 'bild') return true;
-  if (x.typ === 'sida') return !liknarRecept(x.sida?.text ?? '') && (x.avsikt === 'kalender' || (x.sida?.text ?? '').length > 150);
+  if (x.typ === 'sida') return !liknarRecept(x.sida?.text ?? '') && (x.avsikt === 'kalender' || (x.sida?.text ?? '').length > 60);
   return false;
 }
 
@@ -380,6 +381,7 @@ export function medTolkning(x: Skickat, t: Tolkning): { sak: Skickat; put: Recor
   }
   // Ett recept som inte såg ut som ett: låt receptläsningen ta det.
   if (t.typ === 'recept') return { sak: { ...x, tolkad: true, arRecept: true }, put: { tolkad: true, arRecept: true } };
+  if (t.typ === 'lakemedel') return { sak: { ...x, tolkad: true, arLakemedel: true }, put: { tolkad: true, arLakemedel: true } };
   return { sak: { ...x, tolkad: true }, put: { tolkad: true } };
 }
 

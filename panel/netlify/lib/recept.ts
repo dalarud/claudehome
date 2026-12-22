@@ -40,6 +40,8 @@ export type Skickat = {
   tolkad?: boolean;
   /** Claude såg att sidan är ett recept, fast texten inte liknade ett. */
   arRecept?: boolean;
+  /** Recept på läkemedel, uttag eller högkostnadsskydd (apoteket, 1177). Läses av i Läkemedelskollen. */
+  arLakemedel?: boolean;
   /** När det sparades i receptboken. */
   sparad?: number;
   url?: string;

@@ -416,9 +416,13 @@ export class ChFamilj extends View {
           ${s.timers.length === 0 ? html`<span class="muted">Inga timers igång</span>` : null}
           <div class="grow"></div>
           ${s.lakemedel
-            ? html`<a class="cook ${s.lakemedel.attGora ? 'varna' : ''}" href="#/lakemedel">
+            ? html`<a class="cook ${s.lakemedel.attGora || s.lakemedel.forslag ? 'varna' : ''}" href="#/lakemedel">
                 <span class="piller" aria-hidden="true"></span>
-                <span style="display:flex;flex-direction:column;gap:3px"><span style="font-size:18px">Läkemedel</span><span class="muted">${s.lakemedel.attGora
+                <span style="display:flex;flex-direction:column;gap:3px"><span style="font-size:18px">Läkemedel</span><span class="muted">${s.lakemedel.laser
+                  ? 'Claude läser av det som delats …'
+                  : s.lakemedel.forslag
+                  ? 'Claude har läst av det som delats. Granska.'
+                  : s.lakemedel.attGora
                   ? s.lakemedel.rader.filter((r) => r.s.varna).slice(0, 2).map((r) => `${r.l.namn}: ${r.s.rad.charAt(0).toLowerCase()}${r.s.rad.slice(1)}`).join(' · ')
                   : s.lakemedel.rader.length ? 'Allt räcker längre än fem dagar' : 'Påminner när det är dags att hämta ut eller förnya'}</span></span>
               </a>`

@@ -219,6 +219,12 @@ export interface LakemedelVy {
   notis: boolean;
   /** Claude kan läsa skärmbilder (nyckel finns). */
   kanLasa: boolean;
+  /** Claude läser just nu av något som delats från apoteket eller 1177. */
+  laser?: string;
+  /** Det Claude läst av själv ur en delad apotekssida eller skärmbild, att granska. */
+  forslag?: { bild: LmBild; titel: string; at: number };
+  /** Det delade gick inte att läsa av, och varför. */
+  fel?: string;
 }
 
 export interface Planering {
@@ -581,6 +587,8 @@ export interface Actions {
   sparaLakemedelFlera?(lista: Lakemedel[], skydd: Hogkostnad[]): string;
   /** Claude läser delade skärmbilder och sidor (id i flödet från telefonen), flera på en gång. */
   lasLakemedel?(ids: string[]): Promise<LmBild | string>;
+  /** Släpp förslaget Claude läst av (efter Spara eller Avbryt). */
+  glomLmForslag?(): void;
   /** Notis till telefonerna när ett läkemedel ska hämtas ut eller förnyas (på/av). */
   setLmNotis?(on: boolean): void;
   /** Skicka Kom ihåg till telefonerna kl 19.30 (på/av). */

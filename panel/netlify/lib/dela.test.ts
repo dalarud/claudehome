@@ -159,3 +159,17 @@ describe('Servern tar emot', () => {
     expect((await (await anrop('DELETE', `receptbok/${s.id}`)).json()).receptbok).toEqual([]);
   });
 });
+
+describe('liknarLakemedel', () => {
+  it('känner igen apotekens och 1177:s sidor', async () => {
+    const { liknarLakemedel } = await import('./dela');
+    expect(liknarLakemedel('https://www.apotekhjartat.se/mina-sidor/recept', '')).toBe(true);
+    expect(liknarLakemedel('https://e-tjanster.1177.se/mvk/', '')).toBe(true);
+    expect(liknarLakemedel('https://www.ica.se/recept/kakor', 'Ingredienser')).toBe(false);
+  });
+  it('känner igen en receptlista på texten', async () => {
+    const { liknarLakemedel } = await import('./dela');
+    expect(liknarLakemedel(undefined, 'Melatonin 3 mg\nDosering: 1 tablett till natten\n2 uttag kvar\nGiltigt till 2027-06-30')).toBe(true);
+    expect(liknarLakemedel(undefined, 'Veckobrev: luciafirande på fredag')).toBe(false);
+  });
+});

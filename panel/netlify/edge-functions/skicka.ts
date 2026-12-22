@@ -16,7 +16,7 @@
 // ändå när telefonen skickar med receptdatan från sidan den har öppen (ldjson eller html).
 
 import { getStore } from '@netlify/blobs';
-import { bildTyp, kartLank, KORTLANK, platsUrText, spotifyLank } from '../lib/dela.ts';
+import { bildTyp, kartLank, KORTLANK, liknarLakemedel, platsUrText, spotifyLank } from '../lib/dela.ts';
 import { lasRecept, lasSida, receptUrJson, receptUrText, ren, sidRader, textRader, type Handelse, type Plats, type Recept, type Skickat } from '../lib/recept.ts';
 
 export type { Skickat };
@@ -201,6 +201,7 @@ async function receptbok(): Promise<Skickat[]> {
 export async function sparaSkickat(b: Record<string, unknown>, fran?: string): Promise<Skickat | string> {
   const sak = await taEmot(b, fran);
   if (typeof sak === 'string') return sak;
+  if (sak.typ !== 'recept' && liknarLakemedel(sak.url, [sak.titel, sak.text, sak.sida?.text].filter(Boolean).join('\n'))) sak.arLakemedel = true;
   const alla = [sak, ...(await lista())];
   await store().setJSON('saker', alla.slice(0, 20));
   const bok = alla.length > 20 ? new Set((await receptbok()).map((x) => x.id)) : new Set<string>();
@@ -255,7 +256,7 @@ export default async (req: Request): Promise<Response> => {
   if (req.method === 'PUT' && parts[0]) {
     // Panelen har låtit Claude tolka det: ett enklare recept (originalet sparas), en
     // instruktion, förslag på kalenderhändelser eller en plats. Eller markerat vad som lagts in.
-    const b = (await req.json().catch(() => ({}))) as { recept?: Recept; original?: Recept; instruktion?: Recept; kalender?: { sammanfattning?: string; handelser?: Handelse[] }; titel?: string; tillagda?: number[]; plats?: Plats; tolkad?: boolean; arRecept?: boolean };
+    const b = (await req.json().catch(() => ({}))) as { recept?: Recept; original?: Recept; instruktion?: Recept; kalender?: { sammanfattning?: string; handelser?: Handelse[] }; titel?: string; tillagda?: number[]; plats?: Plats; tolkad?: boolean; arRecept?: boolean; arLakemedel?: boolean };
     const lista2 = await lista();
     const sak = lista2.find((x) => x.id === parts[0]);
     if (!sak) return json({ error: 'Finns inte.' }, 404);
@@ -270,6 +271,7 @@ export default async (req: Request): Promise<Response> => {
     else if (b.tolkad) {
       sak.tolkad = true;
       if (b.arRecept === true) sak.arRecept = true;
+      if (b.arLakemedel === true) sak.arLakemedel = true;
     }
     else return json({ error: 'Inget att spara.' }, 400);
     await store().setJSON('saker', lista2);

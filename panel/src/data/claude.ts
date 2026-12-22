@@ -94,6 +94,7 @@ export type Tolkning =
   | { typ: 'instruktion'; namn: string; minuter?: number; behover: string[]; steg: { rubrik?: string; text: string }[]; tips?: string }
   | { typ: 'plats'; namn: string; adress?: string; nar?: string }
   | { typ: 'recept' }
+  | { typ: 'lakemedel' }
   | { typ: 'lapp' };
 
 export function tolkaUppgift(idag: Date, avsikt?: 'kalender'): string {
@@ -111,7 +112,8 @@ Avgör vad det är och svara med EN av dessa, bara JSON utan kodblock:
 {"typ": "plats", "namn": "...", "adress": "gata, ort", "nar": "ÅÅÅÅ-MM-DDTHH:MM"}
    nar bara om en tid nämns.
 4. Ett recept (ingredienser och hur man lagar maten), även om sidan också har datum, kommentarer eller annonser: {"typ": "recept"}
-5. Något annat (ett foto, en vanlig anteckning): {"typ": "lapp"}`;
+5. Läkemedel: recept, uttag, dosering eller högkostnadsskydd (apotekets sida eller app, 1177, en receptlista, en förpackning): {"typ": "lakemedel"}
+6. Något annat (ett foto, en vanlig anteckning): {"typ": "lapp"}`;
 }
 
 /** Claudes svar på tolkningen, kontrollerat. Null om det inte går att läsa. */
@@ -149,6 +151,7 @@ export function tolkaTolkning(t: string): Tolkning | null {
     return { typ: 'instruktion', namn: str(j.namn) ?? 'Gör så här', ...(min ? { minuter: min } : {}), behover, steg, ...(str(j.tips, 300) ? { tips: str(j.tips, 300) } : {}) };
   }
   if (j.typ === 'recept') return { typ: 'recept' };
+  if (j.typ === 'lakemedel') return { typ: 'lakemedel' };
   if (j.typ === 'plats' && str(j.namn)) {
     const nar = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(String(j.nar ?? '')) ? String(j.nar) : undefined;
     return { typ: 'plats', namn: str(j.namn)!, ...(str(j.adress) ? { adress: str(j.adress) } : {}), ...(nar ? { nar } : {}) };

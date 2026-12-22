@@ -22,3 +22,14 @@ describe('Tolkningen av det som delats', () => {
     expect(tolkaUppgift(new Date(2026, 11, 21))).toMatch(/"typ": "recept"/);
   });
 });
+
+describe('läkemedel från apoteket', () => {
+  it('Claude kan säga att det är läkemedel, och då tolkas det inte igen', () => {
+    expect(tolkaTolkning('{"typ":"lakemedel"}')).toEqual({ typ: 'lakemedel' });
+    const x = { id: 'a1', at: Date.now(), typ: 'sida', titel: 'Mina recept', sida: { titel: 'Mina recept', text: 'x'.repeat(200), kalla: '' } } as Skickat;
+    const { sak, put } = medTolkning(x, { typ: 'lakemedel' });
+    expect(put).toEqual({ tolkad: true, arLakemedel: true });
+    expect(sak.arLakemedel).toBe(true);
+    expect(behoverTolkning({ ...x, arLakemedel: true })).toBe(false);
+  });
+});

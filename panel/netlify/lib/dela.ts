@@ -134,3 +134,16 @@ export function bildTyp(b: Uint8Array): string | null {
   if (s.slice(4, 8) === 'ftyp' && /heic|heix|mif1|msf1|hevc/.test(String.fromCharCode(...b.slice(8, 24)))) return 'image/heic';
   return null;
 }
+
+/** Apotekens och 1177:s sidor, och texter som tydligt handlar om läkemedelsuttag. */
+const APOTEK = /(^|\.)(1177\.se|apoteket\.se|apotekhjartat\.se|kronansapotek\.se|lloydsapotek\.se|apotea\.se|meds\.se|apoteksgruppen\.se|doz\.se|farmaci\.se|ehalsomyndigheten\.se)$/i;
+export function liknarLakemedel(url: string | undefined, text: string): boolean {
+  try {
+    if (url && APOTEK.test(new URL(url).hostname)) return true;
+  } catch {
+    /* ingen adress */
+  }
+  const t = text.toLowerCase();
+  const ord = ['uttag kvar', 'återstående uttag', 'uttag återstår', 'förskrivare', 'receptet gäller', 'giltigt till', 'högkostnadsskydd', 'dosering', 'expeditioner kvar', 'mina recept'];
+  return ord.filter((o) => t.includes(o)).length >= 2;
+}

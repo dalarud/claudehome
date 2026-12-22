@@ -450,7 +450,7 @@ export class ChKok extends View {
         ${lasare ? html`<span class="muted" style="color:var(--accent-text)">✳ Claude letar efter datum och tider …</span>` : nothing}
         ${x.avsikt === 'kalender' && x.tolkad && !x.kalender ? html`<span class="muted">Claude hittade inga datum i bilden.</span>` : nothing}
         <button class="btn1 stor" @click=${() => (this.helskarm = true)}>Visa i helskärm</button>
-        ${this.state.lakemedel?.kanLasa ? html`<a class="btn2" href="#/lakemedel?bild=${x.id}">Läs av läkemedel</a>` : nothing}
+        ${this.state.lakemedel?.kanLasa ? html`<a class=${x.arLakemedel ? 'btn1 stor' : 'btn2'} href="#/lakemedel?bild=${x.id}">Läs av läkemedel</a>` : nothing}
         <button class="btn2" aria-pressed=${iRam ? 'true' : 'false'} @click=${() => { kokBildram(x.id, !iRam); this.visa(iRam ? 'Fotot är borttaget ur bildramen.' : 'Fotot visas nu i vilans bildram.'); }}>${iRam ? '✓ I vilans bildram' : 'Visa i vilans bildram'}</button>
         ${kokKanTolka() && !lasare && x.avsikt !== 'kalender'
           ? html`<button class="btn2" @click=${() => kokHittaDatum(x.id) && this.visa('Claude läser bilden. Förslagen visas här.')}>Hitta datum i bilden</button>`
@@ -635,10 +635,12 @@ export class ChKok extends View {
         <h1>${x.titel}</h1>
         <span class="muted">${[vard(x.url), x.fran ? `från ${x.fran}` : '', nar(x.at, this.state.now.getTime())].filter(Boolean).join(' · ')}</span>
         <div class="grow"></div>
+        ${this.state.lakemedel?.kanLasa ? html`<a class=${x.arLakemedel ? 'btn1 stor' : 'btn2'} href="#/lakemedel?bild=${x.id}">Läs av läkemedel</a>` : nothing}
         <button class="btn2" @click=${() => (this.lista = true)}>Allt som skickats</button>
         <button class="btn2" @click=${() => { kokStang(); this.lista = true; }}>Stäng</button>
       </section>
       <section class="tile hoger">
+        ${x.arLakemedel ? html`<span style="font-size:18px;color:var(--accent-text)">✳ Det här ser ut att komma från apoteket eller 1177. Claude läser av det åt Läkemedelskollen, och ni granskar innan något sparas.</span>` : nothing}
         ${kokKurerar() === x.id
           ? html`<span style="font-size:20px;color:var(--accent-text)">${liknarRecept(x.sida?.text ?? '') ? '✳ Claude läser ut receptet ur sidan och gör det enkelt att följa …' : '✳ Claude läser det och letar efter datum, instruktioner eller en plats …'}</span>`
           : liknarRecept(x.sida?.text ?? '') && !x.kurerad

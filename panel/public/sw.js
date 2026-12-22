@@ -4,7 +4,7 @@
 // - Panelens server (/st, /defa, /plats, /kia, /larm, /spotify, /hem, kodspärren) och allt annat (elpris, väder, Claude,
 //   Home Assistant): rörs aldrig. Livesvar får inte sparas – v1 sparade dem av misstag,
 //   så en gammal "inte inloggat" kunde visas för alltid.
-const CACHE = 'claude-home-v42';
+const CACHE = 'claude-home-v43';
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['./', './index.html', './manifest.webmanifest'])).then(() => self.skipWaiting()));
