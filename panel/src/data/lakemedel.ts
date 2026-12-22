@@ -172,9 +172,35 @@ export interface LmAvlast {
   senastUttag?: string;
 }
 
+/** Ett högkostnadsskydd som det står på sidan. Apoteken visar ofta bara vad som är kvar och när perioden slutar. */
+export interface HkAvlast {
+  person: string;
+  start?: string;
+  betalt?: number;
+  /** Belopp kvar till frikort (kr). */
+  kvar?: number;
+  /** Perioden gäller till och med, ÅÅÅÅ-MM-DD. */
+  slut?: string;
+}
+
 export interface LmBild {
   lakemedel: LmAvlast[];
-  hogkostnad?: { person: string; start?: string; betalt?: number };
+  /** Ett per person som sidan visar högkostnadsskyddet för. */
+  hogkostnad?: HkAvlast[];
+}
+
+/** Periodens första dag ur dess sista (perioden är tolv månader). */
+export function hkStartFranSlut(slut: string): string {
+  const d = new Date(tid(plusDagar(slut, 1)));
+  d.setUTCFullYear(d.getUTCFullYear() - 1);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Start och betalt ur det som stod: räknas fram ur periodens slut och beloppet kvar till frikort. */
+export function hkUrAvlast(a: HkAvlast): { start?: string; betalt?: number } {
+  const start = a.start ?? (a.slut ? hkStartFranSlut(a.slut) : undefined);
+  const betalt = a.betalt ?? (a.kvar !== undefined && start ? Math.max(0, Math.round((hkTak(start) - a.kvar) * 100) / 100) : undefined);
+  return { ...(start ? { start } : {}), ...(betalt !== undefined ? { betalt } : {}) };
 }
 
 export function lmUppgift(idag: string, namn: string[]): string {
@@ -182,8 +208,8 @@ export function lmUppgift(idag: string, namn: string[]): string {
 Läs av varje läkemedel som syns. Hitta inte på något: utelämna fält som inte står.
 Svara bara med JSON:
 {"lakemedel":[{"person":"namnet bland familjens personer om det framgår, annars tom sträng","namn":"läkemedlets namn utan styrka","styrka":"t.ex. 10 mg","dos":antal enheter per dag om doseringen står (t.ex. 1 tablett 2 gånger dagligen = 2),"enhet":"tabletter/doser/ml","perUttag":antal enheter i ett uttag (förpackningens storlek),"uttagKvar":antal uttag kvar,"giltigtTill":"ÅÅÅÅ-MM-DD","senastUttag":"ÅÅÅÅ-MM-DD"}],
-"hogkostnad":{"person":"","start":"ÅÅÅÅ-MM-DD när perioden började","betalt":kronor betalt i perioden}}
-Ta bara med hogkostnad om bilden visar högkostnadsskyddet.`;
+"hogkostnad":[{"person":"vems skydd det är","betalt":kronor betalt i perioden,"kvar":"Belopp kvar till frikort" i kronor,"start":"ÅÅÅÅ-MM-DD när perioden började","slut":"ÅÅÅÅ-MM-DD Perioden gäller till och med"}]}
+Ta med ett högkostnadsskydd per person som sidan visar belopp eller period för, med de fält som står (ofta bara kvar och slut). Står det att uppgifter saknas (t.ex. för barn under 18 år), ta inte med det. Belopp som tal i kronor med decimalpunkt (3 648,73 kr = 3648.73).`;
 }
 
 const datum = (x: unknown) => (typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : undefined);
@@ -225,12 +251,18 @@ export function tolkaLmBild(svar: string): LmBild | null {
     lakemedel.push(a);
   }
   const res: LmBild = { lakemedel };
-  const h = j.hogkostnad as Record<string, unknown> | undefined;
-  if (h && typeof h === 'object' && (datum(h.start) || tal(h.betalt) !== undefined)) {
-    res.hogkostnad = { person: text(h.person, 40) };
-    if (datum(h.start)) res.hogkostnad.start = datum(h.start);
-    if (tal(h.betalt) !== undefined) res.hogkostnad.betalt = tal(h.betalt);
+  const hk: HkAvlast[] = [];
+  const kr = (x: unknown) => (typeof x === 'string' ? tal(x.replace(/\s/g, '').replace(/,(\d{1,2})(?!\d)/, '.$1')) : tal(x));
+  for (const x of Array.isArray(j.hogkostnad) ? j.hogkostnad.slice(0, 6) : j.hogkostnad ? [j.hogkostnad] : []) {
+    const h = (x ?? {}) as Record<string, unknown>;
+    const a: HkAvlast = { person: text(h.person, 60) };
+    if (datum(h.start)) a.start = datum(h.start);
+    if (datum(h.slut)) a.slut = datum(h.slut);
+    if (kr(h.betalt) !== undefined) a.betalt = kr(h.betalt);
+    if (kr(h.kvar) !== undefined) a.kvar = kr(h.kvar);
+    if (a.start || a.slut || a.betalt !== undefined || a.kvar !== undefined) hk.push(a);
   }
+  if (hk.length) res.hogkostnad = hk;
   return lakemedel.length || res.hogkostnad ? res : null;
 }
 

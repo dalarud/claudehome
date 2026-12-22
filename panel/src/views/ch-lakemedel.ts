@@ -4,7 +4,7 @@ import { shared, tokens } from '../styles';
 import { View } from './base';
 import { kokSaker } from '../data/kok';
 import {
-  FORVARNING, dagarMellan, genitiv, hkSlut, hkTak, kortDatum, lmStatus, matcha, medAvlasning, plusDagar, rackerDagar, skillnad,
+  FORVARNING, dagarMellan, genitiv, hkSlut, hkStatus, hkTak, hkUrAvlast, kortDatum, lmStatus, matcha, medAvlasning, plusDagar, rackerDagar, skillnad,
   type Hogkostnad, type Lakemedel, type LmAvlast, type LmBild, type LmStatus,
 } from '../data/lakemedel';
 import type { LakemedelVy } from '../data/model';
@@ -45,7 +45,7 @@ export class ChLakemedel extends View {
   uttagId = '';
   pris = '';
   forslag: Forslag[] = [];
-  hkForslag: { h: Hogkostnad; text: string; med: boolean } | null = null;
+  hkForslag: { h: Hogkostnad; text: string; med: boolean }[] = [];
   laser = '';
   msg = '';
   /** Skärmbilder och sidor som ska läsas tillsammans. */
@@ -86,7 +86,7 @@ export class ChLakemedel extends View {
     this.blad = 'bild';
     this.laser = ids.length > 1 ? `Claude läser ${ids.length} skärmbilder …` : 'Claude läser …';
     this.forslag = [];
-    this.hkForslag = null;
+    this.hkForslag = [];
     const r = await a(ids);
     if (typeof r === 'string') {
       this.laser = r;
@@ -99,7 +99,12 @@ export class ChLakemedel extends View {
   private byggForslag(r: LmBild) {
     const v = this.state.lakemedel!;
     const lista = v.rader.map((x) => x.l);
-    const personId = (namn: string) => v.personer.find((p) => p.name.toLowerCase() === namn.trim().toLowerCase())?.id ?? '';
+    // "Sofia Charlotta Vineeta Dalarud" på apotekets sida är Sofia i hemmet.
+    const personId = (namn: string) => {
+      const n = namn.trim().toLowerCase();
+      const ord = n.split(/\s+/);
+      return (v.personer.find((p) => p.name.toLowerCase() === n) ?? v.personer.find((p) => ord.includes(p.name.toLowerCase())))?.id ?? '';
+    };
     const d = idag(this.state.now);
     this.forslag = r.lakemedel.map((a) => {
       // Saknas namnet: den enda som har läkemedlet, annars den som valts först.
@@ -110,15 +115,18 @@ export class ChLakemedel extends View {
         : { id: '', person, namn: a.namn, styrka: a.styrka, dos: a.dos ?? 1, enhet: a.enhet ?? 'tabletter', perUttag: a.perUttag ?? 30, senastUttag: a.senastUttag ?? d, uttagKvar: a.uttagKvar ?? null, giltigtTill: a.giltigtTill };
       return { a, person, fore, ny, med: !fore || !!skillnad(fore, ny) };
     });
-    if (r.hogkostnad) {
-      const pid = personId(r.hogkostnad.person);
-      const fanns = v.skydd.find((x) => pid && x.h.personer.includes(pid))?.h;
+    this.hkForslag = (Array.isArray(r.hogkostnad) ? r.hogkostnad : []).map((x) => {
+      const pid = personId(x.person);
+      const fanns = v.skydd.find((y) => pid && y.h.personer.includes(pid))?.h;
+      const u = hkUrAvlast(x);
       const h: Hogkostnad = fanns
-        ? { ...fanns, ...(r.hogkostnad.start ? { start: r.hogkostnad.start } : {}), ...(r.hogkostnad.betalt !== undefined ? { betalt: r.hogkostnad.betalt } : {}) }
-        : { id: '', namn: v.personer.find((p) => p.id === pid)?.name ?? 'Högkostnadsskydd', personer: pid ? [pid] : [], start: r.hogkostnad.start ?? d, betalt: r.hogkostnad.betalt ?? 0 };
-      this.hkForslag = { h, text: `${kr(h.betalt)} betalt sedan ${kortDatum(h.start)}`, med: true };
-    }
-    if (!this.forslag.length && !this.hkForslag) this.laser = 'Claude hittade inga läkemedel i bilden.';
+        ? { ...fanns, ...u }
+        : { id: '', namn: v.personer.find((p) => p.id === pid)?.name ?? (x.person.split(' ')[0] || 'Högkostnadsskydd'), personer: pid ? [pid] : [], start: u.start ?? d, betalt: u.betalt ?? 0 };
+      const st = hkStatus(h, d);
+      const text = st.frikort ? `Frikort till ${kortDatum(st.slut)}` : `${kr(h.betalt)} betalt, ${kr(st.kvar)} kvar till frikort, perioden gäller till ${kortDatum(st.slut)}${st.slut.slice(0, 4) !== d.slice(0, 4) ? ` ${st.slut.slice(0, 4)}` : ''}`;
+      return { h, text: fanns ? `${text} (var ${kr(fanns.betalt)} betalt)` : text, med: !!pid };
+    });
+    if (!this.forslag.length && !this.hkForslag.length) this.laser = 'Claude hittade inga läkemedel i bilden.';
   }
 
   /** Öppnat från det Claude läst av själv: släpps när det sparats eller avbrutits. */
@@ -126,12 +134,12 @@ export class ChLakemedel extends View {
 
   private antalForslag(b: LmBild): string {
     const n = b.lakemedel.length;
-    return [n ? `${n} ${n === 1 ? 'läkemedel' : 'läkemedel'}` : '', b.hogkostnad ? 'högkostnadsskyddet' : ''].filter(Boolean).join(' och ');
+    return [n ? `${n} ${n === 1 ? 'läkemedel' : 'läkemedel'}` : '', b.hogkostnad?.length ? 'högkostnadsskyddet' : ''].filter(Boolean).join(' och ');
   }
 
   private sparaForslag() {
     const lista = this.forslag.filter((f) => f.med && f.person).map((f) => ({ ...f.ny, person: f.person }));
-    const skydd = this.hkForslag?.med ? [this.hkForslag.h] : [];
+    const skydd = this.hkForslag.filter((x) => x.med && x.h.personer.length).map((x) => x.h);
     if (!lista.length && !skydd.length) return;
     this.actions.sparaLakemedelFlera?.(lista, skydd);
     if (this.franDelat) this.actions.glomLmForslag?.();
@@ -537,7 +545,7 @@ export class ChLakemedel extends View {
           : nothing}
         <div class="seg"><button class="btn1" ?disabled=${!n} @click=${() => { const ids = this.valda; this.valda = []; void this.las(ids); }}>${n ? `Läs av ${n === 1 ? 'den' : `alla ${n}`}` : 'Välj en eller flera'}</button><button class="btn2" @click=${() => { this.valda = []; this.stang(); }}>Stäng</button></div>`;
     } else if (this.blad === 'bild') {
-      const valda = this.forslag.filter((f) => f.med && f.person).length + (this.hkForslag?.med ? 1 : 0);
+      const valda = this.forslag.filter((f) => f.med && f.person).length + this.hkForslag.filter((x) => x.med && x.h.personer.length).length;
       body = html`<h2>Claude läste av</h2>
         ${this.laser ? html`<span class="claude">${spark(18)}${this.laser}</span>` : nothing}
         ${this.forslag.map((f, i) => {
@@ -552,10 +560,11 @@ export class ChLakemedel extends View {
             ? html`<div class="chips" style="margin-left:38px">${v.personer.map((p) => html`<button aria-pressed=${p.id === f.person ? 'true' : 'false'} @click=${() => (this.forslag = this.forslag.map((x, j) => (j === i ? { ...x, person: p.id } : x)))}><span class="dot" style="background:${p.color}"></span>${p.name}</button>`)}</div>`
             : nothing}`;
         })}
-        ${this.hkForslag
-          ? html`<button class="forslag" role="checkbox" aria-checked=${this.hkForslag.med ? 'true' : 'false'} @click=${() => (this.hkForslag = { ...this.hkForslag!, med: !this.hkForslag!.med })}>
-              <span class="box">${this.hkForslag.med ? '✓' : ''}</span><span class="t">Högkostnadsskydd: ${this.hkForslag.h.namn}<span>${this.hkForslag.text}</span></span></button>`
-          : nothing}
+        ${this.hkForslag.map((x, i) => html`<button class="forslag" role="checkbox" aria-checked=${x.med ? 'true' : 'false'} @click=${() => (this.hkForslag = this.hkForslag.map((y, j) => (j === i ? { ...y, med: !y.med } : y)))}>
+              <span class="box">${x.med ? '✓' : ''}</span><span class="t">Högkostnadsskydd: ${x.h.namn}<span>${x.text}</span></span></button>
+            ${!x.h.personer.length
+              ? html`<div class="chips" style="margin-left:38px">${v.personer.map((p) => html`<button @click=${() => (this.hkForslag = this.hkForslag.map((y, j) => (j === i ? { ...y, med: true, h: { ...y.h, personer: [p.id], namn: p.name } } : y)))}>${ansikte(p.name, p.color, 'liten')}${p.name}</button>`)}</div>`
+              : nothing}`)}
         <span class="info">Kontrollera mot bilden innan du sparar. Inget ändras förrän du trycker Spara, och allt kan ångras i Dagboken.</span>
         <div class="seg"><button class="btn1" ?disabled=${!valda} @click=${() => this.sparaForslag()}>${valda ? `Spara ${valda} ${valda === 1 ? 'ändring' : 'ändringar'}` : 'Spara'}</button><button class="btn2" @click=${this.stang}>Avbryt</button></div>`;
     }

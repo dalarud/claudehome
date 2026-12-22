@@ -64,7 +64,7 @@ describe('skärmbilden', () => {
   it('tolkar Claudes svar och hoppar över det som saknas', () => {
     const r = tolkaLmBild('Här: {"lakemedel":[{"person":"Sofia","namn":"Sertralin","styrka":"50 mg","uttagKvar":"2","giltigtTill":"2027-05-01","dos":null},{"namn":""}],"hogkostnad":{"person":"Sofia","betalt":"1 234 kr","start":"2026-02-01"}}');
     expect(r?.lakemedel).toEqual([{ person: 'Sofia', namn: 'Sertralin', styrka: '50 mg', uttagKvar: 2, giltigtTill: '2027-05-01' }]);
-    expect(r?.hogkostnad).toEqual({ person: 'Sofia', start: '2026-02-01', betalt: 1234 });
+    expect(r?.hogkostnad).toEqual([{ person: 'Sofia', start: '2026-02-01', betalt: 1234 }]);
     expect(tolkaLmBild('inget')).toBeNull();
   });
   it('matchar och visar vad som ändras', () => {
@@ -79,5 +79,16 @@ describe('skärmbilden', () => {
     const namn = (id: string) => ({ sofia: 'Sofia', harry: 'Harry' })[id] ?? id;
     const r = lmPaminnelse([lm(), lm({ id: 'b', person: 'harry', namn: 'Melatonin', uttagKvar: 0 })], namn, '2026-12-26');
     expect(r).toEqual(['Harrys Melatonin: förnya receptet senast lör 26/12 (sista uttaget är gjort)', 'Sofias Sertralin: hämta ut senast ons 30/12 (3 uttag kvar)']);
+  });
+});
+
+describe('högkostnadsskyddet som apoteket visar det', () => {
+  it('räknar fram start och betalt ur kvar till frikort och periodens sista dag', async () => {
+    const { tolkaLmBild, hkUrAvlast, hkSlut } = await import('./lakemedel');
+    const r = tolkaLmBild('{"lakemedel":[],"hogkostnad":[{"person":"Sofia","kvar":"3 648,73 kr","slut":"2027-12-07"}]}');
+    expect(r?.hogkostnad).toEqual([{ person: 'Sofia', kvar: 3648.73, slut: '2027-12-07' }]);
+    const h = hkUrAvlast(r!.hogkostnad![0]);
+    expect(h).toEqual({ start: '2026-12-08', betalt: 151.27 });
+    expect(hkSlut(h.start!)).toBe('2027-12-07');
   });
 });
