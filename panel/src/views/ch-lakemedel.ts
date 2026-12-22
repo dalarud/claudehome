@@ -4,7 +4,7 @@ import { shared, tokens } from '../styles';
 import { View } from './base';
 import { kokSaker } from '../data/kok';
 import {
-  FORVARNING, dagarMellan, genitiv, hkSlut, hkStatus, hkTak, hkUrAvlast, kortDatum, lmStatus, matcha, medAvlasning, plusDagar, rackerDagar, skillnad,
+  FORVARNING, dagarMellan, genitiv, hkSlut, hkStatus, hkTak, hkUrAvlast, kvarHemma, uttagFranKvar, kortDatum, lmStatus, matcha, medAvlasning, plusDagar, rackerDagar, skillnad,
   type Hogkostnad, type Lakemedel, type LmAvlast, type LmBild, type LmStatus,
 } from '../data/lakemedel';
 import type { LakemedelVy } from '../data/model';
@@ -18,6 +18,8 @@ interface Forslag {
   fore?: Lakemedel;
   ny: Lakemedel;
   med: boolean;
+  /** Hur många som finns hemma nu, när sidan inte visar senaste uttaget. */
+  hemma?: string;
 }
 
 const idag = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -103,7 +105,8 @@ export class ChLakemedel extends View {
     const personId = (namn: string) => {
       const n = namn.trim().toLowerCase();
       const ord = n.split(/\s+/);
-      return (v.personer.find((p) => p.name.toLowerCase() === n) ?? v.personer.find((p) => ord.includes(p.name.toLowerCase())))?.id ?? '';
+      // Förnamnet först ("Harry Erik Dalarud" är Harry, inte Erik), sedan övriga namn.
+      return (v.personer.find((p) => p.name.toLowerCase() === n) ?? v.personer.find((p) => p.name.toLowerCase() === ord[0]) ?? v.personer.find((p) => ord.includes(p.name.toLowerCase())))?.id ?? '';
     };
     const d = idag(this.state.now);
     this.forslag = r.lakemedel.map((a) => {
@@ -158,6 +161,7 @@ export class ChLakemedel extends View {
       .topp { display: flex; align-items: center; gap: 12px; }
       .grow { flex-grow: 1; min-width: 0; }
       .rubrik { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+      .rubrik h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .rubrik .under { font-size: 15px; color: var(--text3); margin-left: 14px; letter-spacing: 0; }
       .pill {
         min-height: 48px; padding: 0 18px; border-radius: 24px; border: 1px solid var(--line); background: transparent; color: var(--text2);
@@ -272,6 +276,10 @@ export class ChLakemedel extends View {
       /* Långa listor (många läkemedel) scrollar; Spara och Avbryt ligger kvar längst ned. */
       .sheet { -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y; }
       .sheet > * { flex-shrink: 0; }
+      .hemma { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 4px 12px; align-items: center; font-size: 15px; color: var(--text2); padding-bottom: 8px; }
+      .hemma input { min-height: 48px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface2); color: var(--text); font: inherit; font-size: 17px; padding: 0 12px; outline: none; text-align: center; }
+      .hemma input:focus { border-color: var(--accent); }
+      .hemma em { grid-column: 1 / -1; font-style: normal; color: var(--text3); }
       .sheet > .seg:last-child { position: sticky; bottom: -28px; margin: 0 -30px -28px; padding: 14px 30px 28px; background: var(--surface); border-top: 1px solid var(--divider); z-index: 1; }
       .falt { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
       .falt label { display: flex; flex-direction: column; gap: 5px; font-size: 15px; color: var(--text2); }
@@ -311,7 +319,7 @@ export class ChLakemedel extends View {
       <section class="tile yta">
         <div class="topp">
           <div class="rubrik grow">
-            <h1>Läkemedel<span class="under">${v.rader.length ? `${v.rader.length} läkemedel${v.attGora ? ` · ${v.attGora} att göra` : ' · allt räcker'}` : 'Familjens recept och uttag'}</span></h1>
+            <h1>Läkemedel<span class="under">${v.rader.length ? (v.attGora ? `${v.attGora} att göra` : 'allt räcker') : 'recept och uttag'}</span></h1>
           </div>
           ${this.folk()}
           <button class="pill" ?disabled=${!v.personer.length} @click=${() => (this.vy === 'skydd' ? this.nyttSkydd() : this.nytt())}>+ Lägg in</button>
@@ -413,13 +421,13 @@ export class ChLakemedel extends View {
               <span class="cell racker">
                 <b>${kvar < 0 ? 'Slut' : kvar === 0 ? 'Bara i dag' : `${kvar} ${kvar === 1 ? 'dag' : 'dagar'}`}</b>
                 <span class="mini"><span style="width:${andel * 100}%"></span></span>
-                <span>${kvar < 0 ? `sedan ${kortDatum(st.slut)}` : `till ${kortDatum(st.slut)}`}</span>
+                <span>${kvar < 0 ? `sedan ${kortDatum(st.slut)}` : (() => { const n = kvarHemma(l, idag(this.state.now)); return `≈ ${n} st hemma`; })()}</span>
               </span>
               <span class="cell steg"><b>${n.vad} <em>${n.nar}</em></b>${n.under ? html`<span>${n.under}</span>` : nothing}</span>
               <span class="cell uttag">
                 ${u === null ? html`<b class="svag">?</b><span>okänt</span>` : html`<span class="pips">${Array.from({ length: Math.min(u, 6) }, () => html`<i></i>`)}${u === 0 ? html`<i class="noll"></i>` : nothing}</span><span>${u === 0 ? 'inga kvar' : `${u} st`}</span>`}
               </span>
-              <span class="cell recept">${l.giltigtTill ? html`<b>${kortDatum(l.giltigtTill)}</b><span>${l.giltigtTill < idag(this.state.now) ? 'har gått ut' : 'sista dagen'}</span>` : html`<b class="svag">–</b>`}</span>
+              <span class="cell recept">${l.giltigtTill ? html`<b>${l.giltigtTill.slice(0, 4) !== idag(this.state.now).slice(0, 4) ? `${Number(l.giltigtTill.slice(8))}/${Number(l.giltigtTill.slice(5, 7))} ${l.giltigtTill.slice(0, 4)}` : kortDatum(l.giltigtTill)}</b><span>${l.giltigtTill < idag(this.state.now) ? 'har gått ut' : 'sista dagen'}</span>` : html`<b class="svag">–</b>`}</span>
             </button>`;
           })}`)}
       </div>
@@ -428,7 +436,8 @@ export class ChLakemedel extends View {
 
   private punkt(r: LakemedelVy['rader'][number]) {
     const { l, s, namn } = r;
-    const fakta = [`${l.dos} ${enhetText(l.dos, l.enhet)} om dagen`, `${rackerDagar(l)} dagar per förpackning`, l.uttagKvar === null ? 'uttag kvar okänt' : `${l.uttagKvar} uttag kvar`, l.giltigtTill ? `receptet gäller till ${kortDatum(l.giltigtTill)}` : ''].filter(Boolean).join(' · ');
+    const hemma = kvarHemma(l, idag(this.state.now));
+    const fakta = [`≈ ${hemma} ${enhetText(hemma, l.enhet)} hemma`, `${l.dos} ${enhetText(l.dos, l.enhet)} om dagen`, `${rackerDagar(l)} dagar per förpackning`, l.uttagKvar === null ? 'uttag kvar okänt' : `${l.uttagKvar} uttag kvar`, l.giltigtTill ? `receptet gäller till ${kortDatum(l.giltigtTill)}` : ''].filter(Boolean).join(' · ');
     return html`<div class="punkt ${s.varna ? 'varna' : ''}" role="dialog" aria-label=${l.namn}>
       ${ansikte(namn, r.farg)}
       <div style="display:flex;flex-direction:column;gap:4px;min-width:0">
@@ -495,7 +504,11 @@ export class ChLakemedel extends View {
     </div>`;
   }
 
+  /** Det som skrivs i "Finns hemma nu" (null = visa det uträknade). */
+  private hemmaText: string | null = null;
+
   private stang = () => {
+    this.hemmaText = null;
     // Avbryt på det Claude läst av själv: förslaget ligger kvar tills någon slänger det.
     this.franDelat = false;
     this.blad = '';
@@ -550,12 +563,26 @@ export class ChLakemedel extends View {
         ${this.laser ? html`<span class="claude">${spark(18)}${this.laser}</span>` : nothing}
         ${this.forslag.map((f, i) => {
           const namn = v.personer.find((p) => p.id === f.person)?.name ?? 'Välj person';
-          const text = f.fore ? skillnad(f.fore, f.ny) || 'Inget nytt' : `Nytt: ${f.ny.dos} ${enhetText(f.ny.dos, f.ny.enhet)} om dagen, ${f.ny.perUttag} per uttag${f.a.dos && f.a.perUttag ? '' : ' (kontrollera, stod inte i bilden)'}`;
+          const text = (f.fore ? skillnad(f.fore, f.ny) || 'Inget nytt' : `Nytt: ${f.ny.dos} ${enhetText(f.ny.dos, f.ny.enhet)} om dagen, ${f.ny.perUttag} per uttag${f.a.dos && f.a.perUttag ? '' : ' (kontrollera, stod inte på sidan)'}`) + (f.a.vidBehov ? ' · dosen är vid behov, kontrollera' : '');
+          const d0 = idag(this.state.now);
+          const utanUttag = !f.a.senastUttag;
+          const setHemma = (t: string) => {
+            const n = Number(t.replace(',', '.'));
+            const senast = t.trim() !== '' && Number.isFinite(n) ? uttagFranKvar(n, f.ny, d0) : f.fore?.senastUttag ?? d0;
+            this.forslag = this.forslag.map((x, j) => (j === i ? { ...x, hemma: t, ny: { ...x.ny, senastUttag: senast } } : x));
+          };
           return html`<button class="forslag" role="checkbox" aria-checked=${f.med ? 'true' : 'false'} @click=${() => (this.forslag = this.forslag.map((x, j) => (j === i ? { ...x, med: !x.med } : x)))}>
             <span class="box">${f.med ? '✓' : ''}</span>
             <span class="t">${namn}: ${f.ny.namn}${f.ny.styrka ? ` ${f.ny.styrka}` : ''}<span>${text}</span></span>
           </button>
           ${!f.fore && !f.person ? html`<span class="muted" style="margin-left:38px">Vems är det? Välj en person, annars sparas det inte.</span>` : nothing}
+          ${utanUttag
+            ? html`<label class="hemma" style="margin-left:38px">
+                <span>${f.a.ingaUttag ? 'Inga uttag på det här receptet än.' : 'Senaste uttaget står inte på sidan.'} Hur många finns hemma nu?</span>
+                <input inputmode="numeric" placeholder=${f.fore ? `≈ ${kvarHemma(f.fore, d0)}` : 'vet inte'} .value=${f.hemma ?? ''} @input=${(e: Event) => setHemma((e.target as HTMLInputElement).value)} />
+                <em>${f.hemma?.trim() ? `Räcker till ${kortDatum(lmStatus(f.ny, d0).slut)}` : f.fore ? 'Annars räknas det som förut' : 'Annars räknas det som uthämtat i dag'}</em>
+              </label>`
+            : nothing}
           ${!f.fore && v.personer.length > 1
             ? html`<div class="chips" style="margin-left:38px">${v.personer.map((p) => html`<button aria-pressed=${p.id === f.person ? 'true' : 'false'} @click=${() => (this.forslag = this.forslag.map((x, j) => (j === i ? { ...x, person: p.id } : x)))}><span class="dot" style="background:${p.color}"></span>${p.name}</button>`)}</div>`
             : nothing}`;
@@ -588,7 +615,14 @@ export class ChLakemedel extends View {
         <label>Antal om dagen<input inputmode="decimal" .value=${String(u.dos)} @input=${set('dos', true)} /></label>
         <label>Enhet<input .value=${u.enhet ?? ''} placeholder="tabletter" @input=${set('enhet')} /></label>
         <label>Antal per uttag (förpackningen)<input inputmode="numeric" .value=${String(u.perUttag)} @input=${set('perUttag', true)} /></label>
-        <label>Senaste uttag<input type="date" .value=${u.senastUttag} @input=${set('senastUttag')} /></label>
+        <label>Senaste uttag<input type="date" .value=${u.senastUttag} @input=${(e: Event) => { this.hemmaText = null; set('senastUttag')(e); }} /></label>
+        <label>Finns hemma nu (räknar om senaste uttag)<input inputmode="numeric" .value=${this.hemmaText ?? (u.dos > 0 && u.perUttag > 0 && u.senastUttag ? String(kvarHemma(u, idag(this.state.now))) : '')}
+          @input=${(e: Event) => {
+            const t = (e.target as HTMLInputElement).value;
+            this.hemmaText = t;
+            const n = Number(t.replace(',', '.'));
+            if (t.trim() !== '' && Number.isFinite(n)) this.utkast = { ...this.utkast!, senastUttag: uttagFranKvar(n, this.utkast!, idag(this.state.now)) };
+          }} /></label>
         <label>Uttag kvar på receptet<input inputmode="numeric" placeholder="vet inte" .value=${u.uttagKvar === null ? '' : String(u.uttagKvar)} @input=${set('uttagKvar', true)} /></label>
         <label>Receptet gäller till<input type="date" .value=${u.giltigtTill ?? ''} @input=${set('giltigtTill')} /></label>
         <label class="hel">Pris per uttag, kr (valfritt, för högkostnadsskyddet)<input inputmode="decimal" .value=${u.pris ? String(u.pris) : ''} @input=${set('pris', true)} /></label>

@@ -92,3 +92,15 @@ describe('högkostnadsskyddet som apoteket visar det', () => {
     expect(hkSlut(h.start!)).toBe('2027-12-07');
   });
 });
+
+describe('kvar hemma', () => {
+  it('räknar kvar ur senaste uttaget och baklänges ur det som finns hemma', async () => {
+    const { kvarHemma, uttagFranKvar, lmStatus } = await import('./lakemedel');
+    const l = { id: 'x', person: 'p', namn: 'Intuniv', dos: 1, perUttag: 28, senastUttag: '2026-12-10', uttagKvar: 3 };
+    expect(kvarHemma(l, '2026-12-22')).toBe(16);
+    const s = uttagFranKvar(10, l, '2026-12-22');
+    expect(s).toBe('2026-12-04');
+    expect(kvarHemma({ ...l, senastUttag: s }, '2026-12-22')).toBe(10);
+    expect(lmStatus({ ...l, senastUttag: s }, '2026-12-22').slut).toBe('2026-12-31');
+  });
+});

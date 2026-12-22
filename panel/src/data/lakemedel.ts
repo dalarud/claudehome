@@ -170,6 +170,23 @@ export interface LmAvlast {
   uttagKvar?: number;
   giltigtTill?: string;
   senastUttag?: string;
+  /** Sidan säger att inga uttag är gjorda på receptet (förpackningen hemma kan vara från ett äldre recept). */
+  ingaUttag?: boolean;
+  /** Doseringen är "vid behov" eller ett spann (1–3): dos är det lägsta. */
+  vidBehov?: boolean;
+}
+
+/** Ungefär hur många som finns kvar hemma i dag, räknat från senaste uttaget. */
+export function kvarHemma(l: Pick<Lakemedel, 'dos' | 'perUttag' | 'senastUttag'>, idag: string): number {
+  if (!(l.dos > 0)) return l.perUttag;
+  return Math.max(0, Math.floor(l.perUttag - l.dos * Math.max(0, dagarMellan(l.senastUttag, idag))));
+}
+
+/** Senaste uttaget räknat baklänges ur hur många som finns hemma nu. */
+export function uttagFranKvar(kvar: number, l: Pick<Lakemedel, 'dos' | 'perUttag'>, idag: string): string {
+  if (!(l.dos > 0)) return idag;
+  const anvanda = Math.max(0, l.perUttag - Math.max(0, kvar));
+  return plusDagar(idag, -Math.floor(anvanda / l.dos));
 }
 
 /** Ett högkostnadsskydd som det står på sidan. Apoteken visar ofta bara vad som är kvar och när perioden slutar. */
@@ -206,8 +223,9 @@ export function hkUrAvlast(a: HkAvlast): { start?: string; betalt?: number } {
 export function lmUppgift(idag: string, namn: string[]): string {
   return `Det här är skärmbilder eller text från ett apotek eller 1177 med recept eller uttag. Flera skärmbilder är oftast delar av samma långa sida och kan överlappa: ta med varje läkemedel och person bara en gång, och slå ihop uppgifterna. Familjens personer: ${namn.join(', ')}. I dag är det ${idag}.
 Läs av varje läkemedel som syns. Hitta inte på något: utelämna fält som inte står.
+perUttag = antal förpackningar per uttag gånger förpackningens storlek. "Antal uttag kvar: 2 av 3" ger uttagKvar 2. Dos ur "Användning": "1 depottablett till natten" = 1; "1-3 tabletter vid behov" = 1 och vidBehov. "Mängd som återstår" är det som finns kvar på receptet, inte hemma. Står samma läkemedel på flera recept (t.ex. ett nytt och ett äldre med uttag gjorda), ta det aktuella receptets uttag kvar och giltighet, och senastUttag från det senaste uttaget på något av dem.
 Svara bara med JSON:
-{"lakemedel":[{"person":"namnet bland familjens personer om det framgår, annars tom sträng","namn":"läkemedlets namn utan styrka","styrka":"t.ex. 10 mg","dos":antal enheter per dag om doseringen står (t.ex. 1 tablett 2 gånger dagligen = 2),"enhet":"tabletter/doser/ml","perUttag":antal enheter i ett uttag (förpackningens storlek),"uttagKvar":antal uttag kvar,"giltigtTill":"ÅÅÅÅ-MM-DD","senastUttag":"ÅÅÅÅ-MM-DD"}],
+{"lakemedel":[{"person":"namnet bland familjens personer om det framgår, annars tom sträng","namn":"läkemedlets namn utan styrka","styrka":"t.ex. 10 mg","dos":antal enheter per dag om doseringen står (t.ex. 1 tablett 2 gånger dagligen = 2),"enhet":"tabletter/doser/ml","perUttag":antal enheter i ett uttag (förpackningens storlek),"uttagKvar":antal uttag kvar,"giltigtTill":"ÅÅÅÅ-MM-DD","senastUttag":"ÅÅÅÅ-MM-DD datum för det senaste uttaget (uthämtat), om det står","ingaUttag":true om det står att inga uttag är gjorda på receptet,"vidBehov":true om doseringen är vid behov eller ett spann}],
 "hogkostnad":[{"person":"vems skydd det är","betalt":kronor betalt i perioden,"kvar":"Belopp kvar till frikort" i kronor,"start":"ÅÅÅÅ-MM-DD när perioden började","slut":"ÅÅÅÅ-MM-DD Perioden gäller till och med"}]}
 Ta med ett högkostnadsskydd per person som sidan visar belopp eller period för, med de fält som står (ofta bara kvar och slut). Står det att uppgifter saknas (t.ex. för barn under 18 år), ta inte med det. Belopp som tal i kronor med decimalpunkt (3 648,73 kr = 3648.73).`;
 }
@@ -248,6 +266,8 @@ export function tolkaLmBild(svar: string): LmBild | null {
     if (g) a.giltigtTill = g;
     const su = datum(o.senastUttag);
     if (su) a.senastUttag = su;
+    if (o.ingaUttag === true) a.ingaUttag = true;
+    if (o.vidBehov === true) a.vidBehov = true;
     lakemedel.push(a);
   }
   const res: LmBild = { lakemedel };

@@ -232,6 +232,7 @@ Panelen räknar själv ut det som inte kräver omdöme (`enkelPlan`), även utan
 
 - **När det tar slut:** senaste uttag + ⌊antal per uttag / dos⌋ dagar.
 - **Förvarning 5 dagar innan** (`FORVARNING`): *Hämta ut* om uttag finns kvar, annars *Förnya receptet* (inga uttag kvar, receptet har gått ut eller går ut innan nästa förpackning är slut).
+- **Kvar hemma:** `kvarHemma` räknar ungefär hur många som finns hemma ur senaste uttaget, förpackningen och dosen (visas under *Räcker*). Visar sidan inte senaste uttaget (uttagen ligger under *Uthämtat på receptet*, eller receptet är nytt och oanvänt) frågar granskningen hur många som finns hemma, och `uttagFranKvar` räknar fram senaste uttaget baklänges. Samma fält finns under Ändra.
 - **Hämtat ut:** ny förpackning i dag, ett uttag mindre, och priset läggs i personens högkostnadsskydd. Allt loggas i Dagboken och kan ångras (`Undo` `lm`).
 - **Högkostnadsskyddet från sidan:** apoteket visar *Belopp kvar till frikort* och *Perioden gäller till och med*, inte vad som betalats. Claude läser av dem (`HkAvlast`), och `hkUrAvlast` räknar fram periodens start (dagen efter slutet, ett år tidigare) och betalt (taket minus kvar). Står det att uppgifter saknas (barn under 18) läses inget av. Personen känns igen på förnamnet i det fullständiga namnet.
 - **Högkostnadsskyddet:** ett per vuxen, ett gemensamt för barnen. Taket är 3 800 kr för perioder som började 1 juli 2025 eller senare och 2 950 kr för äldre (2026). Perioden är 12 månader; nästa köp efter den startar en ny.
