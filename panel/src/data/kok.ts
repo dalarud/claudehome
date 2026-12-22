@@ -336,7 +336,7 @@ export function behoverTolkning(x: Skickat): boolean {
 }
 
 /** Fotot som jpeg i base64 (högst 1600 px), för Claude. */
-async function bildSomJpeg(id: string): Promise<string | null> {
+export async function bildSomJpeg(id: string): Promise<string | null> {
   const res = await fetch(`/skicka/bild/${id}`, { credentials: 'same-origin' }).catch(() => null);
   if (!res?.ok) return null;
   const url = URL.createObjectURL(await res.blob());

@@ -320,6 +320,9 @@ export class ChFamilj extends View {
       .seg { display: flex; gap: 6px; }
       .seg .choice { flex: 1; min-height: 48px; font-size: 16px; cursor: pointer; }
       .quick { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+      a.cook.varna { border-color: var(--accent); }
+      a.cook.varna .muted { color: var(--accent-text); }
+      .piller { width: 26px; height: 12px; border-radius: 6px; border: 2px solid var(--accent); flex-shrink: 0; transform: rotate(-35deg); background: linear-gradient(90deg, var(--accent) 50%, transparent 50%); }
       .dot { width: 10px; height: 10px; border-radius: 5px; flex-shrink: 0; }
       .dot.big { width: 14px; height: 14px; border-radius: 7px; }
       .dots { display: inline-flex; gap: 3px; flex-shrink: 0; }
@@ -412,6 +415,14 @@ export class ChFamilj extends View {
             : null}
           ${s.timers.length === 0 ? html`<span class="muted">Inga timers igång</span>` : null}
           <div class="grow"></div>
+          ${s.lakemedel
+            ? html`<a class="cook ${s.lakemedel.attGora ? 'varna' : ''}" href="#/lakemedel">
+                <span class="piller" aria-hidden="true"></span>
+                <span style="display:flex;flex-direction:column;gap:3px"><span style="font-size:18px">Läkemedel</span><span class="muted">${s.lakemedel.attGora
+                  ? s.lakemedel.rader.filter((r) => r.s.varna).slice(0, 2).map((r) => `${r.l.namn}: ${r.s.rad.charAt(0).toLowerCase()}${r.s.rad.slice(1)}`).join(' · ')
+                  : s.lakemedel.rader.length ? 'Allt räcker längre än fem dagar' : 'Påminner när det är dags att hämta ut eller förnya'}</span></span>
+              </a>`
+            : nothing}
           <a class="cook" href="#/kok?lista">
             ${spark(22)}
             <span style="display:flex;flex-direction:column;gap:3px"><span style="font-size:18px">Från telefonen</span><span class="muted">${kokSammanfattning()}</span></span>

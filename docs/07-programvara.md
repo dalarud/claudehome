@@ -226,6 +226,18 @@ Panelen räknar själv ut det som inte kräver omdöme (`enkelPlan`), även utan
 
 **Claude planerar.** När vyn öppnas och kalendern har ändrats sedan sist (`planNyckel`), och det gått minst tio minuter, får Claude (den billiga modellen) dagarna, familjens namn och krockarna (`planFakta`). Claude svarar med en överblick (visas med högst två rader; tryck för hela) och högst sex konkreta punkter med en kort rubrik (`PLAN_UPPGIFT`, `tolkaPlan`): krock, förbered, handla, skjuts och tips. En punkt kan ha en handling: *Lägg på inköpslistan* (varorna) eller *Lägg in* (en ny händelse, t.ex. en påminnelse kvällen före, med vem). Inget görs utan att någon trycker. *Ta bort* i punktens kort tar bort den. Claudes plan sparas (`planering` i panelens lagring) och visas i tre dygn. Då står det också om kalendern ändrats sedan Claude tittade. Knappen ↻ efter överblicken gör en ny plan direkt. Varje planering och Claudes svar (antal punkter och lediga luckor) loggas i diagnosen. Ett svar som inte går att läsa loggas med början och slut, och den tidigare planen står kvar. Utan nyckel, eller innan Claude svarat, visas panelens egna punkter.
 
+### Läkemedelskollen
+
+`#/lakemedel` (Familjen › Köket-rutan › *Läkemedel*). Familjens fasta läkemedel, ett kort per läkemedel och person: dos per dag, antal per uttag, senaste uttag, uttag kvar, receptets sista dag och (valfritt) pris. All uträkning sker i `src/data/lakemedel.ts` (testad), inte av Claude:
+
+- **När det tar slut:** senaste uttag + ⌊antal per uttag / dos⌋ dagar.
+- **Förvarning 5 dagar innan** (`FORVARNING`): *Hämta ut* om uttag finns kvar, annars *Förnya receptet* (inga uttag kvar, receptet har gått ut eller går ut innan nästa förpackning är slut).
+- **Hämtat ut:** ny förpackning i dag, ett uttag mindre, och priset läggs i personens högkostnadsskydd. Allt loggas i Dagboken och kan ångras (`Undo` `lm`).
+- **Högkostnadsskyddet:** ett per vuxen, ett gemensamt för barnen. Taket är 3 800 kr för perioder som började 1 juli 2025 eller senare och 2 950 kr för äldre (2026). Perioden är 12 månader; nästa köp efter den startar en ny.
+- **Skärmbild:** en skärmbild av receptlistan (apotekets app eller 1177) delas med *Dela till hemmet*. *Läs av en skärmbild* (eller *Läs av läkemedel* på bilden i flödet) låter Claude läsa av namn, styrka, uttag kvar, giltighet och högkostnadsskydd (`ClaudeClient.lakemedel`, `tolkaLmBild`). Förslagen visas med vad som ändras och sparas först när någon trycker *Spara*.
+- **Påminnelser:** på Hem (Pågår nu), i morgonbeskedet (bara det som behöver göras) och, om det slagits på, som notis till telefonerna kl 8 – en gång när förvarningen börjar och en gång sista dagen (`lmSkickat`).
+- **1177:** knappen öppnar 1177:s e-tjänster i Safari, där familjen loggar in med BankID och förnyar själv. Panelen loggar aldrig in någonstans: BankID kräver en människa, 1177 och apoteken har inget öppet gränssnitt, och recepten är känsliga uppgifter.
+
 ## Förbrukning (heatplan/insights.py)
 Kontrollern sparar ett timvärde när timmen byts: skillnaden i de ackumulerande kWh-sensorerna under `energy` i `apps.yaml`, plus temperaturer och pris. Värdena sparas i `varmestyrning.json`, 28 dygn. En gång per dygn körs `analyze()`, och resultatet publiceras som `sensor.claude_home_forslag`. Panelen visar det i Värme-vyn. Svaren går via skriptet `claude_home_insikt_svar` till eventet `claude_home_insikt`: Gjort döljer förslaget i 60 dygn och skrivs i Dagboken, Inte nu döljer det i 30 dygn. Morgonbeskedet får förbrukningen och det bästa förslaget som fakta. Analysen finns bara i Python. I fristående läge finns inga mätare, så panelen säger att förslagen kommer när pumpen är inkopplad.
 

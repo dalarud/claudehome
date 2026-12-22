@@ -21,6 +21,7 @@ import './views/ch-musik';
 import './views/ch-mobil';
 import './views/ch-kok';
 import './views/ch-planering';
+import './views/ch-lakemedel';
 import { parseKoppla } from './data/koppla';
 import './views/ch-koppla';
 import './components/ch-vakt';
@@ -38,11 +39,11 @@ function typing(): boolean {
 }
 import { keepAwake } from './pwa';
 
-export const ROUTES = ['hem', 'hemmet', 'varme', 'familjen', 'trygghet', 'dagboken', 'kopplingar', 'samtal', 'larm', 'vila', 'installningar', 'anpassa', 'claude', 'karta', 'mobil', 'musik', 'kok', 'planering'] as const;
+export const ROUTES = ['hem', 'hemmet', 'varme', 'familjen', 'trygghet', 'dagboken', 'kopplingar', 'samtal', 'larm', 'vila', 'installningar', 'anpassa', 'claude', 'karta', 'mobil', 'musik', 'kok', 'planering', 'lakemedel'] as const;
 export type Route = (typeof ROUTES)[number];
 
 /** Gamla adresser som fortfarande ska fungera (bokmärken, Samsungs inloggning). */
-const ALIASES: Record<string, Route> = { rum: 'hemmet', maskiner: 'hemmet', enheter: 'kopplingar', koket: 'kok', recept: 'kok', planera: 'planering' };
+const ALIASES: Record<string, Route> = { rum: 'hemmet', maskiner: 'hemmet', enheter: 'kopplingar', koket: 'kok', recept: 'kok', planera: 'planering', medicin: 'lakemedel' };
 
 export function parseRoute(hash: string): Route {
   const raw = hash.replace(/^#\/?/, '').split('?')[0];
@@ -253,7 +254,7 @@ export class ChApp extends LitElement {
     if (!ms) return;
     this.idleTimer = window.setTimeout(() => {
       const alarm = this.hs && (this.hs.alarm === 'pending' || this.hs.alarm === 'triggered');
-      const busy = ['samtal', 'installningar', 'anpassa', 'mobil', 'kopplingar', 'kok', 'planering'].includes(this.route);
+      const busy = ['samtal', 'installningar', 'anpassa', 'mobil', 'kopplingar', 'kok', 'planering', 'lakemedel'].includes(this.route);
       // Skriver någon (tangentbordet uppe på paddan) går panelen aldrig till vila mitt i.
       if (!alarm && typing()) return this.rearm();
       // I bakgrunden, eller nyss tillbaka från en annan app: vänta en hel period till.
@@ -284,6 +285,7 @@ export class ChApp extends LitElement {
         case 'musik': view = html`<ch-musik .state=${s} .actions=${a}></ch-musik>`; break;
         case 'kok': view = html`<ch-kok .state=${s} .actions=${a}></ch-kok>`; break;
         case 'planering': view = html`<ch-planering .state=${s} .actions=${a}></ch-planering>`; break;
+        case 'lakemedel': view = html`<ch-lakemedel .state=${s} .actions=${a}></ch-lakemedel>`; break;
         case 'karta': view = html`<ch-karta .state=${s} .actions=${a}></ch-karta>`; break;
         case 'claude': view = html`<ch-claude .state=${s} .actions=${a}></ch-claude>`; break;
         case 'dagboken': view = html`<ch-dagbok .state=${s} .actions=${a}></ch-dagbok>`; break;

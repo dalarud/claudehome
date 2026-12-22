@@ -1,4 +1,5 @@
 // Panelens datamodell. Både demoläget och Home Assistant-läget fyller i samma form,
+import type { Hogkostnad, HkStatus, Lakemedel, LmBild, LmStatus } from './lakemedel';
 import type { KomIhag, NyHandelse, Plan, PlanDag, PlanSvar } from './planering';
 // så vyerna vet inte varifrån datan kommer.
 
@@ -206,6 +207,18 @@ export interface HeatPlan {
   rooms: HeatRoom[];
   note?: string;
   usage?: Usage;
+}
+
+export interface LakemedelVy {
+  rader: { l: Lakemedel; s: LmStatus; namn: string; farg: string }[];
+  skydd: { h: Hogkostnad; s: HkStatus; namn: string }[];
+  /** Familjens personer att välja bland. */
+  personer: { id: string; name: string; color: string }[];
+  /** Hur många som behöver göras något med (hämta ut eller förnya). */
+  attGora: number;
+  notis: boolean;
+  /** Claude kan läsa skärmbilder (nyckel finns). */
+  kanLasa: boolean;
 }
 
 export interface Planering {
@@ -452,6 +465,8 @@ export interface HomeState {
   people?: PersonView[];
   /** Familjeplaneringen (fristående läge): två veckor dag för dag och Claudes förslag. */
   planering?: Planering;
+  /** Läkemedelskollen (fristående läge). */
+  lakemedel?: LakemedelVy;
   plats?: PlatsInfo;
   claude?: ClaudeHub;
   /** En stor knapp på panelen för något som bara kan köras med ett tryck (kortkommando på iPaden). */
@@ -556,6 +571,18 @@ export interface Actions {
   /** Fråga Claude om kalendern. Svaret kan föreslå händelser, som läggs in med addEvent. */
   fragaPlan?(fraga: string): Promise<PlanSvar | null>;
   /** Claude gör om en mening till en händelse (fyller i bladet; inget läggs in förrän någon trycker). */
+  /** Läkemedelskollen: spara (nytt eller ändrat), ta bort, hämtat ut i dag (pris i kr för högkostnadsskyddet). Returnerar Dagbokens post. */
+  sparaLakemedel?(l: Lakemedel): string;
+  taBortLakemedel?(id: string): string;
+  hamtatUt?(id: string, pris?: number): string;
+  sparaHogkostnad?(h: Hogkostnad): void;
+  taBortHogkostnad?(id: string): void;
+  /** Flera ändringar på en gång (från en skärmbild som familjen godkänt). */
+  sparaLakemedelFlera?(lista: Lakemedel[], skydd: Hogkostnad[]): string;
+  /** Claude läser en delad skärmbild (id i flödet från telefonen). */
+  lasLakemedel?(bildId: string): Promise<LmBild | string>;
+  /** Notis till telefonerna när ett läkemedel ska hämtas ut eller förnyas (på/av). */
+  setLmNotis?(on: boolean): void;
   /** Skicka Kom ihåg till telefonerna kl 19.30 (på/av). */
   setKomIhagNotis?(on: boolean): void;
   tolkaHandelse?(text: string): Promise<NyHandelse | null>;

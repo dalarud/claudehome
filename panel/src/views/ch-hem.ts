@@ -206,11 +206,16 @@ export class ChHem extends View {
     const names = new Set((s.devices ?? []).map((d) => d.name));
     const showPrice = this.layout.tiles.some((t) => t.key === 'elpris' && t.on);
     const other = s.nowItems.filter((n) => !names.has(n.name) && !(showPrice && n.name === 'Elpriset')).slice(0, Math.max(0, 3 - devices.length));
+    // Läkemedel som ska hämtas ut eller förnyas syns först.
+    const lm = s.lakemedel?.rader.find((r) => r.s.varna);
     return html`<section class="tile" aria-label="Pågår nu">
       <div class="head"><span class="label">Pågår nu</span><a class="muted" href="#/hemmet">Hemmet</a></div>
+      ${lm
+        ? html`<a class="dev" href="#/lakemedel" style="text-decoration:none;color:inherit"><span class="txt"><span class="nm">${lm.l.namn} · ${lm.namn}</span><span class="st" style="color:var(--accent-text)">${lm.s.rad}</span></span>${(s.lakemedel?.attGora ?? 0) > 1 ? html`<span class="tabnum" style="font-size:17px">+${s.lakemedel!.attGora - 1}</span>` : nothing}</a>`
+        : nothing}
       ${devices.map((d) => this.devRow(d, false))}
       ${other.map((n) => html`<div class="dev"><span class="txt"><span class="nm">${n.name}</span><span class="st">${n.note}</span></span><span class="tabnum" style="font-size:17px">${n.value}</span></div>`)}
-      ${!devices.length && !other.length ? html`<span class="empty">Inget är igång just nu.</span>` : nothing}
+      ${!devices.length && !other.length && !lm ? html`<span class="empty">Inget är igång just nu.</span>` : nothing}
     </section>`;
   }
 

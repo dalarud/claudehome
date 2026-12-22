@@ -450,6 +450,7 @@ export class ChKok extends View {
         ${lasare ? html`<span class="muted" style="color:var(--accent-text)">✳ Claude letar efter datum och tider …</span>` : nothing}
         ${x.avsikt === 'kalender' && x.tolkad && !x.kalender ? html`<span class="muted">Claude hittade inga datum i bilden.</span>` : nothing}
         <button class="btn1 stor" @click=${() => (this.helskarm = true)}>Visa i helskärm</button>
+        ${this.state.lakemedel?.kanLasa ? html`<a class="btn2" href="#/lakemedel?bild=${x.id}">Läs av läkemedel</a>` : nothing}
         <button class="btn2" aria-pressed=${iRam ? 'true' : 'false'} @click=${() => { kokBildram(x.id, !iRam); this.visa(iRam ? 'Fotot är borttaget ur bildramen.' : 'Fotot visas nu i vilans bildram.'); }}>${iRam ? '✓ I vilans bildram' : 'Visa i vilans bildram'}</button>
         ${kokKanTolka() && !lasare && x.avsikt !== 'kalender'
           ? html`<button class="btn2" @click=${() => kokHittaDatum(x.id) && this.visa('Claude läser bilden. Förslagen visas här.')}>Hitta datum i bilden</button>`

@@ -26,7 +26,7 @@ import {
 } from '../heat/heatplan';
 import * as kokMod from './kok';
 import { timerNamn } from './recept';
-import { kokForClaude } from './kok';
+import { bildSomJpeg, kokForClaude } from './kok';
 import { ClaudeClient, describeCall, friendlyError, READ_ONLY, textOf, type ToolCall } from './claude';
 import {
   brandOf, commandFromKey, kiaCommand, readKia, type KiaVehicle, cycleMeter, DEFAULT_ROOM, defaCommand, findDevice, importable, kindFromCapabilities, KINDS, readDefa, readSmartThings,
@@ -44,8 +44,9 @@ import { deg } from './format';
 import type {
   ActiveTrip,
   Actions, AlarmMode, AlarmState, CalEvent, DeviceView, HeatPlan, HomeState, JournalEntry, Machine, MusicInfo, Permission, Room, ShopItem, Usage,
-  DefaInfo, SmartThingsInfo, SourceStatus, KiaInfo, PersonView, Planering,
+  DefaInfo, SmartThingsInfo, SourceStatus, KiaInfo, PersonView, Planering, LakemedelVy,
 } from './model';
+import { genitiv, hamtatUt, hkKop, hkStatus, kortDatum, lmPaminnelse, lmStatus, lmUppgift, tolkaLmBild, type Hogkostnad, type Lakemedel } from './lakemedel';
 import { byggDagar, enkelPlan, komIhag, komIhagText, medHandelser, medKopplingar, namnITitel, namnKandidater, type VemKalla, spann, utanUtlandskaHelgdagar, planFakta, planNyckel, type Plan as FamiljePlan, type PlanDag, type PlanEvent, type PlanSvar } from './planering';
 
 /** En person i planeringen: i familjen, eller ett namn i kalendern som inte är tillagt (`ny`). */
@@ -124,6 +125,8 @@ type Undo =
   | { kind: 'eventAter'; events: StoredEvent[]; bort: string[] }
   | { kind: 'visa'; nyckel: string }
   | { kind: 'tabortTel'; date: string; time: string; title: string }
+  /** Läkemedelskollen som den var före ändringen. */
+  | { kind: 'lm'; lakemedel: Lakemedel[]; hogkostnad: Hogkostnad[] }
   | { kind: 'device'; id: string }
   | { kind: 'rutin'; id: string }
   | { kind: 'knapp'; deviceId: string; key: string }
@@ -259,6 +262,11 @@ interface Persisted {
   /** Kom ihåg som notis till telefonerna 19.30, och kvällen det senast gjordes. */
   komIhagNotis?: boolean;
   komIhagSkickad?: string;
+  /** Läkemedelskollen: läkemedlen, högkostnadsskydden, notis på/av och vilka påminnelser som skickats. */
+  lakemedel?: Lakemedel[];
+  hogkostnad?: Hogkostnad[];
+  lmNotis?: boolean;
+  lmSkickat?: string[];
 }
 
 const ROOMS: { key: string; name: string; lamps: string; rule?: string }[] = [
@@ -626,6 +634,12 @@ export class LocalBackend extends Backend {
       this.refreshState();
     }
 
+    // Läkemedelskollen: en notis på morgonen när något ska hämtas ut eller förnyas (en gång per läkemedel och steg).
+    if (this.p.lmNotis && now.getHours() >= 8 && now.getHours() < 21 && now.getTime() - this.lmKollad > 60_000) {
+      this.lmKollad = now.getTime();
+      void this.skickaLm(now);
+    }
+
     // Kom ihåg till i morgon: en notis till telefonerna 19.30, en gång per kväll (om det är påslaget).
     if (this.p.komIhagNotis && this.p.komIhagSkickad !== ymd(now) && now.getHours() * 60 + now.getMinutes() >= 19 * 60 + 30) void this.skickaKomIhag(now);
 
@@ -973,6 +987,7 @@ export class LocalBackend extends Backend {
       claudeServer: this.claudeSrv,
       people: this.peopleViews(now),
       planering: this.planeringVy(now),
+      lakemedel: this.lakemedelVy(now),
       vack: this.vackInfo(),
       genvagar: this.hemData?.filer,
       plats: { ...this.platsInfo, home: this.home(), claudeSees: !!this.p.claudeSeesPlaces },
@@ -1861,6 +1876,7 @@ export class LocalBackend extends Backend {
       `Musik (Spotify, styr med styr_musik): ${!this.music.connected ? 'inte kopplad' : this.music.now?.track ? `${this.music.now.playing ? 'spelar' : 'pausad'} ${this.music.now.track} – ${this.music.now.artist} på ${this.music.now.device?.name ?? '?'}` : 'tyst'}. Högtalare: ${this.music.devices.map((d) => d.name).join(', ') || 'inga synliga'}.`,
       `PlayStation (ändra med speltid): ${!this.psInfo.configured ? 'inte kopplat' : !this.psKids ? 'hämtar' : this.psKids.map((k) => `${k.namn} ${k.gransMin === null ? 'obegränsat' : k.gransMin === 0 ? 'spärrad i dag' : `${psMin(Math.max(0, Math.round((kvarNu(k, now.getTime(), this.psHamtad || now.getTime()) ?? (k.kvarMin ?? 0) * 60) / 60)))} kvar av ${psMin(k.gransMin)}`}${k.spelar ? `, spelar ${k.spelar.titel}` : ''}`).join(', ')}.`,
       `Familjen: ${this.peopleViews(now).map((p) => `${p.name} ${p.where === 'hemma' ? 'hemma' : p.where === 'borta' ? (this.p.claudeSeesPlaces ? p.text.toLowerCase() : 'borta') : 'okänt var'}`).join(', ') || 'inga platser delas'}.`,
+      `Läkemedel som behöver hämtas ut eller förnyas (läkemedelskollen räknar, nämn det kort i morgonbeskedet): ${lmPaminnelse(this.p.lakemedel ?? [], (id) => this.personNamn(id), ymd(now)).join('; ') || 'inget'}.`,
       `Husets önskemål (från familjen): ${this.regler().onskemal.join(' ') || 'inga'}`,
       `Rutiner som finns: ${(this.p.rutiner ?? []).map((r) => `${r.namn}${r.pa ? '' : ' (avstängd)'}: ${describeRutin(r)}`).join(' ') || 'inga'}`,
       `Husets regler: rutiner får ${this.regler().maskiner ? '' : 'inte '}trycka på knappar för maskiner.`,
@@ -2299,6 +2315,10 @@ export class LocalBackend extends Backend {
         break;
       case 'visa':
         if (this.p.dolda) delete this.p.dolda[u.nyckel];
+        break;
+      case 'lm':
+        this.p.lakemedel = u.lakemedel;
+        this.p.hogkostnad = u.hogkostnad;
         break;
       case 'tabortTel':
         if (this.hemData?.tabort) this.hemData.tabort = this.hemData.tabort.filter((x) => !(x.date === u.date && x.time === u.time && x.title === u.title));
@@ -2834,6 +2854,55 @@ export class LocalBackend extends Backend {
     const f = (d: string) => `${Number(d.slice(8))}/${Number(d.slice(5, 7))}`;
     const sista = nya[nya.length - 1].date;
     return nya[0].upprepa ? `, varje vecka ${f(nya[0].date)}–${f(sista)} (${nya.length} gånger)` : ` ${f(nya[0].date)}–${f(sista)}`;
+  }
+
+  private lmKollad = 0;
+
+  private personNamn(id: string): string {
+    return this.people.find((p) => p.id === id)?.name ?? 'Okänd';
+  }
+
+  private lakemedelVy(now: Date): LakemedelVy {
+    const idag = ymd(now);
+    const personer = this.people.map((p) => ({ id: p.id, name: p.name, color: p.color }));
+    const rader = (this.p.lakemedel ?? [])
+      .map((l) => ({ l, s: lmStatus(l, idag), namn: this.personNamn(l.person), farg: this.people.find((p) => p.id === l.person)?.color ?? 'var(--text3)' }))
+      .sort((a, b) => Number(b.s.varna) - Number(a.s.varna) || a.s.senast.localeCompare(b.s.senast));
+    const skydd = (this.p.hogkostnad ?? []).map((h) => ({ h, s: hkStatus(h, idag), namn: h.namn }));
+    return { rader, skydd, personer, attGora: rader.filter((r) => r.s.varna).length, notis: !!this.p.lmNotis, kanLasa: !!this.cfg.apiKey };
+  }
+
+  /** Ändra läkemedelskollen med en post i Dagboken som kan ångras. */
+  private lmAndra(text: string, fn: (p: Persisted) => void): string {
+    const fore: Undo = { kind: 'lm', lakemedel: [...(this.p.lakemedel ?? [])], hogkostnad: [...(this.p.hogkostnad ?? [])] };
+    fn(this.p);
+    const lid = this.log(text, 'Läkemedelskollen', fore);
+    this.save();
+    this.refreshState();
+    return lid;
+  }
+
+  private async skickaLm(now: Date): Promise<void> {
+    const idag = ymd(now);
+    const skickat = new Set(this.p.lmSkickat ?? []);
+    const nya = (this.p.lakemedel ?? [])
+      .map((l) => ({ l, s: lmStatus(l, idag) }))
+      .filter(({ s }) => s.varna)
+      // En gång när förvarningen börjar, och en gång till sista dagen.
+      .map(({ l, s }) => ({ l, nyckel: `${l.id}:${s.atgard}:${s.slut}:${s.dagarKvar <= 1 ? 'sista' : 'forst'}` }))
+      .filter((x) => !skickat.has(x.nyckel));
+    if (!nya.length) return;
+    this.p.lmSkickat = [...skickat, ...nya.map((x) => x.nyckel)].slice(-200);
+    this.save();
+    const rader = lmPaminnelse(nya.map((x) => x.l), (id) => this.personNamn(id), idag);
+    try {
+      const r = await this.larm.notify('Läkemedel', rader.join('\n').slice(0, 400));
+      this.log(`Påminnelse om läkemedel skickades till ${r.sent} ${r.sent === 1 ? 'telefon' : 'telefoner'}: ${rader.join('; ')}.`, 'Läkemedelskollen');
+    } catch (e) {
+      diag('läkemedel fel', String(e).slice(0, 200));
+    }
+    this.save();
+    this.refreshState();
   }
 
   private async skickaKomIhag(now: Date): Promise<void> {
@@ -3769,6 +3838,68 @@ export class LocalBackend extends Backend {
       this.save();
       this.refreshState();
       return lid;
+    },
+    sparaLakemedel: (l) => {
+      const fanns = (this.p.lakemedel ?? []).some((x) => x.id === l.id);
+      return this.lmAndra(`${genitiv(this.personNamn(l.person))} ${l.namn} ${fanns ? 'ändrades' : 'lades till'} i läkemedelskollen.`, (p) => {
+        p.lakemedel = fanns ? (p.lakemedel ?? []).map((x) => (x.id === l.id ? l : x)) : [...(p.lakemedel ?? []), { ...l, id: l.id || id() }];
+      });
+    },
+    taBortLakemedel: (lid) => {
+      const l = (this.p.lakemedel ?? []).find((x) => x.id === lid);
+      return this.lmAndra(`${l ? `${genitiv(this.personNamn(l.person))} ${l.namn}` : 'Ett läkemedel'} togs bort ur läkemedelskollen.`, (p) => {
+        p.lakemedel = (p.lakemedel ?? []).filter((x) => x.id !== lid);
+      });
+    },
+    hamtatUt: (lid, pris) => {
+      const l = (this.p.lakemedel ?? []).find((x) => x.id === lid);
+      if (!l) return '';
+      const idag = ymd(new Date());
+      const ny = hamtatUt(l, idag);
+      const kvar = ny.uttagKvar === null ? '' : ny.uttagKvar === 0 ? ' Det var sista uttaget: förnya receptet i god tid.' : ` ${ny.uttagKvar} uttag kvar.`;
+      return this.lmAndra(`${genitiv(this.personNamn(l.person))} ${l.namn} hämtades ut och räcker till ${kortDatum(lmStatus(ny, idag).slut)}.${kvar}`, (p) => {
+        p.lakemedel = (p.lakemedel ?? []).map((x) => (x.id === lid ? ny : x));
+        if (pris) p.hogkostnad = hkKop(p.hogkostnad ?? [], l.person, pris, idag);
+      });
+    },
+    sparaLakemedelFlera: (lista, skydd) =>
+      this.lmAndra(`Läkemedelskollen uppdaterades från en skärmbild: ${[...lista.map((l) => `${genitiv(this.personNamn(l.person))} ${l.namn}`), ...skydd.map((h) => `högkostnadsskyddet (${h.namn})`)].join(', ')}.`, (p) => {
+        for (const l of lista) {
+          const fanns = (p.lakemedel ?? []).some((x) => x.id === l.id);
+          p.lakemedel = fanns ? (p.lakemedel ?? []).map((x) => (x.id === l.id ? l : x)) : [...(p.lakemedel ?? []), { ...l, id: l.id || id() }];
+        }
+        for (const h of skydd) {
+          const fanns = (p.hogkostnad ?? []).some((x) => x.id === h.id);
+          p.hogkostnad = fanns ? (p.hogkostnad ?? []).map((x) => (x.id === h.id ? h : x)) : [...(p.hogkostnad ?? []), { ...h, id: h.id || id() }];
+        }
+      }),
+    sparaHogkostnad: (h) =>
+      this.mut((p) => {
+        const fanns = (p.hogkostnad ?? []).some((x) => x.id === h.id);
+        p.hogkostnad = fanns ? (p.hogkostnad ?? []).map((x) => (x.id === h.id ? h : x)) : [...(p.hogkostnad ?? []), { ...h, id: h.id || id() }];
+      }),
+    taBortHogkostnad: (hid) =>
+      this.mut((p) => {
+        p.hogkostnad = (p.hogkostnad ?? []).filter((x) => x.id !== hid);
+      }),
+    setLmNotis: (on) =>
+      this.mut((p) => {
+        p.lmNotis = on;
+      }),
+    lasLakemedel: async (bildId) => {
+      if (!this.cfg.apiKey) return 'Claude behöver en nyckel under Inställningar för att läsa bilder.';
+      const bild = await bildSomJpeg(bildId);
+      if (!bild) return 'Bilden gick inte att hämta.';
+      diag('läkemedel läser', bildId);
+      try {
+        const svar = await new ClaudeClient(this.cfg.apiKey, this.cfg.model).lakemedel(bild, lmUppgift(ymd(new Date()), this.people.map((p) => p.name)));
+        const r = tolkaLmBild(svar);
+        diag('läkemedel svar', r ? `${r.lakemedel.length} läkemedel${r.hogkostnad ? ' · högkostnadsskydd' : ''}` : 'kunde inte läsas');
+        return r ?? 'Claude hittade inga läkemedel i bilden.';
+      } catch (e) {
+        diag('läkemedel fel', String(e).slice(0, 200));
+        return e instanceof Error ? e.message : 'Claude kunde inte läsa bilden.';
+      }
     },
     setKomIhagNotis: (on) =>
       this.mut((p) => {
