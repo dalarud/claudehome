@@ -261,6 +261,10 @@ export class ChLakemedel extends View {
       @keyframes tona { from { opacity: 0; } }
       @keyframes upp { from { opacity: 0; transform: translateY(16px) scale(0.985); } }
       .sheet h2 { margin: 0; font-size: 26px; font-weight: 400; }
+      /* Långa listor (många läkemedel) scrollar; Spara och Avbryt ligger kvar längst ned. */
+      .sheet { -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y; }
+      .sheet > * { flex-shrink: 0; }
+      .sheet > .seg:last-child { position: sticky; bottom: -28px; margin: 0 -30px -28px; padding: 14px 30px 28px; background: var(--surface); border-top: 1px solid var(--divider); z-index: 1; }
       .falt { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
       .falt label { display: flex; flex-direction: column; gap: 5px; font-size: 15px; color: var(--text2); }
       .falt label.hel { grid-column: 1 / -1; }
