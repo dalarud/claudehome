@@ -231,7 +231,10 @@ export class DataSync {
     let andrat = false;
     for (const k of new Set([...Object.keys(lokal), ...Object.keys(s.doc), ...Object.keys(this.m.bas)])) {
       const h = hash(lokal[k]);
-      const ren = allt || h === (skickat[k] ?? this.m.bas[k]);
+      // En nyckel som saknas i basen fanns inte när skärmen senast såg servern: basen är
+      // "ingenting". Annars tolkas en nyckel som skärmen aldrig haft som borttagen här, och
+      // nästa sändning tar bort den för alla (så försvann läkemedlen).
+      const ren = allt || h === (skickat[k] ?? this.m.bas[k] ?? hash(undefined));
       if (ren) {
         if (h !== hash(s.doc[k])) {
           values[k] = s.doc[k];

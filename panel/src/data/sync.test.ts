@@ -191,3 +191,34 @@ describe('panelens läge på servern', () => {
     expect(res.status).toBe(413);
   });
 });
+
+describe('en nyckel som en skärm aldrig haft', () => {
+  it('tas in från servern och tas inte bort (läkemedlen försvann)', async () => {
+    const ipad = new Skarm(panelen());
+    await ipad.sync.pull();
+    const tel = new Skarm(panelen());
+    await tel.sync.pull();
+    ipad.doc.lakemedel = [{ id: 'l1', namn: 'Intuniv' }];
+    await ipad.sync.push();
+    // Telefonen har aldrig sett nyckeln: den ska ta in den, inte skicka en borttagning.
+    await tel.sync.pull();
+    expect(tel.doc.lakemedel).toEqual([{ id: 'l1', namn: 'Intuniv' }]);
+    await tel.sync.push();
+    const lagrat = mem.get('doc') as { doc: Record<string, unknown> };
+    expect(lagrat.doc.lakemedel).toEqual([{ id: 'l1', namn: 'Intuniv' }]);
+    await ipad.sync.pull(true);
+    expect(ipad.doc.lakemedel).toEqual([{ id: 'l1', namn: 'Intuniv' }]);
+  });
+
+  it('en borttagning på en skärm som haft nyckeln går fortfarande fram', async () => {
+    const ipad = new Skarm({ ...panelen(), lakemedel: [{ id: 'l1' }] });
+    await ipad.sync.pull();
+    const tel = new Skarm(panelen());
+    await tel.sync.pull();
+    expect(tel.doc.lakemedel).toEqual([{ id: 'l1' }]);
+    delete tel.doc.lakemedel;
+    await tel.sync.push();
+    await ipad.sync.pull(true);
+    expect(ipad.doc.lakemedel).toBeUndefined();
+  });
+});
