@@ -14,6 +14,13 @@ export interface Station {
   url: string;
 }
 
+import { diag } from './diag';
+
+/** Panelen spelar ljud (radion): rösten och videon som håller skärmen tänd håller sig undan. */
+export const LJUD_EVENT = 'ch-ljud';
+/** Någon tryckte på mikrofonen: radion tystnar. */
+export const LJUD_TYST_EVENT = 'ch-ljud-tyst';
+
 const img = (id: number, f: string) => `https://static-cdn.sr.se/images/${id}/${f}.jpg?preset=api-default-square`;
 const stream = (id: number) => `https://www.sverigesradio.se/topsy/direkt/srapi/${id}.mp3`;
 
@@ -86,6 +93,10 @@ export class RadioPlayer {
   private watch = 0;
   private edges: Record<string, string> = {};
   private edgesAt = 0;
+  /** Stoppad av familjen (inte av iPaden). */
+  private avsiktligPaus = false;
+  private omstarter: number[] = [];
+  private ljudPa = false;
   state: RadioState = { station: null, playing: false, loading: false, error: '', volumeFixed: false, volume: 70, airplay: false, onAir: {} };
 
   constructor(private onChange: () => void, private fetcher: typeof fetch = (...a) => fetch(...a)) {
@@ -96,6 +107,7 @@ export class RadioPlayer {
       /* ingen lagring */
     }
     void this.loadEdges();
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener(LJUD_TYST_EVENT, () => this.stop());
   }
 
   /** Slutadresserna (med CORS) från panelens server. Saknas de spelar radion utan Web Audio. */
@@ -133,13 +145,35 @@ export class RadioPlayer {
     a.setAttribute('x-webkit-airplay', 'allow');
     if (wa) a.crossOrigin = 'anonymous';
     a.addEventListener('playing', () => {
+      if (!this.state.playing) diag('radio spelar', `${this.state.station?.name ?? '?'} · ${wa ? 'Web Audio' : 'vanlig'}`);
       this.set({ playing: true, loading: false, error: '' });
       this.watchSilence();
     });
     a.addEventListener('waiting', () => this.set({ loading: true }));
-    a.addEventListener('pause', () => this.set({ playing: false, loading: false }));
+    a.addEventListener('pause', () => {
+      this.set({ playing: false, loading: false });
+      if (this.avsiktligPaus || !this.state.station || a !== this.audio) return;
+      // Något annat tog ljudet (mikrofonen, en annan app, ett samtal): starta igen, högst tre gånger per minut.
+      const nu = Date.now();
+      this.omstarter = this.omstarter.filter((t) => nu - t < 60_000);
+      diag('radio pausad utifrån', `${this.state.station.name} · omstart ${this.omstarter.length < 3 ? 'ja' : 'nej'}`);
+      if (this.omstarter.length >= 3) {
+        this.set({ error: 'Något på paddan stoppade radion. Tryck på play för att fortsätta.' });
+        return;
+      }
+      this.omstarter.push(nu);
+      window.setTimeout(() => {
+        if (this.avsiktligPaus || a !== this.audio || !a.paused) return;
+        this.set({ loading: true });
+        a.play().catch((e) => {
+          diag('radio omstart nekad', String(e).slice(0, 100));
+          this.set({ loading: false, error: 'Tryck på play för att fortsätta radion.' });
+        });
+      }, 800);
+    });
     a.addEventListener('error', () => {
       if (!this.state.station) return;
+      diag('radio fel', `${this.state.station.name} · kod ${a.error?.code ?? '?'} · ${wa ? 'Web Audio' : 'vanlig'} · ${(a.currentSrc || a.src).replace(/^https:\/\//, '').slice(0, 60)}`);
       if (this.mode && !this.everPlayed) {
         // Strömmen nekade CORS: spela utan Web Audio i stället (då styr knapparna på paddan volymen).
         this.fallback();
@@ -209,6 +243,7 @@ export class RadioPlayer {
         return;
       }
       if (Date.now() - start > 5000) {
+        diag('radio tyst', 'Web Audio gav inget ljud: spelar vanligt');
         this.fallback();
         return;
       }
@@ -233,18 +268,28 @@ export class RadioPlayer {
 
   private set(p: Partial<RadioState>) {
     this.state = { ...this.state, ...p };
+    const pa = this.state.playing || this.state.loading;
+    if (pa !== this.ljudPa && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      this.ljudPa = pa;
+      window.dispatchEvent(new CustomEvent(LJUD_EVENT, { detail: pa }));
+    }
     this.onChange();
   }
 
   /** Måste anropas direkt i ett tryck (iPad kräver det för ljud). */
   play(st: Station) {
+    this.avsiktligPaus = false;
     const src = this.source(st);
+    diag('radio spela', `${st.name} · ${src.wa ? 'Web Audio' : 'vanlig'} · ${src.url.replace(/^https:\/\//, '').slice(0, 60)}`);
     const a = this.el(src.wa);
     void this.ctx?.resume().catch(() => undefined);
     if (this.state.station?.id !== st.id || a.error || !a.getAttribute('src')) a.src = src.url;
     void this.loadEdges();
     this.set({ station: st, loading: true, error: '' });
-    a.play().catch(() => this.set({ loading: false, playing: false, error: 'Tryck en gång till för att starta ljudet.' }));
+    a.play().catch((e) => {
+      diag('radio nekad', String(e).slice(0, 100));
+      this.set({ loading: false, playing: false, error: 'Tryck en gång till för att starta ljudet.' });
+    });
     this.session(st);
     void this.refreshOnAir(st.id);
   }
@@ -255,6 +300,7 @@ export class RadioPlayer {
 
   stop() {
     const a = this.audio;
+    this.avsiktligPaus = true;
     if (!a) return;
     a.pause();
     // Släpp strömmen helt, annars fortsätter paddan ladda ner den.

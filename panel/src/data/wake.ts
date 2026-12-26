@@ -22,6 +22,8 @@ const VIDEO = 'data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDE
 let lock: Sentinel | null = null;
 let video: HTMLVideoElement | null = null;
 let quiet = false;
+/** Panelens radio spelar: videons ljudspår får inte ta ljudet från den. */
+let ljud = false;
 let nekat = '';
 const st: WakeState = { lock: false, video: 'av', ios: false };
 const listeners = new Set<(s: WakeState) => void>();
@@ -98,7 +100,7 @@ async function tryVideo(gesture = false): Promise<void> {
   video ??= makeVideo();
   if (!video.paused) {
     // Startade tyst utan tryck (tillåtet): slå på det tysta ljudspåret vid första trycket.
-    if (gesture && video.muted && !quiet) {
+    if (gesture && video.muted && !quiet && !ljud) {
       video.muted = false;
       if (video.paused) await video.play().catch(() => ((video!.muted = true), video!.play().catch(() => undefined)));
       st.video = video.muted ? 'tyst' : 'ljud';
@@ -110,7 +112,7 @@ async function tryVideo(gesture = false): Promise<void> {
   const fore = st.video;
   // Med ljud (tyst spår) först: Safari håller inte alltid skärmen tänd för helt ljudlös video.
   try {
-    if (quiet) throw new Error('tyst');
+    if (quiet || ljud) throw new Error('tyst');
     video.muted = false;
     await video.play();
     st.video = 'ljud';
@@ -151,6 +153,14 @@ export function keepAwake(): void {
   started = true;
   st.ios = isIOS();
   startaDiag(() => `lås ${st.lock ? 'ja' : 'nej'} · video ${video ? (video.paused ? 'pausad' : video.muted ? 'tyst' : 'ljud') : 'ingen'}${quiet ? ' · quiet' : ''}`);
+  window.addEventListener('ch-ljud', (e) => {
+    ljud = !!(e as CustomEvent<boolean>).detail;
+    if (ljud && video && !video.muted) {
+      video.muted = true;
+      st.video = 'tyst';
+      emit();
+    }
+  });
   const onTap = () => void keep(true);
   for (const ev of ['touchend', 'click', 'keydown']) window.addEventListener(ev, onTap, { capture: true, passive: true });
   document.addEventListener('visibilitychange', () => {

@@ -6,6 +6,7 @@
 import { RATE, Tal, till16k } from './tal';
 import { jaNej, vackning } from './ord';
 import { isIOS, vakna } from '../data/wake';
+import { LJUD_EVENT, LJUD_TYST_EVENT } from '../data/radio';
 import { diag } from '../data/diag';
 
 export type RostLage = 'av' | 'laddar' | 'lyssnar' | 'hor' | 'tolkar' | 'vantar' | 'pratar' | 'fel';
@@ -92,6 +93,8 @@ export class Rost {
   private srOmstart = 0;
   /** Någon skriver i en textruta: iPadens mikrofon lämnas till tangentbordet (annars krockar de). */
   private skrivPaus = false;
+  /** Radion spelar: iPadens taligenkänning tar annars ljudet från den (och hör radion). */
+  private ljudPaus = false;
   private lyssnare = new Set<(s: RostStatus) => void>();
 
   private modell: RostModell | null = null;
@@ -213,7 +216,7 @@ export class Rost {
     };
     sr.onerror = (e) => {
       if (e.error === 'aborted') return; // vår egen omstart efter en mening
-      if (this.skrivPaus || skriver()) return; // tangentbordet tog mikrofonen
+      if (this.skrivPaus || this.ljudPaus || skriver()) return; // tangentbordet eller radion
       diag('röst fel', `iPadens taligenkänning: ${e.error}`);
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
         this.sr = null;
@@ -221,7 +224,7 @@ export class Rost {
       }
     };
     sr.onend = () => {
-      if (this.sr !== sr || this.skrivPaus) return;
+      if (this.sr !== sr || this.skrivPaus || this.ljudPaus) return;
       // Den slutar av sig själv efter en stund: starta om direkt.
       this.srOmstart++;
       if (this.srOmstart % 100 === 0) diag('röst', `iPadens taligenkänning har startats om ${this.srOmstart} gånger`);
@@ -255,6 +258,33 @@ export class Rost {
         sr.abort();
       } catch {
         /* redan stoppad */
+      }
+    });
+    window.addEventListener(LJUD_EVENT, (e) => {
+      if (this.sr !== sr) return;
+      const pa = !!(e as CustomEvent<boolean>).detail;
+      if (pa === this.ljudPaus) return;
+      this.ljudPaus = pa;
+      diag('röst', pa ? 'pausad medan radion spelar' : 'lyssnar igen efter radion');
+      if (pa) {
+        clearTimeout(this.srTimer);
+        this.srText = '';
+        this.satt({ lage: 'lyssnar', hort: '', info: 'Lyssnar inte medan radion spelar. Tryck på mikrofonen för att prata.' });
+        try {
+          sr.abort();
+        } catch {
+          /* redan stoppad */
+        }
+      } else {
+        this.satt({ info: 'Säg ”Hej Claude” och sedan vad du vill.' });
+        window.setTimeout(() => {
+          if (this.sr !== sr || this.ljudPaus || this.skrivPaus) return;
+          try {
+            sr.start();
+          } catch {
+            /* startar redan */
+          }
+        }, 600);
       }
     });
     window.addEventListener('focusout', () => {
@@ -317,6 +347,8 @@ export class Rost {
   /** Lyssna efter kommandot direkt, utan "Hej Claude" (tryck på mikrofonen). */
   lyssnaNu(): void {
     if ((!this.worker && !this.sr) || this.status.lage === 'laddar' || this.status.lage === 'fel') return;
+    // Radion spelar: tysta den, så att paddan kan höra (lyssnandet startar igen när den tystnat).
+    if (this.ljudPaus) window.dispatchEvent(new CustomEvent(LJUD_TYST_EVENT));
     this.vanta();
   }
 
