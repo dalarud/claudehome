@@ -112,7 +112,9 @@ poolstyrning:
     # När elektrikern kopplat in kontaktorn och reläet (docs/09-pool.md, steg 1–3):
     switch_entity: null # t.ex. switch.poolpump (Shelly Pro 1 som styr kontaktorns spole)
     power_entity: null # t.ex. sensor.poolpump_effekt (Shelly Pro 3EM på pumpens faser)
-    water_temp_entity: null # t.ex. sensor.ico_temperature (Ondilo ICO)
+    # Pooltermometern: Sonoff SNZB-02LD med sonden i skimmern (docs/09-pool.md).
+    water_temp_entity: null # t.ex. sensor.pooltermometer_temperature
+    water_battery_entity: null # t.ex. sensor.pooltermometer_battery
     # Sätt true först när brytaren är provad enligt docs/09-pool.md, steg 4.
     verified: false
     undo_hours: 3

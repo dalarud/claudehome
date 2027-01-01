@@ -36,7 +36,12 @@ class PoolConfig:
     extra_entity: str | None = "input_number.claude_home_pool_extra"
     switch_entity: str | None = None  # t.ex. switch.poolpump (Shelly Pro som styr kontaktorn)
     power_entity: str | None = None  # W, t.ex. från en Shelly Pro 3EM på pumpens faser
-    water_temp_entity: str | None = None
+    water_temp_entity: str | None = None  # t.ex. sensor.pooltermometer_temperature (Sonoff SNZB-02LD)
+    water_battery_entity: str | None = None  # t.ex. sensor.pooltermometer_battery
+    water_temp_hold_hours: int = 12  # så länge gäller senaste rimliga värdet om givaren tappar kontakten
+    water_temp_min: float = 0.5  # värden utanför räknas som fel (sonden ligger i luften, frusen, trasig)
+    water_temp_max: float = 40.0
+    battery_low: float = 15.0
     outdoor_entity: str | None = "sensor.thermia_outdoor_temperature"
     plan_entity: str = "sensor.claude_home_poolplan"
     journal_entity: str = "sensor.claude_home_dagbok"
@@ -71,6 +76,10 @@ class PoolController:
         self.override_until: datetime | None = None
         self.override_on: bool | None = None
         self.warned_power: str = st.get("warned_power", "")
+        self.last_temp: float | None = st.get("last_temp")
+        self.last_temp_at: str = st.get("last_temp_at", "")
+        self.warned_battery: str = st.get("warned_battery", "")
+        self.warned_temp: str = st.get("warned_temp", "")
 
     # ---- läsning ----------------------------------------------------------
     def _float(self, entity: str | None) -> float | None:
@@ -87,6 +96,36 @@ class PoolController:
             return None
         v = self.hass.get_state(entity)
         return None if v in (None, "unknown", "unavailable") else v == "on"
+
+    def _water_temp(self, now: datetime) -> float | None:
+        """Vattnets temperatur från pooltermometern, med skydd mot tappad kontakt och orimliga värden."""
+        if not self.cfg.water_temp_entity:
+            return None
+        v = self._float(self.cfg.water_temp_entity)
+        day = now.date().isoformat()
+        if v is not None and self.cfg.water_temp_min <= v <= self.cfg.water_temp_max:
+            self.last_temp, self.last_temp_at = round(v, 1), now.isoformat()
+            return self.last_temp
+        if v is not None and self.warned_temp != day:
+            self.warned_temp = day
+            self.journal.add(now, f"Pooltermometern visar {v:.1f}°, vilket inte kan stämma. Ligger sonden i vattnet? Styrningen använder senaste rimliga värdet.", WHO, kind="warning")
+            self._publish_journal()
+        if self.last_temp is not None and self.last_temp_at:
+            try:
+                age = now - datetime.fromisoformat(self.last_temp_at)
+            except ValueError:
+                age = timedelta(days=999)
+            if age <= timedelta(hours=self.cfg.water_temp_hold_hours):
+                return self.last_temp
+        return None
+
+    def _check_battery(self, now: datetime) -> None:
+        b = self._float(self.cfg.water_battery_entity)
+        week = now.strftime("%G-%V")
+        if b is not None and b < self.cfg.battery_low and self.warned_battery != week:
+            self.warned_battery = week
+            self.journal.add(now, f"Batteriet i pooltermometern är nästan slut ({b:.0f} %). Byt det (CR2450 i Sonoff SNZB-02LD).", WHO, kind="warning")
+            self._publish_journal()
 
     def _writes_allowed(self) -> bool:
         return bool(self.cfg.verified and self.cfg.switch_entity and self._on(self.cfg.write_entity))
@@ -140,7 +179,7 @@ class PoolController:
             prices,
             now.hour,
             now.strftime("%m-%d"),
-            water_temp=self._float(self.cfg.water_temp_entity),
+            water_temp=self._water_temp(now),
             outdoor=self._float(self.cfg.outdoor_entity),
             s=s,
             is_open=self._on(self.cfg.open_entity),
@@ -159,6 +198,8 @@ class PoolController:
         if active:
             self._apply(want, plan, now)
         self._check_power(now)
+        if plan.kind != "vila":
+            self._check_battery(now)
         self._publish(plan, status)
         self._save_state()
         return {"plan": plan, "want": want, "status": status}
@@ -246,6 +287,7 @@ class PoolController:
                 "relaxed": plan.relaxed,
                 "text": ("Skuggläge: " + plan.text) if status == "skuggläge" else plan.text,
                 "water_temp": plan.water_temp,
+                "water_temp_at": self.last_temp_at or None,
             },
         )
 
@@ -266,5 +308,5 @@ class PoolController:
         if not self.state_path:
             return
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        st = {k: getattr(self, k) for k in ("day", "ran_today", "running_for", "hours_since_run", "counted", "on", "warned_power")}
+        st = {k: getattr(self, k) for k in ("day", "ran_today", "running_for", "hours_since_run", "counted", "on", "warned_power", "last_temp", "last_temp_at", "warned_battery", "warned_temp")}
         self.state_path.write_text(json.dumps(st), encoding="utf-8")

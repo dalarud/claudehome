@@ -107,3 +107,28 @@ def test_vintern_vilar_och_varmens_angra_ror_inte_poolens_rader(tmp_path):
     assert h.states["switch.poolpump"] == "on"
     e = c.journal.entries[-1]
     assert "fryser" in e.text and not e.can_undo
+
+
+def test_termometern_tappar_kontakt_och_orimliga_varden(tmp_path):
+    h, c = ctrl(tmp_path)
+    c.cfg.water_battery_entity = "sensor.pool_batteri"
+    h.states["sensor.pool_vatten"] = "26"
+    r = c.tick()
+    assert r["plan"].water_temp == 26 and r["plan"].need == 12
+    # Kontakten tappas: senaste värdet gäller en stund.
+    h.states["sensor.pool_vatten"] = "unavailable"
+    h.t += timedelta(hours=2)
+    assert c.tick()["plan"].water_temp == 26
+    # Sonden i luften en kall natt: orimligt, besked, senaste värdet gäller.
+    h.states["sensor.pool_vatten"] = "-3"
+    h.t += timedelta(hours=1)
+    assert c.tick()["plan"].water_temp == 26
+    assert any("inte kan stämma" in e.text for e in c.journal.entries)
+    # Efter 12 timmar utan rimligt värde räknas med 20°.
+    h.states["sensor.pool_vatten"] = "unavailable"
+    h.t += timedelta(hours=12)
+    assert c.tick()["plan"].water_temp is None
+    # Lågt batteri: ett besked per vecka.
+    h.states["sensor.pool_batteri"] = "9"
+    c.tick(); h.t += timedelta(hours=1); c.tick()
+    assert sum("Batteriet i pooltermometern" in e.text for e in c.journal.entries) == 1

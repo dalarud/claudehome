@@ -34,7 +34,13 @@ Trefas kan inte styras med en vanlig smart kontakt. Det som krävs är en **kont
 | **Blue Connect Go / Plus** | temperatur, pH, redox (Plus även ledningsförmåga/salt) | Community-integration *Blue Connect Local* via Bluetooth, helt lokalt | Inget moln, men inofficiellt. Kräver en Bluetooth-proxy (ESP32) nära poolen. |
 | **Mätstation i rörledningen** (t.ex. SEKO PoolDose) | pH, redox, temperatur, och doserar klor och pH själv | Integration *SEKO PoolDose* (lokalt) | Bäst vattenkvalitet, men dyrare och kräver installation. Mäter bara när pumpen går. |
 
-**Budgetvägen (rekommenderas):** en flytande **Zigbee 7-i-1-mätare** (Yieryi BLE-YL01 och liknande, ca 700–1 200 kr) som mäter temperatur, pH, redox, fritt klor (räknat ur redox och pH), TDS, EC och salthalt. Den kopplas via Zigbee (Connect ZBT-2, ZHA eller Zigbee2MQTT), helt lokalt. Köp den som uttryckligen säger Zigbee; wifi-varianterna (Tuya) kräver Tuya Local och tappar ofta uppkopplingen. Värdena är ungefärliga och sonderna behöver kalibreras, så se dem som larmsignaler och kontrollera med teststickor. Ännu billigare: en Zigbee-pooltermometer (ca 200–400 kr) för temperaturen och teststickor för klor och pH.
+**Budgetvägen (rekommenderas):** en flytande **Zigbee 7-i-1-mätare** (Yieryi BLE-YL01 och liknande, ca 700–1 200 kr) som mäter temperatur, pH, redox, fritt klor (räknat ur redox och pH), TDS, EC och salthalt. Den kopplas via Zigbee (Connect ZBT-2, ZHA eller Zigbee2MQTT), helt lokalt. Köp den som uttryckligen säger Zigbee; wifi-varianterna (Tuya) kräver Tuya Local och tappar ofta uppkopplingen. Värdena är ungefärliga och sonderna behöver kalibreras, så se dem som larmsignaler och kontrollera med teststickor. Ännu billigare, och det vi valt: en **Zigbee-pooltermometer** för temperaturen och teststickor för klor och pH.
+
+**Pooltermometern: Sonoff SNZB-02LD** (versionen med sond, ca 200–300 kr). Zigbee, fungerar lokalt med ZHA och Zigbee2MQTT, vattentät sond på 1,5 m kabel, displayen är IP65 (tål stänk, inte att ligga i vatten). Batteri CR2450.
+- Sonden läggs i skimmern (mäter vattnet som cirkulerar) eller hänger ner i poolen. Enheten sitter torrt och i skugga, t.ex. under skimmerlocket.
+- Räckvidd: sätt en Zigbee-stickpropp (router, ca 100–150 kr) i ett uttag närmast poolen. Batterigivare förstärker inte nätet.
+- I `apps.yaml`: `water_temp_entity` och `water_battery_entity`.
+- Styrningen tål att givaren tappar kontakten: senaste rimliga värdet gäller i 12 timmar, sedan räknas med 20°. Värden under 0,5° eller över 40° räknas som fel (sonden ligger i luften) och ger ett besked i Dagboken. Lågt batteri (under 15 %) ger ett besked en gång i veckan under säsongen.
 
 Dyrare alternativ: **Ondilo ICO** om ni vill ha det enkelt, Blue Connect med lokal integration om ni inte vill vara beroende av ett moln. Analysatorns temperatur blir `water_temp_entity`, så behövs ingen separat givare i röret.
 
