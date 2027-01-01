@@ -1,4 +1,5 @@
 import { css, html, nothing } from 'lit';
+import { buildPoolPlan } from '../heat/poolplan';
 import { monthName, num } from '../data/format';
 import { spark } from '../icons';
 import type { Usage, UsageSuggestion } from '../data/model';
@@ -68,6 +69,8 @@ export class ChVarme extends View {
       .sug .meta { font-size: 15px; color: var(--text3); }
       .chip { font-size: 13px; font-weight: 500; padding: 3px 9px; border-radius: 9px; background: var(--surface2); color: var(--text2); }
       .chip.varning { background: #5A3A2C; color: #F3D3C0; }
+      .pool { height: 12px; display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); gap: 2px; }
+      .pool div { border-radius: 3px; }
       .hw { height: 56px; display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); gap: 3px; align-items: end; }
       .hw div { background: #E8D9B0; border-radius: 3px 3px 0 0; }
     `,
@@ -143,6 +146,7 @@ export class ChVarme extends View {
               </div>`,
             )}
           </section>
+          ${this.poolRow()}
           <div class="grow"></div>
           ${h.usage ? this.useTile(h.usage) : nothing}
           ${h.note
@@ -152,6 +156,35 @@ export class ChVarme extends View {
       </div>
       ${this.sheet && h.usage ? this.useSheet(h.usage) : nothing}
     </div>`;
+  }
+
+  /**
+   * Poolen (docs/09-pool.md): planen räknas här med samma algoritm som i Home Assistant.
+   * Ingen brytare är kopplad än, så panelen visar bara vad styrningen skulle göra.
+   */
+  private poolRow() {
+    const s = this.state;
+    const h = s.heat;
+    const now = s.now;
+    const mmdd = `${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const start = now.getHours();
+    const rest = h.prices.slice(start, 24);
+    if (rest.some((p) => p === null) || !rest.length) return nothing;
+    // Utan givare vet panelen inte om poolen är vinterstängd: räkna som att den är det (inget frostlarm).
+    const p = buildPoolPlan({ prices: rest as number[], startHour: start, mmdd, winterized: true });
+    const sasong = p.kind !== 'vila';
+    const koder = p.hours.map((x) => x.on);
+    return html`<section style="display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--divider);padding-top:12px">
+      <div class="rr" style="border:0;padding:0">
+        <span style="display:flex;flex-direction:column;gap:2px"><span style="font-size:17px">Poolen</span><span class="muted">${p.text} Förberett: ingen brytare är kopplad än.</span></span>
+        <span class="v" style="font-size:16px;color:var(--text3)">${!sasong ? 'Vilar' : p.hours[0]?.on ? 'Skulle gå' : 'Står'}</span>
+      </div>
+      ${sasong
+        ? html`<div class="pool" role="img" aria-label=${p.text}>
+            ${Array.from({ length: 24 }, (_, i) => html`<div style="background:${i < start ? 'transparent' : koder[i - start] ? '#5FA8C9' : '#34322F'}"></div>`)}
+          </div>`
+        : nothing}
+    </section>`;
   }
 
   private useTile(u: Usage) {

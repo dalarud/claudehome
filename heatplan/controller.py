@@ -348,7 +348,8 @@ class Controller:
 
     def undo(self, entry_id: str) -> bool:
         e = self.journal.get(entry_id)
-        if not e or not e.can_undo or e.undone:
+        # Bara värmens egna rader: poolens ångras av poolstyrningen (samma dagbok).
+        if not e or not e.can_undo or e.undone or e.kind not in ("offset", "heater"):
             return False
         now = self.hass.now()
         self.journal.mark_undone(entry_id)

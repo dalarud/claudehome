@@ -39,14 +39,19 @@ class Journal:
         self.path = Path(path) if path else None
         self.max_entries = max_entries
         self.entries: list[Entry] = []
+        self._reload()
+
+    def _reload(self) -> None:
+        """Läs om filen: flera appar (värmen, poolen) skriver i samma dagbok."""
         if self.path and self.path.exists():
             try:
                 raw = json.loads(self.path.read_text(encoding="utf-8"))
                 self.entries = [Entry(**e) for e in raw]
             except (ValueError, TypeError):
-                self.entries = []
+                pass
 
     def add(self, when: datetime, text: str, who: str, kind: str = "info", can_undo: bool = False, **data) -> Entry:
+        self._reload()
         e = Entry(time=when.isoformat(timespec="seconds"), text=text, who=who, kind=kind, can_undo=can_undo, data=data)
         self.entries.append(e)
         self.entries = self.entries[-self.max_entries :]
@@ -54,6 +59,7 @@ class Journal:
         return e
 
     def get(self, entry_id: str) -> Entry | None:
+        self._reload()
         return next((e for e in self.entries if e.id == entry_id), None)
 
     def mark_undone(self, entry_id: str) -> Entry | None:
@@ -64,6 +70,7 @@ class Journal:
         return e
 
     def for_day(self, day: str) -> list[Entry]:
+        self._reload()
         return [e for e in self.entries if e.time[:10] == day]
 
     def _save(self) -> None:

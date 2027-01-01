@@ -24,6 +24,7 @@ Se `docs/` för detaljer och `PLAN.md` för byggordningen. Hur programvaran hän
 ## Kodens struktur
 
 - `heatplan/` – värmestyrningen i ren Python utan beroenden. Testas med `python3 -m pytest -q`. Simulator: `python3 -m heatplan.simulate <csv>`.
+- `poolplan/` – poolens cirkulationspump mot spotpriset (sommar), samma mönster som `heatplan/`. Port: `panel/src/heat/poolplan.ts`, paritet med `python3 tools/gen_pool_fixtures.py`. Se `docs/09-pool.md`.
 - `ha/` – HA-paket (`packages/claude_home.yaml`), AppDaemon-appen som kör `heatplan` varje timme, verktyg.
 - `panel/` – webbappen (Vite + TypeScript + Lit). `npm test`, `npm run build`, `npm run dev` (fristående läge) eller `?demo`.
 - `panel/src/heat/heatplan.ts` är en port av `heatplan/` för fristående läge. Ändra Python först, porta, kör `python3 tools/gen_parity_fixtures.py` och `npm test` (paritetstest).
@@ -32,6 +33,7 @@ Se `docs/` för detaljer och `PLAN.md` för byggordningen. Hur programvaran hän
 ## Viktiga fakta om huset
 
 - Värmepump: **Thermia Calibra 12 (400 V)**, Genesis-plattformen, installerad nov 2019, kompressor bytt dec 2022. Serviceföretag: R.A.s Rör AB.
+- Pool med trefas cirkulationspump som matas från ett elskåp; i dag en vanlig brytare utan wifi (jan 2027). Styrs bara sommartid, se `docs/09-pool.md`.
 - Bara vattenburna element (radiatorer), ingen golvvärme.
 - Inrett källarplan, isolerat endast inifrån, blir kallt. I källaren finns en bärbar värmefläkt på 2000 W som aldrig får slås på automatiskt (se `docs/01-hus-och-varme.md`).
 - Jönköping Energi har ingen effektavgift.

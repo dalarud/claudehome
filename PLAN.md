@@ -45,6 +45,14 @@ Assistant. Fixar för AI, radio och Spotify samt ny ordning: `docs/08-oversyn-de
 - [ ] HA:s MCP-server kopplad till Claude-appen för längre samtal.
 - [ ] Röst (Voice Preview Edition) – valfritt.
 
+## Fas 5 – Poolen (sommar)
+Se `docs/09-pool.md`. Kod klar (`poolplan/`, AppDaemon-appen `poolstyrning`), körs i skuggläge.
+- [ ] Elinstallatör: kontaktor (3-polig) efter motorskyddet, Shelly Pro 1 på spolen, manöverbrytare Hand–0–Auto, ev. Shelly Pro 3EM på pumpens faser.
+- [ ] Shelly i HA (lokalt), reservschema i Shelly-appen (t.ex. 10–16).
+- [ ] Vattengivare i returröret (Shelly Plus Add-on + DS18B20) eller flytande termometer.
+- [ ] Lägg in entiteterna i `apps.yaml`, prova brytaren, låt den gå i skuggläge några dygn i maj.
+- [ ] `verified: true` och *Poolstyrningen får slå brytaren*. Följ upp i Dagboken och på mätaren.
+
 ## Öppna frågor
 - Vilken iPad-modell finns? (avgör laddgräns)
 

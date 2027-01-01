@@ -1,0 +1,41 @@
+# Claude Home: poolens cirkulationspump (docs/09-pool.md).
+# Lägg filen bredvid claude_home.yaml i /config/packages/.
+# Brytaren själv (switch.poolpump) kommer från Shelly-integrationen när reläet är installerat.
+
+input_boolean:
+  claude_home_poolstyrning:
+    name: Poolstyrning på
+    icon: mdi:pool
+  claude_home_pool_skriv:
+    name: Poolstyrningen får slå brytaren
+    icon: mdi:electric-switch
+    initial: false
+  claude_home_pool_oppen:
+    name: Poolen är öppen för säsongen
+    icon: mdi:pool-thermometer
+  claude_home_pool_vinterstangd:
+    name: Poolen är vinterstängd (rören tömda)
+    icon: mdi:snowflake-off
+
+input_number:
+  claude_home_pool_extra:
+    name: Extra filtertimmar i dag
+    icon: mdi:timer-plus-outline
+    min: 0
+    max: 8
+    step: 1
+    mode: box
+
+automation:
+  # Extra timmar (efter bad, regn eller chock) gäller bara dygnet de lades in.
+  - id: claude_home_pool_extra_nollstall
+    alias: "Claude Home: nollställ poolens extra timmar vid midnatt"
+    trigger:
+      - platform: time
+        at: "00:00:10"
+    action:
+      - service: input_number.set_value
+        target:
+          entity_id: input_number.claude_home_pool_extra
+        data:
+          value: 0
