@@ -14,7 +14,7 @@ Trefas kan inte styras med en vanlig smart kontakt. Det som krävs är en **kont
 | Smart relä för DIN-skena, med Ethernet | **Shelly Pro 1** (eller Pro 1PM) | Styr kontaktorns spole. Ethernet i elskåpet, lokalt API, ingen molntjänst. Har ett eget schema som fungerar utan Home Assistant. |
 | Manöverbrytare Hand–0–Auto | DIN-modul med tre lägen | Familjen kan alltid köra pumpen för hand (Hand) eller stänga av den (0), oavsett Home Assistant. |
 | Energimätare (valfri, rekommenderas) | **Shelly Pro 3EM** med strömtänger på pumpens faser | Visar att pumpen faktiskt går och vad den drar. Styrningen varnar om brytaren är på men pumpen inte drar ström (motorskyddet har löst ut). |
-| Vattengivare (valfri) | DS18B20 i returröret via **Shelly Plus Add-on**, eller en flytande termometer via Zigbee/Thread | Behovet räknas ur vattnets temperatur. Utan givare räknas med 20°. |
+| Vattengivare (rekommenderas) | Vattentät DS18B20 i en dykficka på returröret, via **Shelly Plus Add-on** på en egen **Shelly 1 Gen3/Plus 1** (Pro-reläerna tar inte Add-on), eller en flytande termometer via Zigbee/Thread | Behovet räknas ur vattnets temperatur. Utan givare räknas med 20°. |
 
 **Installationen i elskåpet får bara göras av en behörig elinstallatör** (elsäkerhetslagen). Be om att:
 - kontaktorn kopplas efter motorskyddet, med spolen via Shelly-reläet och manöverbrytaren,
