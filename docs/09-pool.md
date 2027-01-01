@@ -14,13 +14,29 @@ Trefas kan inte styras med en vanlig smart kontakt. Det som krävs är en **kont
 | Smart relä för DIN-skena, med Ethernet | **Shelly Pro 1** (eller Pro 1PM) | Styr kontaktorns spole. Ethernet i elskåpet, lokalt API, ingen molntjänst. Har ett eget schema som fungerar utan Home Assistant. |
 | Manöverbrytare Hand–0–Auto | DIN-modul med tre lägen | Familjen kan alltid köra pumpen för hand (Hand) eller stänga av den (0), oavsett Home Assistant. |
 | Energimätare (valfri, rekommenderas) | **Shelly Pro 3EM** med strömtänger på pumpens faser | Visar att pumpen faktiskt går och vad den drar. Styrningen varnar om brytaren är på men pumpen inte drar ström (motorskyddet har löst ut). |
-| Vattengivare (rekommenderas) | Vattentät DS18B20 i en dykficka på returröret, via **Shelly Plus Add-on** på en egen **Shelly 1 Gen3/Plus 1** (Pro-reläerna tar inte Add-on), eller en flytande termometer via Zigbee/Thread | Behovet räknas ur vattnets temperatur. Utan givare räknas med 20°. |
+| Vattengivare (om ingen analysator köps) | Vattentät DS18B20 i en dykficka på returröret, via **Shelly Plus Add-on** på en egen **Shelly 1 Gen3/Plus 1** (Pro-reläerna tar inte Add-on), eller en flytande termometer via Zigbee/Thread | Behovet räknas ur vattnets temperatur. Utan givare räknas med 20°. |
 
 **Installationen i elskåpet får bara göras av en behörig elinstallatör** (elsäkerhetslagen). Be om att:
 - kontaktorn kopplas efter motorskyddet, med spolen via Shelly-reläet och manöverbrytaren,
 - kontaktorn är *normalt öppen*: utan spänning på spolen står pumpen (säkert läge),
 - energimätarens tänger sätts på pumpens tre faser,
 - Shelly-enheterna får fast IP-adress och nätverkskabel (eller wifi om kabel inte går att dra).
+
+## 1b. Pumpen och vattenkvaliteten
+
+**Pumpen är en Hayward Max-Flo XL (trefas 400 V).** Den har ett varvtal. Trefasversionerna drar ungefär 0,55–0,75 kW och 2–3 A per fas beroende på storlek (0,75 eller 1 hk), så kontaktorn blir liten. Läs av typskylten och sätt `pump_kw` i `apps.yaml`. Tills dess räknas med 0,75 kW.
+
+**Vattenanalysator (temperatur, pH, redox/ORP).** Ingen flytande givare för hemmapooler mäter fritt klor direkt. Redox (ORP, mV) är måttet på hur väl kloret verkar, och tillsammans med pH visar det om vattnet är i ordning. Fritt klor kontrolleras fortfarande med teststickor eller en fotometer då och då.
+
+| Alternativ | Mäter | Till Home Assistant | Bedömning |
+|---|---|---|---|
+| **Ondilo ICO Pool** (klor- eller saltversion) | temperatur, pH, redox, salthalt/TDS (saltversionen), en gång i timmen | Officiell integration *Ondilo ICO* (via Ondilos moln) | Enklast och stabilast. Flyter i poolen, wifi, batteri. Ca 4 000–5 000 kr. |
+| **Blue Connect Go / Plus** | temperatur, pH, redox (Plus även ledningsförmåga/salt) | Community-integration *Blue Connect Local* via Bluetooth, helt lokalt | Inget moln, men inofficiellt. Kräver en Bluetooth-proxy (ESP32) nära poolen. |
+| **Mätstation i rörledningen** (t.ex. SEKO PoolDose) | pH, redox, temperatur, och doserar klor och pH själv | Integration *SEKO PoolDose* (lokalt) | Bäst vattenkvalitet, men dyrare och kräver installation. Mäter bara när pumpen går. |
+
+Rekommendation: **Ondilo ICO** om ni vill ha det enkelt, Blue Connect med lokal integration om ni inte vill vara beroende av ett moln. Analysatorns temperatur blir `water_temp_entity`, så behövs ingen separat givare i röret.
+
+Vattenvärden som styrningen ska reagera på (kommande steg): pH utanför 7,0–7,6 eller redox under 650 mV ger ett besked i Dagboken och på panelen, och låg redox ger 2 extra filtertimmar samma dag så att kloret sprids.
 
 ## 2. Nätverk och säkerhet
 
@@ -71,6 +87,6 @@ Går villkoren inte att uppfylla släpps de ett i taget (stillestånd, dagtimmar
 
 ## Öppna frågor
 
-- Pumpens effekt och märkström (typskylten), och om den har flera varvtal. Med varvtalsstyrning kan den gå långsamt längre i stället, och det sparar mer.
+- Pumpens exakta effekt (typskylten). Max-Flo XL har ett varvtal; Med varvtalsstyrning kan den gå långsamt längre i stället, och det sparar mer.
 - Finns poolvärme (värmepump, solfångare eller elvärmare)? Då ska den planeras ihop med pumpen, eftersom värmen bara får gå när vattnet cirkulerar.
 - Klordosering eller saltklorinator som ska följa pumpen?

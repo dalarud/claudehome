@@ -112,14 +112,14 @@ poolstyrning:
     # När elektrikern kopplat in kontaktorn och reläet (docs/09-pool.md, steg 1–3):
     switch_entity: null # t.ex. switch.poolpump (Shelly Pro 1 som styr kontaktorns spole)
     power_entity: null # t.ex. sensor.poolpump_effekt (Shelly Pro 3EM på pumpens faser)
-    water_temp_entity: null # t.ex. sensor.pool_vattentemperatur
+    water_temp_entity: null # t.ex. sensor.ico_temperature (Ondilo ICO)
     # Sätt true först när brytaren är provad enligt docs/09-pool.md, steg 4.
     verified: false
     undo_hours: 3
     settings:
       season_start: "05-15"
       season_end: "09-15"
-      pump_kw: 1.1 # läs på pumpens typskylt
+      pump_kw: 0.75 # Hayward Max-Flo XL trefas, 0,55–0,75 kW: läs typskylten
       min_hours: 4
       max_hours: 12
       min_block: 2
