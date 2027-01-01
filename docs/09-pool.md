@@ -11,9 +11,9 @@ Trefas kan inte styras med en vanlig smart kontakt. Det som krävs är en **kont
 | Del | Förslag | Varför |
 |---|---|---|
 | Kontaktor, 3-polig, 230 V spole | t.ex. ABB ESB/AF eller Schneider TeSys, dimensionerad efter pumpens ström (typskylten) | Bryter pumpens tre faser. Motorskyddet i skåpet sitter kvar före kontaktorn. |
-| Smart relä för DIN-skena, med Ethernet | **Shelly Pro 1** (eller Pro 1PM) | Styr kontaktorns spole. Ethernet i elskåpet, lokalt API, ingen molntjänst. Har ett eget schema som fungerar utan Home Assistant. |
+| Smart relä | **Shelly 1 Gen3** (billigast, ca 250 kr, wifi, i en kapsling bredvid skåpet eller på DIN-adapter) eller **Shelly Pro 1** (DIN, Ethernet) | Styr kontaktorns spole. Ethernet i elskåpet, lokalt API, ingen molntjänst. Har ett eget schema som fungerar utan Home Assistant. |
 | Manöverbrytare Hand–0–Auto | DIN-modul med tre lägen | Familjen kan alltid köra pumpen för hand (Hand) eller stänga av den (0), oavsett Home Assistant. |
-| Energimätare (valfri, rekommenderas) | **Shelly Pro 3EM** med strömtänger på pumpens faser | Visar att pumpen faktiskt går och vad den drar. Styrningen varnar om brytaren är på men pumpen inte drar ström (motorskyddet har löst ut). |
+| Energimätare (valfri, kan hoppas över) | **Shelly Pro 3EM** med strömtänger på pumpens faser | Visar att pumpen faktiskt går och vad den drar. Styrningen varnar om brytaren är på men pumpen inte drar ström (motorskyddet har löst ut). |
 | Vattengivare (om ingen analysator köps) | Vattentät DS18B20 i en dykficka på returröret, via **Shelly Plus Add-on** på en egen **Shelly 1 Gen3/Plus 1** (Pro-reläerna tar inte Add-on), eller en flytande termometer via Zigbee/Thread | Behovet räknas ur vattnets temperatur. Utan givare räknas med 20°. |
 
 **Installationen i elskåpet får bara göras av en behörig elinstallatör** (elsäkerhetslagen). Be om att:
@@ -34,7 +34,9 @@ Trefas kan inte styras med en vanlig smart kontakt. Det som krävs är en **kont
 | **Blue Connect Go / Plus** | temperatur, pH, redox (Plus även ledningsförmåga/salt) | Community-integration *Blue Connect Local* via Bluetooth, helt lokalt | Inget moln, men inofficiellt. Kräver en Bluetooth-proxy (ESP32) nära poolen. |
 | **Mätstation i rörledningen** (t.ex. SEKO PoolDose) | pH, redox, temperatur, och doserar klor och pH själv | Integration *SEKO PoolDose* (lokalt) | Bäst vattenkvalitet, men dyrare och kräver installation. Mäter bara när pumpen går. |
 
-Rekommendation: **Ondilo ICO** om ni vill ha det enkelt, Blue Connect med lokal integration om ni inte vill vara beroende av ett moln. Analysatorns temperatur blir `water_temp_entity`, så behövs ingen separat givare i röret.
+**Budgetvägen (rekommenderas):** en flytande **Zigbee 7-i-1-mätare** (Yieryi BLE-YL01 och liknande, ca 700–1 200 kr) som mäter temperatur, pH, redox, fritt klor (räknat ur redox och pH), TDS, EC och salthalt. Den kopplas via Zigbee (Connect ZBT-2, ZHA eller Zigbee2MQTT), helt lokalt. Köp den som uttryckligen säger Zigbee; wifi-varianterna (Tuya) kräver Tuya Local och tappar ofta uppkopplingen. Värdena är ungefärliga och sonderna behöver kalibreras, så se dem som larmsignaler och kontrollera med teststickor. Ännu billigare: en Zigbee-pooltermometer (ca 200–400 kr) för temperaturen och teststickor för klor och pH.
+
+Dyrare alternativ: **Ondilo ICO** om ni vill ha det enkelt, Blue Connect med lokal integration om ni inte vill vara beroende av ett moln. Analysatorns temperatur blir `water_temp_entity`, så behövs ingen separat givare i röret.
 
 Vattenvärden som styrningen ska reagera på (kommande steg): pH utanför 7,0–7,6 eller redox under 650 mV ger ett besked i Dagboken och på panelen, och låg redox ger 2 extra filtertimmar samma dag så att kloret sprids.
 
